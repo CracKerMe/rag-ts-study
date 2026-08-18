@@ -1,0 +1,55 @@
+{
+  "name": "rag-ts-study",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "RAG 系统：pdftotext 解析 -> 分块 -> Embedding -> Weaviate -> LLM 流式问答",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "server": "tsx src/server.ts",
+    "dev:server": "tsx watch src/server.ts",
+    "ingest": "tsx src/cli/ingest.ts",
+    "ask": "tsx src/cli/ask.ts",
+    "build": "tsc -p tsconfig.json",
+    "build:editor": "esbuild client/main.ts --bundle --format=iife --target=es2020 --outfile=public/editor.js --sourcemap",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json",
+    "test:editor": "tsx scripts/test-ai-suggestion.ts",
+    "start": "node dist/server.js",
+    "test:blocks": "tsx scripts/test-blocks.ts",
+    "test": "npm run test:editor && npm run test:blocks"
+  },
+  "dependencies": {
+    "@tiptap/core": "^2.27.2",
+    "@tiptap/extension-image": "^2.27.2",
+    "@tiptap/extension-link": "^2.27.2",
+    "@tiptap/extension-placeholder": "^2.27.2",
+    "@tiptap/extension-table": "^2.27.2",
+    "@tiptap/extension-table-cell": "^2.27.2",
+    "@tiptap/extension-table-header": "^2.27.2",
+    "@tiptap/extension-table-row": "^2.27.2",
+    "@tiptap/extension-text-align": "^2.27.2",
+    "@tiptap/extension-underline": "^2.27.2",
+    "@tiptap/pm": "2.27.2",
+    "@tiptap/starter-kit": "^2.27.2",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "mammoth": "^1.12.1",
+    "markdown-it": "^15.0.0",
+    "multer": "^2.2.0",
+    "turndown": "^7.2.4"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/jsdom": "^30.0.0",
+    "@types/markdown-it": "^14.1.2",
+    "@types/multer": "^1.4.12",
+    "@types/node": "^22.10.2",
+    "@types/turndown": "^5.0.6",
+    "esbuild": "^0.28.2",
+    "jsdom": "^30.0.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RAG Playground</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --primary: #4c6fff;
+    --primary-hover: #3b5bf0;
+    --text: #1a1d24;
+    --text-secondary: #6b7280;
+    --border: #e5e7eb;
+    --danger: #e5484d;
+    --danger-bg: #fdecec;
+    --success: #22a06b;
+    --success-bg: #e8f7ef;
+    --radius: 14px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .container {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 24px 20px 48px;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0 20px;
+  }
+  header .logo {
+    width: 36px; height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #4c6fff, #7b5cff);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font-weight: 700; font-size: 18px;
+    flex-shrink: 0;
+  }
+  header h1 { font-size: 20px; font-weight: 700; }
+  header .sub { font-size: 13px; color: var(--text-secondary); }
+  header .nav-link {
+    margin-left: auto;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--primary);
+    text-decoration: none;
+    padding: 8px 14px;
+    border: 1px solid var(--primary);
+    border-radius: 9px;
+    transition: background .2s, color .2s;
+  }
+  header .nav-link:hover { background: var(--primary); color: #fff; }
+
+  /* 上传区 */
+  .dropzone {
+    background: var(--card);
+    border: 2px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 40px 24px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .2s, background .2s;
+  }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--primary);
+    background: #f4f6ff;
+  }
+  .dropzone .icon {
+    font-size: 36px; line-height: 1;
+    margin-bottom: 12px;
+  }
+  .dropzone .title { font-size: 15px; font-weight: 600; }
+  .dropzone .hint { font-size: 13px; color: var(--text-secondary); margin-top: 4px; }
+
+  #upload-status { margin-top: 12px; font-size: 13px; }
+  .status-box {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px; border-radius: 10px;
+  }
+  .status-box.loading { background: #f4f6ff; color: var(--primary); }
+  .status-box.success { background: var(--success-bg); color: var(--success); }
+  .status-box.error { background: var(--danger-bg); color: var(--danger); }
+  .spinner {
+    width: 16px; height: 16px; flex-shrink: 0;
+    border: 2px solid currentColor; border-top-color: transparent;
+    border-radius: 50%; animation: spin .7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 问答区 */
+  .chat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-top: 20px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .chat-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    font-size: 14px; font-weight: 600;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .chat-head .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #c6cbd4;
+  }
+  .chat-head .dot.ready { background: var(--success); }
+
+  #messages {
+    padding: 18px;
+    min-height: 200px;
+    max-height: 52vh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  #messages .empty {
+    color: var(--text-secondary);
+    text-align: center;
+    font-size: 13px;
+    margin: auto;
+  }
+
+  .msg { display: flex; flex-direction: column; max-width: 86%; }
+  .msg .role { font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; }
+  .msg .bubble {
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 14px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg.user .bubble { background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.ai { align-self: flex-start; }
+  .msg.ai .bubble {
+    background: #f4f5f7;
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 4px;
+  }
+  .msg.ai .bubble.typing::after {
+    content: "▋"; animation: blink 1s step-end infinite; color: var(--primary);
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  .sources {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    border-left: 2px solid var(--border);
+    padding-left: 10px;
+  }
+  .sources summary { cursor: pointer; user-select: none; }
+  .sources .src { margin-top: 6px; }
+  .sources .src .meta { color: #9aa0aa; font-size: 11px; }
+
+  /* 输入区 */
+  .composer {
+    display: flex; gap: 10px;
+    padding: 14px 18px;
+    border-top: 1px solid var(--border);
+  }
+  .composer input {
+    flex: 1;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 14px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color .2s;
+  }
+  .composer input:focus { border-color: var(--primary); }
+  .composer button {
+    border: none;
+    background: var(--primary);
+    color: #fff;
+    padding: 0 20px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .2s;
+  }
+  .composer button:hover { background: var(--primary-hover); }
+  .composer button:disabled { background: #c6cbd4; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="logo">R</div>
+    <div>
+      <h1>RAG Playground</h1>
+      <div class="sub">上传 PDF → 自动入库，然后直接提问</div>
+    </div>
+    <a class="nav-link" href="/editor">✨ Agent Editor →</a>
+  </header>
+
+  <!-- 上传区 -->
+  <div class="dropzone" id="dropzone">
+    <div class="icon">📄</div>
+    <div class="title">点击或拖拽 PDF 到此处</div>
+    <div class="hint">支持含文字层的 PDF，单个文件 ≤ 50MB</div>
+  </div>
+  <input type="file" id="file-input" accept=".pdf" hidden />
+  <div id="upload-status"></div>
+
+  <!-- 问答区 -->
+  <div class="chat">
+    <div class="chat-head"><span class="dot" id="status-dot"></span>基于已入库文档问答</div>
+    <div id="messages">
+      <div class="empty">上传文档后，在下方输入问题开始对话</div>
+    </div>
+    <div class="composer">
+      <input id="question" placeholder="输入你的问题…" autocomplete="off" />
+      <button id="send" disabled>发送</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('file-input');
+  const uploadStatus = document.getElementById('upload-status');
+  const messagesEl = document.getElementById('messages');
+  const questionEl = document.getElementById('question');
+  const sendBtn = document.getElementById('send');
+  const statusDot = document.getElementById('status-dot');
+
+  let hasDocs = false;
+  let busy = false;
+
+  /* ---------- 上传 ---------- */
+  function setStatus(html) { uploadStatus.innerHTML = html; }
+
+  dropzone.addEventListener('click', () => fileInput.click());
+
+  ['dragenter', 'dragover'].forEach((ev) =>
+    dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add('dragover'); })
+  );
+  ['dragleave', 'drop'].forEach((ev) =>
+    dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove('dragover'); })
+  );
+  dropzone.addEventListener('drop', (e) => {
+    const file = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) upload(file);
+  });
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files && fileInput.files[0]) upload(fileInput.files[0]);
+    fileInput.value = '';
+  });
+
+  async function upload(file) {
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      setStatus('<div class="status-box error">⚠️ 仅支持 .pdf 文件</div>');
+      return;
+    }
+    setStatus('<div class="status-box loading"><span class="spinner"></span>正在解析并入库「' + esc(file.name) + '」…（含向量化，可能需要一些时间）</div>');
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      const res = await fetch('/ingest', { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+      hasDocs = true;
+      statusDot.classList.add('ready');
+      setStatus('<div class="status-box success">✓ 已入库「' + esc(file.name) + '」，共 ' + data.chunks + ' 个分块</div>');
+    } catch (err) {
+      setStatus('<div class="status-box error">✗ 入库失败：' + esc(err.message || String(err)) + '</div>');
+    }
+  }
+
+  /* ---------- 问答 ---------- */
+  function clearEmpty() {
+    const empty = messagesEl.querySelector('.empty');
+    if (empty) empty.remove();
+  }
+
+  function addMessage(role, content) {
+    clearEmpty();
+    const wrap = document.createElement('div');
+    wrap.className = 'msg ' + role;
+    const roleEl = document.createElement('div');
+    roleEl.className = 'role';
+    roleEl.textContent = role === 'user' ? '你' : '助手';
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = content;
+    wrap.appendChild(roleEl);
+    wrap.appendChild(bubble);
+    messagesEl.appendChild(wrap);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return bubble;
+  }
+
+  function addSources(sources) {
+    if (!sources || !sources.length) return;
+    const last = messagesEl.lastElementChild;
+    if (!last) return;
+    const details = document.createElement('details');
+    details.className = 'sources';
+    const summary = document.createElement('summary');
+    summary.textContent = '参考来源（' + sources.length + '）';
+    details.appendChild(summary);
+    sources.forEach((s, i) => {
+      const div = document.createElement('div');
+      div.className = 'src';
+      const metric = typeof s.score === 'number' ? '得分 ' + s.score.toFixed(4) : '距离 ' + (typeof s.distance === 'number' ? s.distance.toFixed(4) : s.distance);
+      div.innerHTML = '<div class="meta">[' + (i + 1) + '] ' + esc(s.source || '') + ' · 块 ' + s.chunkIndex + ' · ' + metric + '</div>' +
+        '<div>' + esc(String(s.text || '').slice(0, 120)) + '…</div>';
+      details.appendChild(div);
+    });
+    last.appendChild(details);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  async function ask(question) {
+    busy = true;
+    sendBtn.disabled = true;
+    addMessage('user', question);
+    const bubble = addMessage('ai', '');
+    bubble.classList.add('typing');
+
+    try {
+      const res = await fetch('/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'HTTP ' + res.status);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let answer = '';
+      let sources = [];
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const events = buf.split('\n\n');
+        buf = events.pop();
+        for (const ev of events) {
+          for (const line of ev.split('\n')) {
+            if (!line.startsWith('data:')) continue;
+            const raw = line.slice(5).trim();
+            if (!raw) continue;
+            let msg;
+            try { msg = JSON.parse(raw); } catch { continue; }
+            if (msg.type === 'delta') {
+              answer += msg.content;
+              bubble.textContent = answer;
+              messagesEl.scrollTop = messagesEl.scrollHeight;
+            } else if (msg.type === 'sources') {
+              sources = msg.sources || [];
+            } else if (msg.type === 'error') {
+              throw new Error(msg.message);
+            }
+          }
+        }
+      }
+
+      bubble.classList.remove('typing');
+      if (!bubble.textContent.trim()) bubble.textContent = '（未生成回答）';
+      addSources(sources);
+    } catch (err) {
+      bubble.classList.remove('typing');
+      bubble.textContent = '⚠️ 出错了：' + (err.message || String(err));
+      bubble.style.color = 'var(--danger)';
+    } finally {
+      busy = false;
+      sendBtn.disabled = false;
+      questionEl.focus();
+    }
+  }
+
+  function send() {
+    const q = questionEl.value.trim();
+    if (!q || busy) return;
+    questionEl.value = '';
+    ask(q);
+  }
+
+  sendBtn.addEventListener('click', send);
+  questionEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !busy) send();
+  });
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+})();
+</script>
+</body>
+</html>

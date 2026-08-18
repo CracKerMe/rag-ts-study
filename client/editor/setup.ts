@@ -1,0 +1,114 @@
+import { Editor } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import Placeholder from '@tiptap/extension-placeholder';
+import Underline from '@tiptap/extension-underline';
+import Link from '@tiptap/extension-link';
+import Image from '@tiptap/extension-image';
+import Table from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
+import TableHeader from '@tiptap/extension-table-header';
+import TableCell from '@tiptap/extension-table-cell';
+import TextAlign from '@tiptap/extension-text-align';
+import { AiSuggestion } from './ai-suggestion.js';
+import { $$ } from '../lib/dom.js';
+
+export interface EditorHooks {
+  onSelectionUpdate: () => void;
+  onTransaction: () => void;
+  onUpdate: () => void;
+  onBlur: (event: FocusEvent) => void;
+}
+
+export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
+  return new Editor({
+    element,
+    extensions: [
+      StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
+      Underline,
+      Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true }),
+      Image.configure({ inline: false, allowBase64: true }),
+      Table.configure({ resizable: false }),
+      TableRow,
+      TableHeader,
+      TableCell,
+      TextAlign.configure({ types: ['heading', 'paragraph'] }),
+      Placeholder.configure({
+        placeholder: ({ node }) =>
+          node.type.name === 'paragraph'
+            ? '开始写作，或按 / 唤起命令、按 ⌘K 让 Agent 接手。'
+            : '',
+      }),
+      AiSuggestion,
+    ],
+    content: '<p></p>',
+    onSelectionUpdate: hooks.onSelectionUpdate,
+    onTransaction: hooks.onTransaction,
+    onUpdate: hooks.onUpdate,
+    onBlur: ({ event }) => hooks.onBlur(event as FocusEvent),
+  });
+}
+
+/** 工具栏命令表：data-cmd 属性即命令名 */
+export function buildCommandMap(editor: Editor, helpers: { setLink: () => void; insertImage: () => void }) {
+  return {
+    undo: () => editor.chain().focus().undo().run(),
+    redo: () => editor.chain().focus().redo().run(),
+    h1: () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
+    h2: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+    h3: () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
+    bold: () => editor.chain().focus().toggleBold().run(),
+    italic: () => editor.chain().focus().toggleItalic().run(),
+    underline: () => editor.chain().focus().toggleUnderline().run(),
+    strike: () => editor.chain().focus().toggleStrike().run(),
+    code: () => editor.chain().focus().toggleCode().run(),
+    bulletList: () => editor.chain().focus().toggleBulletList().run(),
+    orderedList: () => editor.chain().focus().toggleOrderedList().run(),
+    blockquote: () => editor.chain().focus().toggleBlockquote().run(),
+    codeBlock: () => editor.chain().focus().toggleCodeBlock().run(),
+    horizontalRule: () => editor.chain().focus().setHorizontalRule().run(),
+    alignLeft: () => editor.chain().focus().setTextAlign('left').run(),
+    alignCenter: () => editor.chain().focus().setTextAlign('center').run(),
+    alignRight: () => editor.chain().focus().setTextAlign('right').run(),
+    alignJustify: () => editor.chain().focus().setTextAlign('justify').run(),
+    link: helpers.setLink,
+    image: helpers.insertImage,
+    table: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+    clearFormat: () => editor.chain().focus().unsetAllMarks().clearNodes().run(),
+  } as Record<string, () => void>;
+}
+
+export function bindToolbar(toolbar: HTMLElement, editor: Editor, cmdMap: Record<string, () => void>): () => void {
+  $$<HTMLButtonElement>('button[data-cmd]', toolbar).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cmd = btn.dataset.cmd;
+      if (cmd && cmdMap[cmd]) cmdMap[cmd]();
+      editor.commands.focus();
+    });
+  });
+
+  return function refresh(): void {
+    const active: Record<string, boolean> = {
+      h1: editor.isActive('heading', { level: 1 }),
+      h2: editor.isActive('heading', { level: 2 }),
+      h3: editor.isActive('heading', { level: 3 }),
+      bold: editor.isActive('bold'),
+      italic: editor.isActive('italic'),
+      underline: editor.isActive('underline'),
+      strike: editor.isActive('strike'),
+      code: editor.isActive('code'),
+      bulletList: editor.isActive('bulletList'),
+      orderedList: editor.isActive('orderedList'),
+      blockquote: editor.isActive('blockquote'),
+      codeBlock: editor.isActive('codeBlock'),
+      alignLeft: editor.isActive({ textAlign: 'left' }),
+      alignCenter: editor.isActive({ textAlign: 'center' }),
+      alignRight: editor.isActive({ textAlign: 'right' }),
+      alignJustify: editor.isActive({ textAlign: 'justify' }),
+      link: editor.isActive('link'),
+    };
+    $$<HTMLButtonElement>('button[data-cmd]', toolbar).forEach((btn) => {
+      const cmd = btn.dataset.cmd;
+      if (cmd && cmd in active) btn.classList.toggle('active', active[cmd]);
+    });
+  };
+}

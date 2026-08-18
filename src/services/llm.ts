@@ -1,0 +1,184 @@
+import { config } from '../config.js';
+import { postJson, readSSE } from '../http.js';
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  /** 原始 JSON 字符串参数（可能是模型拼接出来的，调用方负责解析容错） */
+  arguments: string;
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  /** assistant 发起的工具调用 */
+  tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>;
+  /** role=tool 时，对应的 tool_call id */
+  tool_call_id?: string;
+  /** role=tool 时的工具名（部分网关要求） */
+  name?: string;
+}
+
+/** OpenAI 兼容的函数工具定义 */
+export interface ToolDefinition {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+export interface StreamOptions {
+  onToken?: (token: string) => void;
+  /**
+   * 推理模型（如 deepseek 系列）会先流式吐 `reasoning_content` 再给正式内容或工具调用。
+   * 单独回调出来，UI 才能在长时间"思考"期间显示进展，而不是一片空白。
+   */
+  onReasoning?: (token: string) => void;
+  signal?: AbortSignal;
+}
+
+export interface ToolStreamResult {
+  content: string;
+  toolCalls: ToolCall[];
+  finishReason: string;
+}
+
+function endpoint(): { url: string; headers: Record<string, string> } {
+  const { baseUrl, apiKey } = config.llm;
+  const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  return { url, headers };
+}
+
+async function ensureOk(res: Response): Promise<void> {
+  if (res.ok) return;
+  const body = await res.text().catch(() => '');
+  throw new Error(`[llm] 请求失败 (HTTP ${res.status}): ${body.slice(0, 500)}`);
+}
+
+/** 流式对话：逐 token 回调，返回完整回答文本 */
+export async function streamChat(messages: ChatMessage[], opts: StreamOptions = {}): Promise<string> {
+  const { url, headers } = endpoint();
+  const { model, temperature, maxTokens } = config.llm;
+  const body = { model, messages, stream: true, temperature, max_tokens: maxTokens };
+
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal });
+  await ensureOk(res);
+
+  let full = '';
+  for await (const data of readSSE(res)) {
+    let json: unknown;
+    try {
+      json = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    const delta = (json as { choices?: Array<{ delta?: { content?: string } }> })?.choices?.[0]?.delta?.content;
+    if (typeof delta === 'string' && delta) {
+      full += delta;
+      opts.onToken?.(delta);
+    }
+  }
+  return full;
+}
+
+interface DeltaPayload {
+  content?: string;
+  reasoning_content?: string;
+  tool_calls?: StreamToolDelta[];
+}
+
+interface StreamToolDelta {
+  index?: number;
+  id?: string;
+  function?: { name?: string; arguments?: string };
+}
+
+/**
+ * 带工具调用的流式对话（Agent 主循环的底座）。
+ *
+ * OpenAI 兼容协议下，tool_calls 是按 `index` 分片流式下发的：
+ * 首片带 `id` 与 `function.name`，后续片只带 `function.arguments` 的增量字符串。
+ * 这里按 index 归并成完整的 ToolCall 列表；同时把 assistant 的自然语言内容逐 token 回调出去。
+ */
+export async function streamChatWithTools(
+  messages: ChatMessage[],
+  tools: ToolDefinition[],
+  opts: StreamOptions = {},
+): Promise<ToolStreamResult> {
+  const { url, headers } = endpoint();
+  const { model, temperature, maxTokens } = config.llm;
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    stream: true,
+    temperature,
+    max_tokens: maxTokens,
+  };
+  if (tools.length > 0) {
+    body.tools = tools;
+    body.tool_choice = 'auto';
+  }
+
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal });
+  await ensureOk(res);
+
+  let content = '';
+  let finishReason = '';
+  const partials = new Map<number, { id: string; name: string; args: string }>();
+
+  for await (const data of readSSE(res)) {
+    let json: { choices?: Array<{ delta?: DeltaPayload; finish_reason?: string | null }> };
+    try {
+      json = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    const choice = json?.choices?.[0];
+    if (!choice) continue;
+    if (choice.finish_reason) finishReason = choice.finish_reason;
+
+    const reasoning = choice.delta?.reasoning_content;
+    if (typeof reasoning === 'string' && reasoning) opts.onReasoning?.(reasoning);
+
+    const text = choice.delta?.content;
+    if (typeof text === 'string' && text) {
+      content += text;
+      opts.onToken?.(text);
+    }
+
+    for (const tc of choice.delta?.tool_calls ?? []) {
+      const idx = tc.index ?? 0;
+      const slot = partials.get(idx) ?? { id: '', name: '', args: '' };
+      if (tc.id) slot.id = tc.id;
+      if (tc.function?.name) slot.name = tc.function.name;
+      if (tc.function?.arguments) slot.args += tc.function.arguments;
+      partials.set(idx, slot);
+    }
+  }
+
+  const toolCalls: ToolCall[] = [...partials.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([idx, slot], i) => ({
+      id: slot.id || `call_${idx}_${i}`,
+      name: slot.name,
+      arguments: slot.args || '{}',
+    }))
+    .filter((c) => c.name);
+
+  return { content, toolCalls, finishReason };
+}
+
+/** 非流式对话：一次性返回完整回答 */
+export async function chat(messages: ChatMessage[]): Promise<string> {
+  const { url, headers } = endpoint();
+  const { model, temperature, maxTokens } = config.llm;
+  const body = { model, messages, stream: false, temperature, max_tokens: maxTokens };
+
+  const res = await postJson(url, headers, body, 'LLM chat');
+  const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return json?.choices?.[0]?.message?.content ?? '';
+}

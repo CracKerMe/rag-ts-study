@@ -1,0 +1,29 @@
+services:
+  weaviate:
+    image: cr.weaviate.io/semitechnologies/weaviate:1.37.0
+    container_name: rag-weaviate
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - '8080'
+      - --scheme
+      - http
+    ports:
+      - '8080:8080'   # REST + GraphQL
+      - '50051:50051' # gRPC
+    volumes:
+      - weaviate_data:/var/lib/weaviate
+    restart: on-failure:0
+    environment:
+      QUERY_DEFAULTS_LIMIT: 25
+      # 本地学习用匿名访问；生产环境请改为 API Key 认证
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: 'true'
+      PERSISTENCE_DATA_PATH: /var/lib/weaviate
+      # 不启用任何内置向量化模块：向量由我们的 Node.js 应用通过 Embedding API 生成后写入
+      DEFAULT_VECTORIZER_MODULE: none
+      ENABLE_MODULES: ''
+      CLUSTER_HOSTNAME: node1
+
+volumes:
+  weaviate_data:

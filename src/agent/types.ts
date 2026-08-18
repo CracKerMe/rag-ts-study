@@ -1,0 +1,68 @@
+import type { RetrievedChunk } from '../types.js';
+
+/** 文档块：编辑器顶层节点的扁平表示，是 Agent 定位与编辑文档的唯一坐标系 */
+export interface DocBlock {
+  /** 块序号（编辑器顶层节点索引），Agent 通过它引用文档位置 */
+  id: number;
+  /** 节点类型：paragraph / heading / bulletList / codeBlock ... */
+  type: string;
+  /** 标题层级（仅 heading） */
+  level?: number;
+  /** 纯文本内容 */
+  text: string;
+}
+
+/** Agent 提出的一处文档编辑（提案，不直接落库/落文档，需人工 Accept） */
+export interface EditProposal {
+  id: string;
+  kind: 'replace' | 'insert' | 'delete';
+  /** 目标块序号；insert 时表示"插入到该块之后" */
+  blockId: number;
+  /** 服务端持有的块原文快照，客户端据此校验定位是否漂移 */
+  blockText: string;
+  /** replace 时的精确匹配片段；为空表示整块替换 */
+  find?: string;
+  /** 新内容（delete 时为空） */
+  replacement: string;
+  /** Agent 给出的修改理由，展示在审阅卡片上 */
+  reason: string;
+}
+
+/** Agent 执行过程中通过 SSE 推给前端的事件 */
+export type AgentEvent =
+  /** 进入新一轮推理 */
+  | { type: 'step'; index: number }
+  /** 中间步骤的自然语言旁白（Agent 的"想法"） */
+  | { type: 'thinking'; content: string }
+  /** 准备调用工具 */
+  | { type: 'tool_call'; id: string; name: string; args: Record<string, unknown> }
+  /** 工具返回 */
+  | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string }
+  /** 最终回答的流式片段 */
+  | { type: 'delta'; content: string }
+  /** 一处编辑提案 */
+  | { type: 'edit'; edit: EditProposal }
+  /** 本轮累计引用到的知识库来源 */
+  | { type: 'sources'; sources: RetrievedChunk[] }
+  | { type: 'done'; steps: number; edits: number }
+  | { type: 'error'; message: string };
+
+export type AgentMode = 'ask' | 'agent';
+
+export interface AgentTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AgentRequest {
+  /** 用户的自然语言指令 */
+  message: string;
+  /** ask = 只读（问答/解释）；agent = 可提出文档编辑 */
+  mode: AgentMode;
+  /** 当前文档的块列表 */
+  blocks: DocBlock[];
+  /** 当前选区（若有） */
+  selection?: { blockIds: number[]; text: string } | null;
+  /** 最近若干轮对话（用于多轮上下文） */
+  history?: AgentTurn[];
+}
