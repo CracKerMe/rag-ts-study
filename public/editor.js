@@ -21,7 +21,7 @@
           signal: controller.signal
         });
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return { aborted: true };
         throw err;
       }
       if (!res.ok) {
@@ -36,7 +36,7 @@
         try {
           chunk = await reader.read();
         } catch (err) {
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) return { aborted: true };
           throw err;
         }
         if (chunk.done) break;
@@ -58,6 +58,7 @@
           }
         }
       }
+      return { aborted: controller.signal.aborted };
     })();
     return { done, abort: () => controller.abort() };
   }
@@ -16480,6 +16481,94 @@ img.ProseMirror-separator {
     return false;
   }
 
+  // client/editor/ai-completion.ts
+  var aiCompletionPluginKey = new PluginKey("aiCompletion");
+  var AiCompletion = Extension.create({
+    name: "aiCompletion",
+    // 优先级高于 StarterKit，Tab 才能先被续写接管（没有续写时再交还给列表缩进）
+    priority: 1e3,
+    addCommands() {
+      return {
+        setCompletion: (completion2) => ({ tr: tr2, dispatch }) => {
+          if (!completion2.text) return false;
+          if (dispatch) dispatch(tr2.setMeta(aiCompletionPluginKey, completion2));
+          return true;
+        },
+        clearCompletion: () => ({ tr: tr2, state, dispatch }) => {
+          if (!aiCompletionPluginKey.getState(state)) return false;
+          if (dispatch) dispatch(tr2.setMeta(aiCompletionPluginKey, null));
+          return true;
+        },
+        /** Tab / 点击幽灵文字：把续写真正写进文档，光标落到末尾 */
+        acceptCompletion: () => ({ tr: tr2, state, dispatch }) => {
+          const current = aiCompletionPluginKey.getState(state);
+          if (!current) return false;
+          const pos = Math.min(current.pos, state.doc.content.size);
+          if (dispatch) {
+            tr2.insertText(current.text, pos);
+            tr2.setSelection(TextSelection.near(tr2.doc.resolve(pos + current.text.length)));
+            dispatch(tr2.setMeta(aiCompletionPluginKey, null).setMeta("aiCompletionAccepted", true));
+          }
+          return true;
+        }
+      };
+    },
+    addKeyboardShortcuts() {
+      return {
+        // 返回 false 时快捷键继续下传：没有续写时 Tab 仍然是列表缩进
+        Tab: () => this.editor.commands.acceptCompletion()
+        // Escape 不在这里拦：它由 main.ts 的"逐层收起"统一排序，
+        // 两处都处理会导致同一次 Esc 既关幽灵文字又顺手收起别的浮层
+      };
+    },
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          key: aiCompletionPluginKey,
+          state: {
+            init: () => null,
+            apply: (tr2, prev) => {
+              const meta = tr2.getMeta(aiCompletionPluginKey);
+              if (meta !== void 0) return meta;
+              if (tr2.docChanged || tr2.selectionSet) return null;
+              return prev;
+            }
+          },
+          props: {
+            decorations(state) {
+              const current = aiCompletionPluginKey.getState(state);
+              if (!current) return DecorationSet.empty;
+              const pos = Math.min(current.pos, state.doc.content.size);
+              const widget = Decoration.widget(
+                pos,
+                (view) => {
+                  const span = document.createElement("span");
+                  span.className = "ai-ghost";
+                  span.contentEditable = "false";
+                  span.setAttribute("data-hint", "Tab");
+                  span.textContent = current.text;
+                  span.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    view.dispatch(
+                      view.state.tr.insertText(current.text, pos).setMeta(aiCompletionPluginKey, null).setMeta("aiCompletionAccepted", true)
+                    );
+                    view.focus();
+                  });
+                  return span;
+                },
+                { side: 1, ignoreSelection: true }
+              );
+              return DecorationSet.create(state.doc, [widget]);
+            }
+          }
+        })
+      ];
+    }
+  });
+  function currentCompletion(editor2) {
+    return aiCompletionPluginKey.getState(editor2.state) ?? null;
+  }
+
   // client/editor/ai-suggestion.ts
   var STORAGE_KEY = "aiSuggestion";
   var aiSuggestionPluginKey = new PluginKey(STORAGE_KEY);
@@ -16498,7 +16587,7 @@ img.ProseMirror-separator {
   function buildFragment(schema, html, block2) {
     const dom = document.createElement("div");
     dom.innerHTML = html;
-    const parsed = DOMParser.fromSchema(schema).parse(dom, { preserveWhitespace: "full" });
+    const parsed = DOMParser.fromSchema(schema).parse(dom, { preserveWhitespace: block2 ? false : "full" });
     if (block2) return parsed.content;
     const inline2 = [];
     parsed.content.forEach((node) => {
@@ -16532,7 +16621,7 @@ img.ProseMirror-separator {
           const docSize = state.doc.content.size;
           const from2 = Math.max(0, Math.min(params.from, docSize));
           const to = Math.max(from2, Math.min(params.to, docSize));
-          if (params.kind !== "insert" && from2 >= to) return false;
+          if (params.kind === "delete" && from2 >= to) return false;
           const id = params.id ?? `sug-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           const original = params.kind === "insert" ? "" : state.doc.textBetween(from2, to, "\n");
           let newFrom = to;
@@ -16660,6 +16749,109 @@ img.ProseMirror-separator {
     return items.find((s) => inside(s, from2) || inside(s, to) || from2 <= s.oldFrom && to >= s.newTo);
   }
 
+  // client/editor/inline-completion.ts
+  var MIN_CHARS = 4;
+  var MAX_CONTEXT = 1200;
+  function completionContextAt(editor2) {
+    const { selection, doc: doc3 } = editor2.state;
+    if (!selection.empty) return null;
+    const $from = selection.$from;
+    if ($from.parent.type.name !== "paragraph") return null;
+    if ($from.parentOffset !== $from.parent.content.size) return null;
+    const paragraph2 = $from.parent.textContent;
+    if (paragraph2.trim().length < MIN_CHARS) return null;
+    let heading2;
+    if ($from.depth > 0) {
+      for (let i2 = $from.index(0); i2 >= 0; i2--) {
+        const node = doc3.child(i2);
+        if (node.type.name === "heading") {
+          heading2 = node.textContent.trim() || void 0;
+          break;
+        }
+      }
+    }
+    const pos = selection.from;
+    return {
+      pos,
+      before: doc3.textBetween(0, pos, "\n", " ").slice(-MAX_CONTEXT),
+      heading: heading2,
+      docSize: doc3.content.size
+    };
+  }
+  var InlineCompletion = class {
+    constructor(editor2, hooks, delayMs = 1200) {
+      __publicField(this, "editor", editor2);
+      __publicField(this, "hooks", hooks);
+      __publicField(this, "delayMs", delayMs);
+      __publicField(this, "timer");
+      __publicField(this, "inflight", null);
+      __publicField(this, "enabled", true);
+    }
+    get isEnabled() {
+      return this.enabled;
+    }
+    setEnabled(on2) {
+      this.enabled = on2;
+      if (!on2) {
+        this.cancel();
+        this.editor.commands.clearCompletion();
+      }
+    }
+    /** 每次事务 / 选区变化后调用：重新开始计时 */
+    schedule() {
+      this.cancel();
+      if (!this.enabled || !this.hooks.canTrigger()) return;
+      if (currentCompletion(this.editor)) return;
+      const ctx = completionContextAt(this.editor);
+      if (!ctx) return;
+      this.hooks.onPhase?.("waiting");
+      this.timer = setTimeout(() => void this.run(ctx), this.delayMs);
+    }
+    /** 中止计时与在途请求（用户继续打字、失焦、开始跑 Agent 时） */
+    cancel() {
+      clearTimeout(this.timer);
+      this.timer = void 0;
+      this.inflight?.abort();
+      this.inflight = null;
+      this.hooks.onPhase?.("idle");
+    }
+    async run(ctx) {
+      if (!this.enabled || !this.hooks.canTrigger() || !this.stillValid(ctx)) {
+        this.hooks.onPhase?.("idle");
+        return;
+      }
+      const controller = new AbortController();
+      this.inflight = controller;
+      this.hooks.onPhase?.("loading");
+      try {
+        const res = await fetch("/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ before: ctx.before, heading: ctx.heading }),
+          signal: controller.signal
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const text2 = (data.text ?? "").trim();
+        if (controller.signal.aborted || !this.stillValid(ctx) || !text2) {
+          this.hooks.onPhase?.("idle");
+          return;
+        }
+        this.editor.commands.setCompletion({ text: text2, pos: ctx.pos });
+        this.hooks.onPhase?.("ready");
+      } catch {
+        this.hooks.onPhase?.("idle");
+      } finally {
+        if (this.inflight === controller) this.inflight = null;
+      }
+    }
+    /** 光标和文档都没动过，这条续写才还对得上 */
+    stillValid(ctx) {
+      const { selection, doc: doc3 } = this.editor.state;
+      return selection.empty && selection.from === ctx.pos && doc3.content.size === ctx.docSize;
+    }
+  };
+
   // client/editor/blocks.ts
   function scanBlocks(editor2) {
     const blocks = [];
@@ -16721,15 +16913,16 @@ img.ProseMirror-separator {
   }
   function resolveProposal(editor2, edit) {
     const ranges = scanBlocks(editor2);
-    if (ranges.length === 0) return null;
     if (edit.kind === "insert") {
-      if (edit.blockId < 0) {
-        return { from: ranges[0].pos, to: ranges[0].pos, block: ranges[0], original: "", block_level: true };
+      if (edit.blockId < 0 || ranges.length === 0) {
+        const pos = ranges[0]?.pos ?? 0;
+        return { from: pos, to: pos, block: ranges[0] ?? null, original: "", block_level: true };
       }
       const anchor = pickBlock(ranges, edit, () => true) ?? ranges.find((b) => b.id === edit.blockId);
       if (!anchor) return null;
       return { from: anchor.end, to: anchor.end, block: anchor, original: "", block_level: true };
     }
+    if (ranges.length === 0) return null;
     if (edit.kind === "replace" && edit.find) {
       const find2 = edit.find;
       const block3 = pickBlock(ranges, edit, (b) => b.text.includes(find2));
@@ -16743,6 +16936,9 @@ img.ProseMirror-separator {
     const block2 = pickBlock(ranges, edit, () => true, true);
     if (!block2) return null;
     if (edit.kind === "delete") {
+      return { from: block2.pos, to: block2.end, block: block2, original: block2.text, block_level: true };
+    }
+    if (block2.from === block2.to) {
       return { from: block2.pos, to: block2.end, block: block2, original: block2.text, block_level: true };
     }
     return { from: block2.from, to: block2.to, block: block2, original: block2.text, block_level: false };
@@ -17942,7 +18138,7 @@ img.ProseMirror-separator {
         mapFrom = remap.maps.length;
       }
       let transform = state.tr;
-      let selection, remaining;
+      let selection, remaining2;
       let addAfter = [], addBefore = [];
       this.items.forEach((item, i2) => {
         if (!item.step) {
@@ -17969,11 +18165,11 @@ img.ProseMirror-separator {
         }
         if (item.selection) {
           selection = remap ? item.selection.map(remap.slice(mapFrom)) : item.selection;
-          remaining = new _Branch(this.items.slice(0, end).append(addBefore.reverse().concat(addAfter)), this.eventCount - 1);
+          remaining2 = new _Branch(this.items.slice(0, end).append(addBefore.reverse().concat(addAfter)), this.eventCount - 1);
           return false;
         }
       }, this.items.length, 0);
-      return { remaining, transform, selection };
+      return { remaining: remaining2, transform, selection };
     }
     // Create a new branch with the given transform added.
     addTransform(transform, selection, histOptions, preserveItems) {
@@ -22660,7 +22856,8 @@ img.ProseMirror-separator {
         Placeholder.configure({
           placeholder: ({ node }) => node.type.name === "paragraph" ? "\u5F00\u59CB\u5199\u4F5C\uFF0C\u6216\u6309 / \u5524\u8D77\u547D\u4EE4\u3001\u6309 \u2318K \u8BA9 Agent \u63A5\u624B\u3002" : ""
         }),
-        AiSuggestion
+        AiSuggestion,
+        AiCompletion
       ],
       content: "<p></p>",
       onSelectionUpdate: hooks.onSelectionUpdate,
@@ -22673,6 +22870,7 @@ img.ProseMirror-separator {
     return {
       undo: () => editor2.chain().focus().undo().run(),
       redo: () => editor2.chain().focus().redo().run(),
+      paragraph: () => editor2.chain().focus().setParagraph().run(),
       h1: () => editor2.chain().focus().toggleHeading({ level: 1 }).run(),
       h2: () => editor2.chain().focus().toggleHeading({ level: 2 }).run(),
       h3: () => editor2.chain().focus().toggleHeading({ level: 3 }).run(),
@@ -22693,19 +22891,28 @@ img.ProseMirror-separator {
       link: helpers.setLink,
       image: helpers.insertImage,
       table: () => editor2.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+      addRowBefore: () => editor2.chain().focus().addRowBefore().run(),
+      addRowAfter: () => editor2.chain().focus().addRowAfter().run(),
+      addColumnBefore: () => editor2.chain().focus().addColumnBefore().run(),
+      addColumnAfter: () => editor2.chain().focus().addColumnAfter().run(),
+      deleteRow: () => editor2.chain().focus().deleteRow().run(),
+      deleteColumn: () => editor2.chain().focus().deleteColumn().run(),
+      deleteTable: () => editor2.chain().focus().deleteTable().run(),
       clearFormat: () => editor2.chain().focus().unsetAllMarks().clearNodes().run()
     };
   }
+  var OWNS_FOCUS = /* @__PURE__ */ new Set(["link", "image"]);
   function bindToolbar(toolbar, editor2, cmdMap) {
     $$("button[data-cmd]", toolbar).forEach((btn) => {
       btn.addEventListener("click", () => {
         const cmd = btn.dataset.cmd;
         if (cmd && cmdMap[cmd]) cmdMap[cmd]();
-        editor2.commands.focus();
+        if (!cmd || !OWNS_FOCUS.has(cmd)) editor2.commands.focus();
       });
     });
     return function refresh() {
       const active = {
+        paragraph: editor2.isActive("paragraph"),
         h1: editor2.isActive("heading", { level: 1 }),
         h2: editor2.isActive("heading", { level: 2 }),
         h3: editor2.isActive("heading", { level: 3 }),
@@ -22722,11 +22929,14 @@ img.ProseMirror-separator {
         alignCenter: editor2.isActive({ textAlign: "center" }),
         alignRight: editor2.isActive({ textAlign: "right" }),
         alignJustify: editor2.isActive({ textAlign: "justify" }),
-        link: editor2.isActive("link")
+        link: editor2.isActive("link"),
+        table: editor2.isActive("table")
       };
       $$("button[data-cmd]", toolbar).forEach((btn) => {
         const cmd = btn.dataset.cmd;
-        if (cmd && cmd in active) btn.classList.toggle("active", active[cmd]);
+        if (!cmd || !(cmd in active)) return;
+        btn.classList.toggle("active", active[cmd]);
+        btn.setAttribute("aria-pressed", String(active[cmd]));
       });
     };
   }
@@ -28688,6 +28898,41 @@ img.ProseMirror-separator {
     return md.renderInline(markdown.replace(/\s*\n\s*/g, " "));
   }
 
+  // client/ui/toast.ts
+  var timer;
+  var hideTimer;
+  function toast(message, type, action) {
+    const node = $("#toast");
+    clearTimeout(timer);
+    clearTimeout(hideTimer);
+    node.className = `toast ${type ?? ""}`;
+    node.innerHTML = `<span class="toast-msg">${esc(message)}</span>`;
+    if (action) {
+      const btn = el("button", "toast-action");
+      btn.type = "button";
+      btn.textContent = action.label;
+      btn.addEventListener("click", () => {
+        dismissToast();
+        action.onClick();
+      });
+      node.append(btn);
+    }
+    node.hidden = false;
+    requestAnimationFrame(() => node.classList.add("show"));
+    timer = setTimeout(dismissToast, action ? 6e3 : 3200);
+  }
+  function dismissToast() {
+    const node = $("#toast");
+    clearTimeout(timer);
+    clearTimeout(hideTimer);
+    if (node.hidden) return;
+    node.classList.remove("show");
+    hideTimer = setTimeout(() => {
+      node.hidden = true;
+      node.innerHTML = "";
+    }, 200);
+  }
+
   // client/agent/protocol.ts
   var TOOL_LABELS = {
     read_blocks: "\u8BFB\u53D6\u6587\u6863",
@@ -28705,54 +28950,165 @@ img.ProseMirror-separator {
     rejected: "\u5DF2\u62D2\u7EDD",
     unresolved: "\u65E0\u6CD5\u5B9A\u4F4D"
   };
+  var PROPOSE_TOOLS = /* @__PURE__ */ new Set(["propose_replace", "propose_insert", "propose_delete"]);
+  function formatDuration(ms) {
+    return ms < 950 ? `${Math.max(1, Math.round(ms))}ms` : `${(ms / 1e3).toFixed(1)}s`;
+  }
   var Turn = class {
     constructor(hooks) {
       __publicField(this, "hooks", hooks);
       __publicField(this, "root", el("div", "msg agent"));
       __publicField(this, "status", el("div", "turn-status"));
+      __publicField(this, "traceBox", el("details", "trace-box"));
+      __publicField(this, "traceHead", el("summary", "trace-head"));
+      __publicField(this, "traceSum", el("span", "trace-sum"));
       __publicField(this, "trace", el("div", "trace"));
       __publicField(this, "answer", el("div", "answer"));
       __publicField(this, "edits", el("div", "edit-list"));
       __publicField(this, "sources", el("details", "sources"));
       __publicField(this, "calls", /* @__PURE__ */ new Map());
+      /** 每条非聚合工具调用的起始时间，toolResult 落地时算耗时——直接把"读文档到底快不快"摆出来看 */
+      __publicField(this, "callStarted", /* @__PURE__ */ new Map());
       __publicField(this, "answerText", "");
       __publicField(this, "thinkingText", "");
       __publicField(this, "thinkingLine", el("div", "trace-thinking"));
-      this.root.append(this.status, this.trace, this.answer, this.edits, this.sources);
+      /** 摘要统计：步数 / 工具调用数 / 失败数 */
+      __publicField(this, "steps", 0);
+      __publicField(this, "toolCalls", 0);
+      __publicField(this, "toolFails", 0);
+      /** 用户手动开合过就不再自动折叠——别跟人的明确选择对着干 */
+      __publicField(this, "traceLocked", false);
+      /** propose_* 聚合行：懒创建，后续调用原地更新而不是各起一行 */
+      __publicField(this, "proposeRow", null);
+      __publicField(this, "proposeOk", 0);
+      /** 状态文案的"纯文本"部分与展示的计时是分开的——setStatus 频繁被不同文案调用，
+       *  计时逻辑只应该跟"现在处于第几步"绑定，不该跟着每次文案变化重新数起 */
+      __publicField(this, "statusKind", "running");
+      __publicField(this, "statusText", "");
+      __publicField(this, "stepStartedAt", Date.now());
+      __publicField(this, "tickTimer");
+      this.traceHead.innerHTML = '<span class="chev" aria-hidden="true">\u203A</span><span>\u6267\u884C\u8F68\u8FF9</span>';
+      this.traceHead.append(this.traceSum);
+      this.traceBox.append(this.traceHead, this.trace);
+      this.traceBox.open = true;
+      this.traceBox.hidden = true;
+      this.traceHead.addEventListener("click", () => {
+        this.traceLocked = true;
+      });
+      this.root.append(this.status, this.traceBox, this.answer, this.edits, this.sources);
       this.sources.hidden = true;
       this.answer.hidden = true;
       this.setStatus("running", "\u6B63\u5728\u7406\u89E3\u4F60\u7684\u6307\u4EE4\u2026");
     }
+    /** 轨迹一有内容就现身，并刷新折叠头上的摘要 */
+    touchTrace() {
+      this.traceBox.hidden = false;
+      this.updateTraceSummary();
+    }
+    updateTraceSummary() {
+      const parts = [];
+      if (this.steps > 0) parts.push(`${this.steps} \u6B65`);
+      if (this.toolCalls > 0) parts.push(`${this.toolCalls} \u6B21\u5DE5\u5177\u8C03\u7528`);
+      if (this.toolFails > 0) parts.push(`${this.toolFails} \u6B21\u5931\u8D25`);
+      this.traceSum.textContent = parts.join(" \xB7 ");
+    }
+    /**
+     * 一轮结束后把轨迹收起来。
+     *
+     * 过程可见的价值在"正在跑的时候"——跑完之后，用户要看的是回答和提案，
+     * 十几行工具调用横在中间只会把结果挤出视野。出错的那轮例外：那正是要看细节的时候。
+     */
+    collapseTrace() {
+      if (this.traceBox.hidden || this.traceLocked) return;
+      this.traceBox.open = false;
+    }
     setStatus(kind, text2) {
-      this.status.className = `turn-status ${kind}`;
-      this.status.innerHTML = (kind === "running" ? '<span class="spinner"></span>' : "") + `<span>${esc(text2)}</span>`;
+      this.statusKind = kind;
+      this.statusText = text2;
+      if (kind === "running") {
+        if (!this.tickTimer) this.tickTimer = setInterval(() => this.renderStatus(), 1e3);
+      } else if (this.tickTimer) {
+        clearInterval(this.tickTimer);
+        this.tickTimer = void 0;
+      }
+      this.renderStatus();
+    }
+    renderStatus() {
+      const elapsedMs = Date.now() - this.stepStartedAt;
+      const showElapsed = this.statusKind === "running" && elapsedMs >= 1e3;
+      this.status.className = `turn-status ${this.statusKind}`;
+      this.status.innerHTML = (this.statusKind === "running" ? '<span class="spinner"></span>' : "") + `<span>${esc(this.statusText)}</span>` + (showElapsed ? `<span class="elapsed"> \xB7 ${esc(formatDuration(elapsedMs))}</span>` : "");
     }
     step(index) {
       this.thinkingText = "";
+      if (index > this.steps) {
+        const isFirstStep = this.steps === 0;
+        this.steps = index;
+        this.touchTrace();
+        if (!isFirstStep) {
+          const divider = el("div", "trace-step");
+          divider.textContent = `\u7B2C ${index} \u6B65`;
+          this.trace.append(divider);
+        }
+      }
+      this.stepStartedAt = Date.now();
       this.setStatus("running", `\u7B2C ${index} \u6B65 \xB7 \u63A8\u7406\u4E2D`);
     }
     /** 中间步骤的旁白：只保留最新一段，避免刷屏 */
     thinking(chunk) {
       this.thinkingText += chunk;
+      this.touchTrace();
       if (!this.thinkingLine.isConnected) this.trace.append(this.thinkingLine);
       const flat = this.thinkingText.replace(/\s+/g, " ").trim();
       this.thinkingLine.textContent = flat.length > 160 ? `\u2026${flat.slice(-160)}` : flat;
     }
     toolCall(id, name, args) {
+      this.thinkingLine.remove();
+      this.toolCalls += 1;
+      this.touchTrace();
+      if (PROPOSE_TOOLS.has(name)) {
+        this.setStatus("running", "\u6B63\u5728\u63D0\u51FA\u4FEE\u6539\u2026");
+        return;
+      }
       const row = el("div", "trace-item running");
       row.innerHTML = `<span class="tool-dot"></span><span class="tool-name">${esc(TOOL_LABELS[name] ?? name)}</span><span class="tool-args">${esc(summarizeArgs(name, args))}</span><span class="tool-result"></span>`;
       this.calls.set(id, row);
+      this.callStarted.set(id, Date.now());
       this.trace.append(row);
-      this.thinkingLine.remove();
       this.setStatus("running", `${TOOL_LABELS[name] ?? name}\u2026`);
     }
-    toolResult(id, ok, summary) {
+    toolResult(id, name, ok, summary) {
+      if (PROPOSE_TOOLS.has(name)) {
+        if (ok) {
+          this.proposeOk += 1;
+          this.renderProposeRow();
+        } else {
+          this.toolFails += 1;
+          const row2 = el("div", "trace-item fail");
+          row2.innerHTML = `<span class="tool-dot"></span><span class="tool-name">${esc(TOOL_LABELS[name] ?? name)}</span><span class="tool-args"></span><span class="tool-result">${esc(summary)}</span>`;
+          this.trace.append(row2);
+          this.updateTraceSummary();
+        }
+        return;
+      }
       const row = this.calls.get(id);
       if (!row) return;
       row.classList.remove("running");
       row.classList.add(ok ? "ok" : "fail");
+      const started = this.callStarted.get(id);
+      const duration = started != null ? ` \xB7 ${formatDuration(Date.now() - started)}` : "";
       const slot = row.querySelector(".tool-result");
-      if (slot) slot.textContent = summary;
+      if (slot) slot.textContent = `${summary}${duration}`;
+      if (!ok) this.toolFails += 1;
+      this.updateTraceSummary();
+    }
+    /** propose_* 的聚合行：懒创建，之后原地刷新计数，不再逐条铺开 */
+    renderProposeRow() {
+      if (!this.proposeRow) {
+        this.proposeRow = el("div", "trace-item ok trace-aggregate");
+        this.trace.append(this.proposeRow);
+      }
+      this.proposeRow.innerHTML = `<span class="tool-dot"></span><span class="tool-name">${esc(TOOL_LABELS.propose_replace)}</span><span class="tool-args"></span><span class="tool-result">${this.proposeOk} \u5904</span>`;
     }
     answerDelta(chunk) {
       this.answerText += chunk;
@@ -28760,29 +29116,39 @@ img.ProseMirror-separator {
       this.answer.innerHTML = md.render(this.answerText);
     }
     addEdit(edit, state) {
-      const card = el("div", `edit-card ${state}`);
+      const card = el("details", `edit-card ${state}`);
+      if (state === "pending" || state === "unresolved") card.open = true;
       card.dataset.proposal = edit.id;
       const kindLabel = edit.kind === "insert" ? "\u65B0\u589E" : edit.kind === "delete" ? "\u5220\u9664" : "\u4FEE\u6539";
       const before = edit.kind === "insert" ? "" : edit.find ?? edit.blockText;
       const after = edit.kind === "delete" ? "" : edit.replacement;
-      card.innerHTML = `<div class="edit-head"><span class="edit-kind ${edit.kind}">${kindLabel}</span><span class="edit-loc">\u5757 ${edit.blockId < 0 ? "\u5F00\u5934" : edit.blockId}</span><span class="edit-state">${STATE_LABEL[state]}</span></div><div class="edit-reason">${esc(edit.reason)}</div>` + (before ? `<div class="edit-diff old">${esc(clip(before))}</div>` : "") + (after ? `<div class="edit-diff new">${esc(clip(after))}</div>` : "") + `<div class="edit-actions"><button data-act="focus">\u5B9A\u4F4D</button><button data-act="reject" class="reject">\u62D2\u7EDD</button><button data-act="accept" class="accept">\u91C7\u7EB3</button></div>`;
+      card.innerHTML = `<summary class="edit-head"><span class="chev" aria-hidden="true">\u203A</span><span class="edit-kind ${edit.kind}">${kindLabel}</span><span class="edit-loc">\u5757 ${edit.blockId < 0 ? "\u5F00\u5934" : edit.blockId}</span><span class="edit-state">${STATE_LABEL[state]}</span></summary><div class="edit-body"><div class="edit-reason">${esc(edit.reason)}</div>` + (before ? `<div class="edit-diff old">${esc(clip(before))}</div>` : "") + (after ? `<div class="edit-diff new">${esc(clip(after))}</div>` : "") + `<div class="edit-actions"><button data-act="focus">\u5B9A\u4F4D</button><button data-act="reject" class="reject">\u62D2\u7EDD</button><button data-act="accept" class="accept">\u91C7\u7EB3</button></div></div>`;
       card.querySelectorAll("button[data-act]").forEach((btn) => {
         btn.addEventListener(
           "click",
           () => this.hooks.onEditAction(edit.id, btn.dataset.act)
         );
       });
+      card.addEventListener("mouseenter", () => this.hooks.onEditHover(edit.id, true));
+      card.addEventListener("mouseleave", () => this.hooks.onEditHover(edit.id, false));
       this.edits.append(card);
       return card;
     }
     setEditState(proposalId, state) {
       const card = this.edits.querySelector(`[data-proposal="${CSS.escape(proposalId)}"]`);
       if (!card) return;
-      card.className = `edit-card ${state}`;
+      const wasLinked = card.classList.contains("linked");
+      card.className = `edit-card ${state}${wasLinked ? " linked" : ""}`;
       const slot = card.querySelector(".edit-state");
       if (slot) slot.textContent = STATE_LABEL[state];
       const actions = card.querySelector(".edit-actions");
       if (actions) actions.hidden = state !== "pending";
+      if (state !== "pending" && state !== "unresolved") card.open = false;
+    }
+    /** 正文里的 diff 片段被悬停/取消悬停时，从外部点亮/熄灭对应卡片——"正文->卡片"那一半 */
+    setHighlight(proposalId, on2) {
+      const card = this.edits.querySelector(`[data-proposal="${CSS.escape(proposalId)}"]`);
+      card?.classList.toggle("linked", on2);
     }
     setSources(sources) {
       if (sources.length === 0) return;
@@ -28837,7 +29203,18 @@ img.ProseMirror-separator {
       document.querySelectorAll("#agent-mode button[data-mode]").forEach((btn) => {
         btn.addEventListener("click", () => this.setMode(btn.dataset.mode));
       });
-      $("#agent-clear").addEventListener("click", () => this.clear());
+      document.querySelectorAll("#agent-empty .ex[data-example]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const prompt = btn.dataset.example;
+          if (!prompt || this.sendBtn.disabled) return;
+          this.setMode("agent");
+          this.hooks.onSubmit(prompt, "agent");
+        });
+      });
+      $("#agent-clear").addEventListener("click", () => void (async () => {
+        if (this.thread.childElementCount > 1 && !await this.hooks.beforeClear()) return;
+        this.clear();
+      })());
     }
     autoGrow() {
       this.input.style.height = "auto";
@@ -28853,13 +29230,17 @@ img.ProseMirror-separator {
     getMode() {
       return this.mode;
     }
-    /** 更新输入框上方的上下文标签（选区 / 文档 / 建议数） */
+    /** 更新输入框上方的上下文标签（选区 / 文档 / 建议数 / 来源状态） */
     setContext(chips) {
-      this.ctxBar.innerHTML = chips.map((c) => `<span class="chip">${esc(c)}</span>`).join("");
+      this.ctxBar.innerHTML = chips.map((c) => typeof c === "string" ? { label: c } : c).map((c) => `<span class="chip${c.warn ? " warn" : ""}">${esc(c.label)}</span>`).join("");
     }
     submit() {
       const text2 = this.input.value.trim();
-      if (!text2 || this.sendBtn.disabled) return;
+      if (!text2) return;
+      if (this.sendBtn.disabled) {
+        toast("Agent \u6B63\u5728\u6267\u884C\uFF0C\u5148\u70B9\u300C\u505C\u6B62\u300D\u6216\u7B49\u5B83\u7ED3\u675F", "err");
+        return;
+      }
       this.input.value = "";
       this.autoGrow();
       this.hooks.onSubmit(text2, this.mode);
@@ -28901,9 +29282,14 @@ img.ProseMirror-separator {
     setEditState(proposalId, state) {
       this.ownerOfProposal.get(proposalId)?.setEditState(proposalId, state);
     }
-    finishTurn(turn, summary) {
+    /** 供正文侧悬停回调使用：点亮/熄灭某条提案对应的卡片 */
+    setEditHighlight(proposalId, on2) {
+      this.ownerOfProposal.get(proposalId)?.setHighlight(proposalId, on2);
+    }
+    finishTurn(turn, summary, kind = "done") {
       if (turn.answerPlain.trim()) this.history.push({ role: "assistant", content: turn.answerPlain.trim() });
-      turn.setStatus("done", summary);
+      turn.setStatus(kind, summary);
+      turn.collapseTrace();
       this.scroll();
     }
     scroll() {
@@ -28943,6 +29329,9 @@ img.ProseMirror-separator {
     contains(node) {
       return !this.root.hidden && this.root.contains(node);
     }
+    get hidden() {
+      return this.root.hidden;
+    }
     hide() {
       this.root.hidden = true;
     }
@@ -28974,17 +29363,93 @@ img.ProseMirror-separator {
     }
   };
 
-  // client/ui/toast.ts
-  var timer;
-  function toast(message, type) {
-    const node = $("#toast");
-    node.textContent = message;
-    node.className = `toast ${type ?? ""}`;
-    node.hidden = false;
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      node.hidden = true;
-    }, 3200);
+  // client/ui/confirm.ts
+  function openModal(spec) {
+    const root2 = $("#confirm");
+    const okBtn = $("#confirm-ok");
+    const cancelBtn = $("#confirm-cancel");
+    const input = $("#confirm-input");
+    const body = $("#confirm-body");
+    const returnFocus = document.activeElement;
+    $("#confirm-title").textContent = spec.title;
+    body.innerHTML = spec.body ?? "";
+    body.hidden = !spec.body;
+    okBtn.textContent = spec.okLabel ?? "\u786E\u5B9A";
+    cancelBtn.textContent = spec.cancelLabel ?? "\u53D6\u6D88";
+    okBtn.className = `btn ${spec.danger ? "danger" : "primary"}`;
+    input.hidden = !spec.withInput;
+    input.value = spec.withInput ? spec.value ?? "" : "";
+    input.placeholder = spec.placeholder ?? "";
+    root2.hidden = false;
+    if (spec.withInput) {
+      input.focus();
+      input.select();
+    } else {
+      okBtn.focus();
+    }
+    return new Promise((resolve) => {
+      const focusables = spec.withInput ? [input, cancelBtn, okBtn] : [okBtn, cancelBtn];
+      const settle = (result) => {
+        root2.hidden = true;
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        root2.removeEventListener("mousedown", onBackdrop);
+        document.removeEventListener("keydown", onKey, true);
+        returnFocus?.focus?.();
+        resolve(result);
+      };
+      const confirmValue = () => {
+        if (!spec.withInput) return "";
+        const v = input.value.trim();
+        if (!v && !spec.allowEmpty) return null;
+        return v;
+      };
+      const onOk = () => {
+        const v = confirmValue();
+        if (v === null) {
+          input.focus();
+          return;
+        }
+        settle(v);
+      };
+      const onCancel = () => settle(null);
+      const onBackdrop = (e) => {
+        if (e.target === root2) settle(null);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          settle(null);
+          return;
+        }
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          onOk();
+          return;
+        }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          const i2 = focusables.indexOf(document.activeElement);
+          const next2 = (i2 + (e.shiftKey ? -1 : 1) + focusables.length) % focusables.length;
+          focusables[next2].focus();
+        }
+      };
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      root2.addEventListener("mousedown", onBackdrop);
+      document.addEventListener("keydown", onKey, true);
+    });
+  }
+  async function confirmDialog(opts) {
+    return await openModal({ ...opts, withInput: false }) !== null;
+  }
+  function promptDialog(opts) {
+    return openModal({ ...opts, withInput: true });
+  }
+  function confirmOpen() {
+    return !$("#confirm").hidden;
   }
 
   // client/ui/doc-io.ts
@@ -28997,7 +29462,7 @@ img.ProseMirror-separator {
         toast("\u4EC5\u652F\u6301 pdf / docx / md / markdown / txt", "err");
         return;
       }
-      if (!hooks.beforeReplaceContent()) return;
+      if (!await hooks.beforeReplaceContent()) return;
       toast(`\u6B63\u5728\u89E3\u6790\u5E76\u5165\u5E93\u300C${file.name}\u300D\u2026\uFF08\u542B\u5411\u91CF\u5316\uFF09`);
       try {
         const form = new FormData();
@@ -29037,21 +29502,30 @@ img.ProseMirror-separator {
     });
     const mask = $("#drop-mask");
     let depth = 0;
+    const isFileDrag = (e) => {
+      const types = e.dataTransfer?.types;
+      return types ? [...types].includes("Files") : false;
+    };
     window.addEventListener("dragenter", (e) => {
+      if (!isFileDrag(e)) return;
       e.preventDefault();
       depth++;
       mask.classList.add("show");
     });
     window.addEventListener("dragleave", (e) => {
+      if (depth === 0) return;
       e.preventDefault();
       depth = Math.max(0, depth - 1);
       if (depth === 0) mask.classList.remove("show");
     });
-    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("dragover", (e) => {
+      if (isFileDrag(e)) e.preventDefault();
+    });
     window.addEventListener("drop", (e) => {
-      e.preventDefault();
       depth = 0;
       mask.classList.remove("show");
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
       const file = e.dataTransfer?.files?.[0];
       if (file) void upload(file);
     });
@@ -29064,38 +29538,434 @@ img.ProseMirror-separator {
       a.click();
       URL.revokeObjectURL(url);
     }
-    $("#export-html").addEventListener("click", () => {
-      if (!hooks.beforeReplaceContent()) return;
+    $("#export-html").addEventListener("click", () => void (async () => {
+      if (!await hooks.beforeReplaceContent()) return;
       const html = '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="UTF-8" />\n<title>Agent Editor \u5BFC\u51FA</title>\n<style>body{max-width:760px;margin:40px auto;font-family:-apple-system,"PingFang SC",sans-serif;line-height:1.75;color:#1a1d24;padding:0 20px;}</style>\n</head>\n<body>\n' + editor2.getHTML() + "\n</body>\n</html>";
       download("document.html", html, "text/html");
       toast("\u5DF2\u5BFC\u51FA HTML", "ok");
-    });
-    $("#export-md").addEventListener("click", () => {
-      if (!hooks.beforeReplaceContent()) return;
+    })());
+    $("#export-md").addEventListener("click", () => void (async () => {
+      if (!await hooks.beforeReplaceContent()) return;
       download("document.md", turndown.turndown(editor2.getHTML()), "text/markdown");
       toast("\u5DF2\u5BFC\u51FA Markdown", "ok");
-    });
+    })());
     return { upload };
   }
-  function setLink(editor2) {
+  async function setLink(editor2) {
     const prev = editor2.getAttributes("link").href;
-    const url = window.prompt("\u8BF7\u8F93\u5165\u94FE\u63A5\u5730\u5740\uFF08\u7559\u7A7A\u5219\u79FB\u9664\u94FE\u63A5\uFF09", prev ?? "https://");
-    if (url === null) return;
-    const href = url.trim();
+    const href = await promptDialog({
+      title: prev ? "\u7F16\u8F91\u94FE\u63A5" : "\u63D2\u5165\u94FE\u63A5",
+      body: "\u7559\u7A7A\u5E76\u786E\u5B9A\u53EF\u4EE5<b>\u79FB\u9664</b>\u5F53\u524D\u94FE\u63A5\u3002",
+      value: prev ?? "https://",
+      placeholder: "https://example.com",
+      okLabel: prev ? "\u66F4\u65B0" : "\u63D2\u5165",
+      allowEmpty: true
+    });
+    if (href === null) return;
     if (!href) {
       editor2.chain().focus().extendMarkRange("link").unsetLink().run();
       return;
     }
     editor2.chain().focus().extendMarkRange("link").setLink({ href }).run();
   }
-  function insertImage(editor2) {
-    const url = window.prompt("\u8BF7\u8F93\u5165\u56FE\u7247 URL\uFF08\u7559\u7A7A\u5E76\u786E\u5B9A\u5219\u4ECE\u672C\u5730\u4E0A\u4F20\uFF09", "");
+  async function insertImage(editor2) {
+    const url = await promptDialog({
+      title: "\u63D2\u5165\u56FE\u7247",
+      body: "\u586B\u5165\u56FE\u7247\u5730\u5740\uFF1B<b>\u7559\u7A7A\u5E76\u786E\u5B9A</b>\u5219\u6539\u4E3A\u4ECE\u672C\u5730\u9009\u6587\u4EF6\u3002",
+      placeholder: "https://\u2026 \u6216\u7559\u7A7A\u4ECE\u672C\u5730\u4E0A\u4F20",
+      okLabel: "\u63D2\u5165",
+      allowEmpty: true
+    });
     if (url === null) return;
-    if (url.trim() === "") {
+    if (!url) {
       $("#image-input").click();
       return;
     }
-    editor2.chain().focus().setImage({ src: url.trim() }).run();
+    editor2.chain().focus().setImage({ src: url }).run();
+  }
+
+  // client/ui/add-source.ts
+  var SUPPORTED2 = /\.(pdf|docx|md|markdown|txt)$/i;
+  var MAX_BYTES = 50 * 1024 * 1024;
+  var openState = false;
+  function addSourceOpen() {
+    return openState;
+  }
+  function formatSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+  var AddSourceModal = class {
+    constructor(opts) {
+      __publicField(this, "root", $("#add-source"));
+      __publicField(this, "tabsEl", $("#add-source-tabs"));
+      __publicField(this, "searchPane", $("#add-source-search"));
+      __publicField(this, "uploadPane", $("#add-source-upload"));
+      __publicField(this, "queryInput", $("#add-source-query"));
+      __publicField(this, "runBtn", $("#add-source-run"));
+      __publicField(this, "resultsEl", $("#add-source-results"));
+      __publicField(this, "dropEl", $("#add-source-drop"));
+      __publicField(this, "pickBtn", $("#add-source-pick"));
+      __publicField(this, "filesEl", $("#add-source-files"));
+      __publicField(this, "fileInput", $("#add-source-file-input"));
+      __publicField(this, "countEl", $("#add-source-count"));
+      __publicField(this, "submitBtn", $("#add-source-submit"));
+      __publicField(this, "cancelBtn", $("#add-source-cancel"));
+      __publicField(this, "closeBtn", $("#add-source-close"));
+      __publicField(this, "hits", []);
+      __publicField(this, "picked", /* @__PURE__ */ new Set());
+      __publicField(this, "files", []);
+      /** 已在当前来源里的文档：仍然展示，但不能重复勾选（勾了也不会有任何变化） */
+      __publicField(this, "enabled", /* @__PURE__ */ new Set());
+      __publicField(this, "searching", false);
+      __publicField(this, "submitting", false);
+      __publicField(this, "onAdd");
+      __publicField(this, "returnFocus", null);
+      __publicField(this, "onKey", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          this.close();
+        }
+      });
+      __publicField(this, "onBackdrop", (e) => {
+        if (e.target === this.root) this.close();
+      });
+      this.onAdd = opts.onAdd;
+      this.tabsEl.querySelectorAll("button[data-pane]").forEach((btn) => {
+        btn.addEventListener("click", () => this.setPane(btn.dataset.pane === "upload" ? "upload" : "search"));
+      });
+      this.runBtn.addEventListener("click", () => void this.search());
+      this.queryInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          void this.search();
+        }
+      });
+      this.pickBtn.addEventListener("click", () => this.fileInput.click());
+      this.fileInput.addEventListener("change", () => {
+        this.addFiles([...this.fileInput.files ?? []]);
+        this.fileInput.value = "";
+      });
+      this.dropEl.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        this.dropEl.classList.add("over");
+      });
+      this.dropEl.addEventListener("dragleave", () => this.dropEl.classList.remove("over"));
+      this.dropEl.addEventListener("drop", (e) => {
+        e.preventDefault();
+        this.dropEl.classList.remove("over");
+        this.addFiles([...e.dataTransfer?.files ?? []]);
+      });
+      this.submitBtn.addEventListener("click", () => void this.submit());
+      this.cancelBtn.addEventListener("click", () => this.close());
+      this.closeBtn.addEventListener("click", () => this.close());
+    }
+    /** 打开弹窗；enabled 是当前已在来源里的文件名，用于标出"已在来源中" */
+    show(enabled) {
+      this.enabled = new Set(enabled);
+      this.hits = [];
+      this.picked.clear();
+      this.files = [];
+      this.searching = false;
+      this.submitting = false;
+      this.queryInput.value = "";
+      this.setPane("search");
+      this.renderResults();
+      this.renderFiles();
+      this.renderFooter();
+      this.returnFocus = document.activeElement;
+      this.root.hidden = false;
+      openState = true;
+      document.addEventListener("keydown", this.onKey, true);
+      this.root.addEventListener("mousedown", this.onBackdrop);
+      this.queryInput.focus();
+    }
+    close() {
+      if (!openState) return;
+      if (this.submitting) {
+        toast("\u6B63\u5728\u5165\u5E93\uFF0C\u8BF7\u7A0D\u5019\u2026", "err");
+        return;
+      }
+      this.root.hidden = true;
+      openState = false;
+      document.removeEventListener("keydown", this.onKey, true);
+      this.root.removeEventListener("mousedown", this.onBackdrop);
+      this.returnFocus?.focus?.();
+    }
+    setPane(pane) {
+      this.tabsEl.querySelectorAll("button[data-pane]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.pane === pane);
+      });
+      this.searchPane.hidden = pane !== "search";
+      this.uploadPane.hidden = pane === "search";
+    }
+    // ---------- 检索召回 ----------
+    async search() {
+      const query = this.queryInput.value.trim();
+      if (!query) {
+        this.queryInput.focus();
+        return;
+      }
+      if (this.searching) return;
+      this.searching = true;
+      this.runBtn.disabled = true;
+      this.resultsEl.innerHTML = `<div class="add-source-empty">\u6B63\u5728\u68C0\u7D22\u77E5\u8BC6\u5E93\u2026</div>`;
+      try {
+        const res = await fetch("/sources/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (!openState) return;
+        this.hits = data.results ?? [];
+        this.renderResults();
+      } catch (err) {
+        if (!openState) return;
+        const message = err instanceof Error ? err.message : String(err);
+        toast(`\u68C0\u7D22\u5931\u8D25\uFF1A${message}`, "err");
+        this.resultsEl.innerHTML = `<div class="add-source-empty">\u68C0\u7D22\u5931\u8D25\uFF1A${esc(message)}</div>`;
+      } finally {
+        this.searching = false;
+        this.runBtn.disabled = false;
+        this.renderFooter();
+      }
+    }
+    renderResults() {
+      if (this.hits.length === 0) {
+        this.resultsEl.innerHTML = this.queryInput.value.trim() ? `<div class="add-source-empty">\u6CA1\u6709\u53EC\u56DE\u5230\u76F8\u5173\u6765\u6E90\uFF0C\u6362\u4E2A\u8BF4\u6CD5\u8BD5\u8BD5\u3002</div>` : `<div class="add-source-empty">\u7528\u4E00\u53E5\u8BDD\u63CF\u8FF0\u4F60\u8981\u627E\u7684\u8D44\u6599\uFF0C\u4ECE\u77E5\u8BC6\u5E93\u91CC\u53EC\u56DE\u5019\u9009\u6765\u6E90\u3002</div>`;
+        return;
+      }
+      this.resultsEl.innerHTML = "";
+      for (const hit of this.hits) {
+        const already = this.enabled.has(hit.source);
+        const checked = already || this.picked.has(hit.source);
+        const row = el("label", `hit-row${already ? " already" : ""}`);
+        row.innerHTML = `<input type="checkbox" ${checked ? "checked" : ""} ${already ? "disabled" : ""} aria-label="\u6DFB\u52A0\u300C${esc(hit.source)}\u300D\u5230\u5F53\u524D\u6765\u6E90" /><div class="hit-main"><div class="hit-head"><span class="hit-name" title="${esc(hit.source)}">${esc(hit.source)}</span>` + (already ? `<span class="hit-tag">\u5DF2\u5728\u6765\u6E90\u4E2D</span>` : "") + `</div><div class="hit-meta">\u547D\u4E2D ${hit.hits} \u5757 \xB7 \u76F8\u5173\u5EA6 ${hit.score.toFixed(2)}` + (hit.heading ? ` \xB7 ${esc(hit.heading)}` : "") + `</div><div class="hit-snippet">${esc(hit.snippet.slice(0, 220))}${hit.snippet.length > 220 ? "\u2026" : ""}</div></div>`;
+        const checkbox = row.querySelector("input");
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) this.picked.add(hit.source);
+          else this.picked.delete(hit.source);
+          this.renderFooter();
+        });
+        this.resultsEl.append(row);
+      }
+    }
+    // ---------- 本地上传 ----------
+    addFiles(incoming) {
+      let rejected = 0;
+      for (const file of incoming) {
+        if (!SUPPORTED2.test(file.name)) {
+          rejected++;
+          continue;
+        }
+        if (file.size > MAX_BYTES) {
+          toast(`\u300C${file.name}\u300D\u8D85\u8FC7 50MB\uFF0C\u65E0\u6CD5\u4E0A\u4F20`, "err");
+          continue;
+        }
+        if (this.files.some((f) => f.file.name === file.name && f.file.size === file.size)) continue;
+        this.files.push({ file, checked: true, state: "idle", message: "" });
+      }
+      if (rejected > 0) toast(`\u5DF2\u5FFD\u7565 ${rejected} \u4E2A\u4E0D\u652F\u6301\u7684\u6587\u4EF6\uFF08\u4EC5\u652F\u6301 pdf / docx / md / markdown / txt\uFF09`, "err");
+      this.renderFiles();
+      this.renderFooter();
+    }
+    renderFiles() {
+      if (this.files.length === 0) {
+        this.filesEl.innerHTML = "";
+        return;
+      }
+      this.filesEl.innerHTML = "";
+      for (const item of this.files) {
+        const row = el("div", `file-row ${item.state}`);
+        const status = item.state === "uploading" ? "\u6B63\u5728\u89E3\u6790\u5165\u5E93\u2026" : item.state === "done" ? item.message || "\u5DF2\u5165\u5E93" : item.state === "error" ? item.message || "\u5165\u5E93\u5931\u8D25" : formatSize(item.file.size);
+        row.innerHTML = `<input type="checkbox" ${item.checked ? "checked" : ""} ${item.state === "idle" ? "" : "disabled"} aria-label="\u4E0A\u4F20\u300C${esc(item.file.name)}\u300D" /><div class="file-main"><div class="file-name" title="${esc(item.file.name)}">${esc(item.file.name)}</div><div class="file-meta">${esc(status)}</div></div>` + (item.state === "idle" ? `<button type="button" class="file-del" aria-label="\u79FB\u9664">\u2715</button>` : "");
+        const checkbox = row.querySelector("input");
+        checkbox.addEventListener("change", () => {
+          item.checked = checkbox.checked;
+          this.renderFooter();
+        });
+        row.querySelector(".file-del")?.addEventListener("click", () => {
+          this.files = this.files.filter((f) => f !== item);
+          this.renderFiles();
+          this.renderFooter();
+        });
+        this.filesEl.append(row);
+      }
+    }
+    // ---------- 提交 ----------
+    pendingUploads() {
+      return this.files.filter((f) => f.checked && f.state !== "done");
+    }
+    renderFooter() {
+      const uploads = this.pendingUploads().length;
+      const parts = [];
+      if (this.picked.size > 0) parts.push(`\u5DF2\u9009 ${this.picked.size} \u4E2A\u53EC\u56DE\u6765\u6E90`);
+      if (uploads > 0) parts.push(`${uploads} \u4E2A\u5F85\u4E0A\u4F20\u6587\u4EF6`);
+      this.countEl.textContent = parts.join(" \xB7 ");
+      this.submitBtn.disabled = this.submitting || this.picked.size === 0 && uploads === 0;
+      this.submitBtn.textContent = this.submitting ? "\u6B63\u5728\u6DFB\u52A0\u2026" : "\u6DFB\u52A0\u5230\u5F53\u524D\u6765\u6E90";
+    }
+    async submit() {
+      const uploads = this.pendingUploads();
+      const added = [...this.picked];
+      if (added.length === 0 && uploads.length === 0) return;
+      this.submitting = true;
+      this.renderFooter();
+      let failed = 0;
+      for (const item of uploads) {
+        item.state = "uploading";
+        item.message = "";
+        this.renderFiles();
+        try {
+          const form = new FormData();
+          form.append("file", item.file);
+          const res = await fetch("/ingest", { method: "POST", body: form });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          item.state = "done";
+          item.message = `\u5DF2\u5165\u5E93 \xB7 ${data.chunks ?? 0} \u5757`;
+          added.push(data.source || item.file.name);
+        } catch (err) {
+          failed++;
+          item.state = "error";
+          item.message = err instanceof Error ? err.message : String(err);
+        }
+        this.renderFiles();
+      }
+      this.submitting = false;
+      this.renderFooter();
+      if (failed > 0) {
+        toast(`${failed} \u4E2A\u6587\u4EF6\u5165\u5E93\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u5217\u8868`, "err");
+        if (added.length > 0) {
+          added.forEach((s) => this.enabled.add(s));
+          this.picked.clear();
+          this.renderResults();
+          this.renderFooter();
+          void this.onAdd(added);
+        }
+        return;
+      }
+      this.close();
+      void this.onAdd(added);
+    }
+  };
+
+  // client/ui/dropdown.ts
+  var refs = /* @__PURE__ */ new WeakMap();
+  function collect(scope) {
+    return $$("[data-drop]", scope).map((drop) => {
+      const existing = refs.get(drop);
+      if (existing) return existing;
+      const trigger = drop.querySelector("[data-drop-trigger]");
+      const menu = drop.querySelector(".drop-menu");
+      const label = drop.querySelector("[data-drop-label]");
+      const ref = { drop, trigger, menu, initialLabel: label.innerHTML, handlers: [] };
+      refs.set(drop, ref);
+      return ref;
+    });
+  }
+  function on(ref, target, type, handler, options) {
+    target.addEventListener(type, handler, options);
+    ref.handlers.push([target, type, handler]);
+  }
+  function initDropdowns(scope) {
+    const refsList = collect(scope);
+    let openRef = null;
+    const setOpen = (ref) => {
+      if (openRef) {
+        openRef.menu.hidden = true;
+        openRef.trigger.setAttribute("aria-expanded", "false");
+      }
+      openRef = ref;
+      if (ref) {
+        ref.menu.hidden = false;
+        ref.trigger.setAttribute("aria-expanded", "true");
+      }
+    };
+    const closeAll = () => setOpen(null);
+    const onTriggerClick = (ref) => {
+      setOpen(openRef === ref ? null : ref);
+    };
+    const onTriggerKeydown = (ref, e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      setOpen(ref);
+      const items = $$("button[data-cmd]", ref.menu);
+      if (items.length === 0) return;
+      items[e.key === "ArrowDown" ? 0 : items.length - 1].focus();
+    };
+    const onMenuKeydown = (ref, e) => {
+      const items = $$("button[data-cmd]", ref.menu);
+      const index = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (items.length === 0) return;
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        const next2 = index < 0 ? step > 0 ? 0 : items.length - 1 : (index + step + items.length) % items.length;
+        items[next2].focus();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        items[0]?.focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        items[items.length - 1]?.focus();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        setOpen(null);
+        ref.trigger.focus();
+      } else if (e.key === "Tab") {
+        setOpen(null);
+      }
+    };
+    refsList.forEach((ref) => {
+      on(ref, ref.trigger, "click", () => onTriggerClick(ref));
+      on(ref, ref.trigger, "keydown", (e) => onTriggerKeydown(ref, e));
+      on(ref, ref.menu, "keydown", (e) => onMenuKeydown(ref, e));
+      on(ref, ref.menu, "click", (e) => {
+        if (e.target.closest("button[data-cmd]")) setOpen(null);
+      });
+    });
+    const onDocKeydown = (e) => {
+      if (e.key === "Escape" && openRef) {
+        e.stopPropagation();
+        const closing = openRef;
+        setOpen(null);
+        closing.trigger.focus();
+      }
+    };
+    const onDocMousedown = (e) => {
+      if (openRef && !openRef.drop.contains(e.target)) setOpen(null);
+    };
+    document.addEventListener("keydown", onDocKeydown, true);
+    document.addEventListener("mousedown", onDocMousedown);
+    return () => {
+      closeAll();
+      document.removeEventListener("keydown", onDocKeydown, true);
+      document.removeEventListener("mousedown", onDocMousedown);
+      refsList.forEach((ref) => {
+        ref.handlers.forEach(([target, type, fn]) => target.removeEventListener(type, fn));
+        ref.handlers.length = 0;
+      });
+    };
+  }
+  function refreshDropdowns(scope) {
+    collect(scope).forEach(({ drop, trigger, menu, initialLabel }) => {
+      const label = drop.querySelector("[data-drop-label]");
+      if (!label) return;
+      const hit = $$("button[data-cmd]", menu).find((item) => item.classList.contains("active"));
+      const ic = hit?.querySelector(".drop-ic");
+      if (hit && ic) {
+        label.replaceChildren(ic.cloneNode(true));
+        trigger.classList.add("active");
+      } else {
+        label.innerHTML = initialLabel;
+        trigger.classList.remove("active");
+      }
+    });
   }
 
   // client/ui/palette.ts
@@ -29116,14 +29986,18 @@ img.ProseMirror-separator {
       __publicField(this, "input", $("#palette-input"));
       __publicField(this, "list", $("#palette-list"));
       __publicField(this, "ctx", $("#palette-ctx"));
-      __publicField(this, "filtered", []);
+      /** 当前可选行：自由指令行 + 命中的预置指令，键盘与回车共用这一份顺序 */
+      __publicField(this, "rows", []);
       __publicField(this, "active", 0);
       __publicField(this, "hasSelection", false);
       __publicField(this, "onSubmit", () => {
       });
       __publicField(this, "onClose", () => {
       });
-      this.input.addEventListener("input", () => this.render());
+      this.input.addEventListener("input", () => {
+        this.active = 0;
+        this.render();
+      });
       this.input.addEventListener("keydown", (e) => this.onKey(e));
       this.root.addEventListener("mousedown", (e) => {
         if (e.target === this.root) this.close();
@@ -29152,57 +30026,79 @@ img.ProseMirror-separator {
       this.onClose();
     }
     render() {
-      const q = this.input.value.trim().toLowerCase();
-      this.filtered = COMMANDS.filter((c) => {
+      const q = this.input.value.trim();
+      const lower = q.toLowerCase();
+      const matched = COMMANDS.filter((c) => {
         if (c.needsSelection && !this.hasSelection) return false;
-        if (!q) return true;
-        return c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q) || c.id.includes(q);
+        if (!lower) return true;
+        return c.label.toLowerCase().includes(lower) || c.hint.toLowerCase().includes(lower) || c.id.includes(lower);
       });
-      if (this.active >= this.filtered.length) this.active = Math.max(0, this.filtered.length - 1);
-      const custom = q ? `<div class="pal-item custom ${this.filtered.length === 0 ? "active" : ""}" data-custom="1">
-           <div class="pal-main"><span class="pal-icon">\u2726</span><span>\u53D1\u9001\u7ED9 Agent\uFF1A<b>${esc(q)}</b></span></div>
-           <div class="pal-key">\u21A9</div>
-         </div>` : "";
-      const rows = this.filtered.map(
-        (c, i2) => `<div class="pal-item ${i2 === this.active && !(q && this.filtered.length === 0) ? "active" : ""}" data-id="${c.id}">
+      this.rows = [
+        ...q ? [{ kind: "custom", text: q }] : [],
+        ...matched.map((cmd) => ({ kind: "cmd", cmd }))
+      ];
+      if (this.rows.length === 0) {
+        this.active = 0;
+        this.list.innerHTML = `<div class="pal-empty">\u76F4\u63A5\u8F93\u5165\u6307\u4EE4\uFF0C\u56DE\u8F66\u4EA4\u7ED9 Agent\uFF08${MOD}K \u53EF\u968F\u65F6\u5524\u8D77\uFF09</div>`;
+        return;
+      }
+      if (this.active >= this.rows.length) this.active = this.rows.length - 1;
+      this.list.innerHTML = this.rows.map((row, i2) => {
+        const on2 = i2 === this.active ? " active" : "";
+        const attrs = `role="option" aria-selected="${i2 === this.active}" data-index="${i2}"`;
+        if (row.kind === "custom") {
+          return `<div class="pal-item custom${on2}" ${attrs}>
+              <div class="pal-main"><span class="pal-icon">\u2726</span><span>\u53D1\u9001\u7ED9 Agent\uFF1A<b>${esc(row.text)}</b></span></div>
+              <div class="pal-key">\u21A9</div>
+            </div>`;
+        }
+        const c = row.cmd;
+        return `<div class="pal-item${on2}" ${attrs}>
             <div class="pal-main"><span class="pal-icon">${c.mode === "ask" ? "?" : "\u2726"}</span>
               <span>${esc(c.label)}<em>${esc(c.hint)}</em></span></div>
-          </div>`
-      ).join("");
-      this.list.innerHTML = custom + rows || `<div class="pal-empty">\u76F4\u63A5\u8F93\u5165\u6307\u4EE4\uFF0C\u56DE\u8F66\u4EA4\u7ED9 Agent\uFF08${MOD}K \u53EF\u968F\u65F6\u5524\u8D77\uFF09</div>`;
-      this.list.querySelectorAll(".pal-item").forEach((row) => {
-        row.addEventListener("mousedown", (e) => {
+            ${i2 === this.active ? '<div class="pal-key">\u21A9</div>' : ""}
+          </div>`;
+      }).join("");
+      this.list.querySelectorAll(".pal-item").forEach((node) => {
+        node.addEventListener("mousedown", (e) => {
           e.preventDefault();
-          if (row.dataset.custom) this.submitCustom();
-          else this.submitCommand(row.dataset.id);
+          this.submitRow(Number(node.dataset.index));
+        });
+        node.addEventListener("mousemove", () => {
+          const i2 = Number(node.dataset.index);
+          if (i2 !== this.active) {
+            this.active = i2;
+            this.render();
+          }
         });
       });
+      this.list.querySelector(".pal-item.active")?.scrollIntoView({ block: "nearest" });
     }
     onKey(e) {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         this.close();
         return;
       }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        const delta = e.key === "ArrowDown" ? 1 : -1;
-        const n = this.filtered.length;
-        if (n > 0) this.active = ((this.active + delta) % n + n) % n;
+        const n = this.rows.length;
+        if (n > 0) this.active = ((this.active + (e.key === "ArrowDown" ? 1 : -1)) % n + n) % n;
         this.render();
         return;
       }
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.isComposing) {
         e.preventDefault();
-        const typed = this.input.value.trim();
-        if (typed && this.filtered.length === 0) return this.submitCustom();
-        if (typed && this.active === 0 && !this.filtered.some((c) => c.label.toLowerCase() === typed.toLowerCase())) {
-          return this.submitCustom();
-        }
-        const cmd = this.filtered[this.active];
-        if (cmd) this.submitCommand(cmd.id);
-        else if (typed) this.submitCustom();
+        this.submitRow(this.active);
       }
+    }
+    /** 唯一的提交出口：高亮哪一行，回车就执行哪一行 */
+    submitRow(index) {
+      const row = this.rows[index];
+      if (!row) return;
+      if (row.kind === "custom") this.submitCustom();
+      else this.submitCommand(row.cmd.id);
     }
     submitCustom() {
       const text2 = this.input.value.trim();
@@ -29223,6 +30119,113 @@ img.ProseMirror-separator {
     }
   };
 
+  // client/ui/rail-resize.ts
+  var WIDTH_KEY = "agent-editor:rail-width";
+  var DEFAULT_W = 400;
+  var MIN_W = 300;
+  var MAX_W = 720;
+  var MIN_EDITOR_W = 520;
+  var STEP = 16;
+  var STEP_FAST = 64;
+  function maxWidth() {
+    return Math.max(MIN_W, Math.min(MAX_W, window.innerWidth - MIN_EDITOR_W));
+  }
+  function clampWidth(w) {
+    return Math.round(Math.min(maxWidth(), Math.max(MIN_W, w)));
+  }
+  function readStored() {
+    try {
+      const raw = localStorage.getItem(WIDTH_KEY);
+      if (!raw) return null;
+      const n = Number(raw);
+      return Number.isFinite(n) ? clampWidth(n) : null;
+    } catch {
+      return null;
+    }
+  }
+  function store(w) {
+    try {
+      localStorage.setItem(WIDTH_KEY, String(w));
+    } catch {
+    }
+  }
+  function setupRailResize(handle, options = {}) {
+    let width = readStored() ?? DEFAULT_W;
+    let dragging = false;
+    let startX = 0;
+    let startW = width;
+    function apply2(next2, notify = true) {
+      width = clampWidth(next2);
+      document.documentElement.style.setProperty("--rail-w", `${width}px`);
+      handle.setAttribute("aria-valuenow", String(width));
+      handle.setAttribute("aria-valuemax", String(maxWidth()));
+      if (notify) options.onResize?.(width);
+    }
+    handle.setAttribute("aria-valuemin", String(MIN_W));
+    if (readStored() != null) apply2(width, false);
+    else handle.setAttribute("aria-valuenow", String(width));
+    function onPointerDown(e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      dragging = true;
+      startX = e.clientX;
+      startW = width;
+      handle.setPointerCapture?.(e.pointerId);
+      document.body.classList.add("rail-resizing");
+    }
+    function onPointerMove(e) {
+      if (!dragging) return;
+      apply2(startW - (e.clientX - startX));
+    }
+    function onPointerUp(e) {
+      if (!dragging) return;
+      dragging = false;
+      handle.releasePointerCapture?.(e.pointerId);
+      document.body.classList.remove("rail-resizing");
+      store(width);
+    }
+    function onKeyDown(e) {
+      const step = e.shiftKey ? STEP_FAST : STEP;
+      if (e.key === "ArrowLeft") apply2(width + step);
+      else if (e.key === "ArrowRight") apply2(width - step);
+      else if (e.key === "Home") apply2(DEFAULT_W);
+      else return;
+      e.preventDefault();
+      store(width);
+    }
+    function onDblClick() {
+      apply2(DEFAULT_W);
+      store(width);
+    }
+    function onWindowResize() {
+      if (readStored() == null) return;
+      apply2(width);
+    }
+    handle.addEventListener("pointerdown", onPointerDown);
+    handle.addEventListener("pointermove", onPointerMove);
+    handle.addEventListener("pointerup", onPointerUp);
+    handle.addEventListener("pointercancel", onPointerUp);
+    handle.addEventListener("keydown", onKeyDown);
+    handle.addEventListener("dblclick", onDblClick);
+    window.addEventListener("resize", onWindowResize);
+    return {
+      get width() {
+        return width;
+      },
+      reset: onDblClick,
+      cleanup() {
+        handle.removeEventListener("pointerdown", onPointerDown);
+        handle.removeEventListener("pointermove", onPointerMove);
+        handle.removeEventListener("pointerup", onPointerUp);
+        handle.removeEventListener("pointercancel", onPointerUp);
+        handle.removeEventListener("keydown", onKeyDown);
+        handle.removeEventListener("dblclick", onDblClick);
+        window.removeEventListener("resize", onWindowResize);
+        document.body.classList.remove("rail-resizing");
+      }
+    };
+  }
+
   // client/ui/review.ts
   var KIND_LABEL = {
     replace: "\u4FEE\u6539",
@@ -29239,6 +30242,7 @@ img.ProseMirror-separator {
       __publicField(this, "popMeta", $("#decision-meta"));
       __publicField(this, "bar", $("#review-bar"));
       __publicField(this, "barCount", $("#review-count"));
+      __publicField(this, "barPos", $("#review-pos"));
       __publicField(this, "activeId", null);
       __publicField(this, "cursor", 0);
       __publicField(this, "onChange");
@@ -29247,10 +30251,10 @@ img.ProseMirror-separator {
       $("#decision-reject").addEventListener("click", () => this.reject());
       $("#decision-close").addEventListener("click", () => this.hide());
       this.popover.addEventListener("mousedown", (e) => e.preventDefault());
-      $("#review-prev").addEventListener("click", () => this.step(-1));
-      $("#review-next").addEventListener("click", () => this.step(1));
-      $("#review-accept-all").addEventListener("click", () => this.acceptAll());
-      $("#review-reject-all").addEventListener("click", () => this.rejectAll());
+      $("#review-prev").addEventListener("click", () => this.stepBy(-1));
+      $("#review-next").addEventListener("click", () => this.stepBy(1));
+      $("#review-accept-all").addEventListener("click", () => void this.acceptAll());
+      $("#review-reject-all").addEventListener("click", () => void this.rejectAll());
     }
     setOnChange(fn) {
       this.onChange = fn;
@@ -29271,6 +30275,10 @@ img.ProseMirror-separator {
     contains(node) {
       return !this.popover.hidden && this.popover.contains(node);
     }
+    /** Accept/Reject 浮窗是否展示中（Esc 逐层收起时需要知道） */
+    get popoverOpen() {
+      return !this.popover.hidden;
+    }
     /** 每次事务后调用：同步浮窗位置与底部导航条 */
     refresh() {
       const items = this.items;
@@ -29282,16 +30290,21 @@ img.ProseMirror-separator {
       }
       this.bar.hidden = false;
       this.barCount.textContent = String(items.length);
+      if (this.cursor >= items.length) this.cursor = items.length - 1;
       if (!this.editor.isFocused) {
+        this.updatePos(items.length, -1);
         this.hide();
         return;
       }
       const { from: from2, to } = this.editor.state.selection;
       const target = suggestionAt(items, from2, to);
       if (!target) {
+        this.updatePos(items.length, -1);
         this.hide();
         return;
       }
+      this.cursor = items.indexOf(target);
+      this.updatePos(items.length, this.cursor);
       this.show(target);
     }
     /** 跳到第 n 个建议（用于底部导航条与 ⌘↩ 快捷键） */
@@ -29300,6 +30313,7 @@ img.ProseMirror-separator {
       if (items.length === 0) return;
       this.cursor = (index % items.length + items.length) % items.length;
       const target = items[this.cursor];
+      this.updatePos(items.length, this.cursor);
       const pos = target.kind === "delete" ? target.oldFrom : target.newFrom;
       this.editor.chain().focus().setTextSelection(Math.max(0, pos)).scrollIntoView().run();
       this.show(target);
@@ -29308,8 +30322,13 @@ img.ProseMirror-separator {
       const idx = this.items.findIndex((s) => s.id === id);
       if (idx >= 0) this.focusIndex(idx);
     }
-    step(delta) {
+    /** 在改动之间前后跳转（底部导航条与 ⇧⌥↑/↓ 共用） */
+    stepBy(delta) {
       this.focusIndex(this.cursor + delta);
+    }
+    /** 底部导航条上的「第 n / N」指示；index < 0 表示光标不在任何改动上 */
+    updatePos(total, index) {
+      this.barPos.textContent = index >= 0 ? `${index + 1}/${total}` : `\u2013/${total}`;
     }
     show(target) {
       this.activeId = target.id;
@@ -29348,7 +30367,7 @@ img.ProseMirror-separator {
       this.onDecision?.(id, "accepted");
       this.hide();
       this.refresh();
-      toast("\u5DF2\u91C7\u7EB3", "ok");
+      toast(remaining("\u5DF2\u91C7\u7EB3", this.count), "ok");
     }
     reject() {
       if (!this.activeId) return;
@@ -29357,38 +30376,333 @@ img.ProseMirror-separator {
       this.onDecision?.(id, "rejected");
       this.hide();
       this.refresh();
-      toast("\u5DF2\u62D2\u7EDD\uFF0C\u539F\u6587\u4FDD\u7559", "ok");
+      toast(remaining("\u5DF2\u62D2\u7EDD\uFF0C\u539F\u6587\u4FDD\u7559", this.count), "ok");
     }
-    /** 光标不在任何建议上时，⌘↩ 先跳到第一处，再按一次才真正采纳 */
+    /**
+     * 光标不在任何建议上时，⌘↩ 先跳到当前游标处的改动，再按一次才真正采纳。
+     * 处理完后自动前进到下一处 —— 连按 ⌘↩ 就能一路审完，不用手动找下一个。
+     */
     acceptFocusedOrJump() {
-      if (this.activeId) this.accept();
-      else this.focusIndex(this.cursor);
+      if (!this.activeId) return this.focusIndex(this.cursor);
+      this.accept();
+      this.advance();
     }
     rejectFocusedOrJump() {
-      if (this.activeId) this.reject();
-      else this.focusIndex(this.cursor);
+      if (!this.activeId) return this.focusIndex(this.cursor);
+      this.reject();
+      this.advance();
     }
-    acceptAll() {
+    /** 刚处理掉第 cursor 处后，同一个下标现在正是"下一处"，直接落上去 */
+    advance() {
+      if (this.count === 0) return;
+      this.focusIndex(this.cursor);
+    }
+    async acceptAll() {
       const ids = this.items.map((s) => s.id);
       const n = ids.length;
       if (n === 0) return;
-      if (!confirm(`\u91C7\u7EB3\u5168\u90E8 ${n} \u5904 AI \u6539\u52A8\uFF1F`)) return;
+      const ok = await confirmDialog({
+        title: `\u91C7\u7EB3\u5168\u90E8 ${n} \u5904\u6539\u52A8\uFF1F`,
+        body: `\u8FD9 <b>${n}</b> \u5904 AI \u5EFA\u8BAE\u5C06\u76F4\u63A5\u5199\u5165\u6587\u6863\uFF0C\u539F\u6587\u88AB\u66FF\u6362\u3002\u6B64\u540E\u53EA\u80FD\u7528 ${MOD}Z \u9010\u6B65\u64A4\u9500\u3002`,
+        okLabel: `\u91C7\u7EB3 ${n} \u5904`
+      });
+      if (!ok) return;
       this.editor.commands.acceptAllSuggestions();
       ids.forEach((id) => this.onDecision?.(id, "accepted"));
       this.hide();
       this.refresh();
       toast(`\u5DF2\u91C7\u7EB3 ${n} \u5904\u6539\u52A8`, "ok");
     }
-    rejectAll(silent = false) {
+    async rejectAll(silent = false) {
       const ids = this.items.map((s) => s.id);
       const n = ids.length;
       if (n === 0) return;
-      if (!silent && !confirm(`\u62D2\u7EDD\u5168\u90E8 ${n} \u5904 AI \u6539\u52A8\uFF1F\u6587\u6863\u5C06\u6062\u590D\u539F\u6587\u3002`)) return;
+      if (!silent) {
+        const ok = await confirmDialog({
+          title: `\u62D2\u7EDD\u5168\u90E8 ${n} \u5904\u6539\u52A8\uFF1F`,
+          body: `\u8FD9 <b>${n}</b> \u5904 AI \u5EFA\u8BAE\u4F1A\u88AB\u4E22\u5F03\uFF0C\u6587\u6863\u6062\u590D\u6210 Agent \u6539\u52A8\u524D\u7684\u539F\u6587\u3002`,
+          okLabel: `\u62D2\u7EDD ${n} \u5904`,
+          danger: true
+        });
+        if (!ok) return;
+      }
       this.editor.commands.rejectAllSuggestions();
       ids.forEach((id) => this.onDecision?.(id, "rejected"));
       this.hide();
       this.refresh();
       if (!silent) toast(`\u5DF2\u62D2\u7EDD ${n} \u5904\u6539\u52A8`, "ok");
+    }
+  };
+  function remaining(prefix, left) {
+    return left > 0 ? `${prefix} \xB7 \u8FD8\u5269 ${left} \u5904` : `${prefix} \xB7 \u5DF2\u5168\u90E8\u5BA1\u9605\u5B8C`;
+  }
+
+  // client/ui/source-preview.ts
+  var openState2 = false;
+  var SourcePreview = class {
+    constructor() {
+      __publicField(this, "root", $("#source-preview"));
+      __publicField(this, "titleEl", $("#source-preview-title"));
+      __publicField(this, "bodyEl", $("#source-preview-body"));
+      __publicField(this, "closeBtn", $("#source-preview-close"));
+      __publicField(this, "returnFocus", null);
+      __publicField(this, "onKey", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          this.hide();
+        }
+      });
+      __publicField(this, "onBackdrop", (e) => {
+        if (e.target === this.root) this.hide();
+      });
+      this.closeBtn.addEventListener("click", () => this.hide());
+    }
+    show(source) {
+      this.returnFocus = document.activeElement;
+      this.titleEl.textContent = source;
+      this.bodyEl.innerHTML = `<div class="preview-loading">\u6B63\u5728\u52A0\u8F7D\u300C${esc(source)}\u300D\u2026</div>`;
+      this.root.hidden = false;
+      openState2 = true;
+      document.addEventListener("keydown", this.onKey, true);
+      this.root.addEventListener("mousedown", this.onBackdrop);
+      this.closeBtn.focus();
+      void this.load(source);
+    }
+    hide() {
+      if (!openState2) return;
+      this.root.hidden = true;
+      openState2 = false;
+      document.removeEventListener("keydown", this.onKey, true);
+      this.root.removeEventListener("mousedown", this.onBackdrop);
+      this.bodyEl.innerHTML = "";
+      this.returnFocus?.focus?.();
+    }
+    async load(source) {
+      try {
+        const res = await fetch(`/sources/${encodeURIComponent(source)}/chunks`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (!openState2 || this.titleEl.textContent !== source) return;
+        this.render(data.chunks ?? []);
+      } catch (err) {
+        if (!openState2) return;
+        const message = err instanceof Error ? err.message : String(err);
+        toast(`\u52A0\u8F7D\u6765\u6E90\u5185\u5BB9\u5931\u8D25\uFF1A${message}`, "err");
+        this.hide();
+      }
+    }
+    render(chunks) {
+      if (chunks.length === 0) {
+        this.bodyEl.innerHTML = `<div class="preview-empty">\u8FD9\u4E2A\u6765\u6E90\u6CA1\u6709\u53EF\u5C55\u793A\u7684\u5185\u5BB9\u3002</div>`;
+        return;
+      }
+      this.bodyEl.innerHTML = "";
+      let group = null;
+      let groupHeading = null;
+      for (const chunk of chunks) {
+        if (chunk.heading !== groupHeading || !group) {
+          groupHeading = chunk.heading;
+          group = el("div", "preview-group");
+          group.innerHTML = `<div class="preview-heading">${esc(chunk.heading || "\u6B63\u6587")}</div>`;
+          this.bodyEl.append(group);
+        }
+        const piece = el("div", "preview-chunk", esc(chunk.text));
+        group.append(piece);
+      }
+    }
+  };
+
+  // client/ui/sources-panel.ts
+  var DISABLED_KEY = "agent-editor:disabled-sources";
+  var SUPPORTED3 = /\.(pdf|docx|md|markdown|txt)$/i;
+  function loadDisabled() {
+    try {
+      const raw = localStorage.getItem(DISABLED_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === "string") : []);
+    } catch {
+      return /* @__PURE__ */ new Set();
+    }
+  }
+  function saveDisabled(disabled) {
+    try {
+      localStorage.setItem(DISABLED_KEY, JSON.stringify([...disabled]));
+    } catch {
+    }
+  }
+  function formatDate(iso) {
+    if (!iso) return "\u2014";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "\u2014";
+    return d.toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  }
+  var SourcesPanel = class {
+    constructor(opts) {
+      __publicField(this, "list", $("#sources-list"));
+      __publicField(this, "fileInput", $("#sources-file-input"));
+      __publicField(this, "selectAllBtn", $("#sources-select-all"));
+      __publicField(this, "disabled", loadDisabled());
+      __publicField(this, "docs", []);
+      __publicField(this, "loading", false);
+      __publicField(this, "onChange");
+      __publicField(this, "onPreview");
+      this.onChange = opts.onChange;
+      this.onPreview = opts.onPreview;
+      this.fileInput.addEventListener("change", () => {
+        const file = this.fileInput.files?.[0];
+        this.fileInput.value = "";
+        if (file) void this.upload(file);
+      });
+      this.selectAllBtn.addEventListener("click", () => this.toggleAll());
+      void this.refresh();
+    }
+    /** 全部启用时返回 undefined（不发送过滤，走后端全库检索的兼容路径） */
+    getEnabledSources() {
+      if (this.docs.length === 0) return void 0;
+      const enabled = this.docs.map((d) => d.source).filter((s) => !this.disabled.has(s));
+      if (enabled.length === this.docs.length) return void 0;
+      return enabled;
+    }
+    /** 供状态提示 chip 使用 */
+    summary() {
+      if (this.docs.length === 0) return null;
+      const enabled = this.docs.filter((d) => !this.disabled.has(d.source)).length;
+      return { total: this.docs.length, enabled };
+    }
+    /** 「添加来源」弹窗需要知道哪些来源已经在当前启用范围内 */
+    enabledSourceNames() {
+      return this.docs.map((d) => d.source).filter((s) => !this.disabled.has(s));
+    }
+    /**
+     * 把「添加来源」弹窗里勾选/新上传的来源纳入检索范围。
+     * 上传的文件本来就不在 disabled 里（新入库默认启用），这里主要是为已存在但
+     * 之前被用户关掉的来源翻牌；随后刷新列表以拉到新入库文档的元数据。
+     */
+    async addSources(sources) {
+      if (sources.length === 0) return;
+      sources.forEach((s) => this.disabled.delete(s));
+      saveDisabled(this.disabled);
+      await this.refresh();
+      this.onChange();
+    }
+    async refresh() {
+      this.loading = true;
+      this.render();
+      try {
+        const res = await fetch("/sources");
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        this.docs = data.sources ?? [];
+      } catch (err) {
+        toast(`\u52A0\u8F7D\u6765\u6E90\u5217\u8868\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`, "err");
+        this.docs = [];
+      } finally {
+        this.loading = false;
+        this.render();
+        this.onChange();
+      }
+    }
+    async upload(file) {
+      if (!SUPPORTED3.test(file.name)) {
+        toast("\u4EC5\u652F\u6301 pdf / docx / md / markdown / txt", "err");
+        return;
+      }
+      toast(`\u6B63\u5728\u89E3\u6790\u5E76\u5165\u5E93\u300C${file.name}\u300D\u2026\uFF08\u542B\u5411\u91CF\u5316\uFF09`);
+      try {
+        const form = new FormData();
+        form.append("file", file);
+        const res = await fetch("/ingest", { method: "POST", body: form });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        toast(`\u5DF2\u5165\u5E93\u300C${data.source}\u300D\uFF0C\u5171 ${data.chunks} \u4E2A\u5206\u5757`, "ok");
+        await this.refresh();
+        this.onChange();
+      } catch (err) {
+        toast(`\u5165\u5E93\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`, "err");
+      }
+    }
+    async remove(source) {
+      const ok = await confirmDialog({
+        title: "\u5220\u9664\u8FD9\u4E2A\u6765\u6E90\uFF1F",
+        body: `\u5C06\u4ECE\u77E5\u8BC6\u5E93\u4E2D\u5F7B\u5E95\u5220\u9664\u300C<b>${esc(source)}</b>\u300D\u7684\u5168\u90E8\u5206\u5757\uFF0C\u4E14<b>\u65E0\u6CD5\u6062\u590D</b>\u3002\u8FD9\u4E0D\u5F71\u54CD\u5DF2\u7ECF\u5BFC\u5165\u5230\u7F16\u8F91\u5668\u6B63\u6587\u91CC\u7684\u5185\u5BB9\u3002`,
+        okLabel: "\u5220\u9664",
+        danger: true
+      });
+      if (!ok) return;
+      try {
+        const res = await fetch(`/sources/${encodeURIComponent(source)}`, { method: "DELETE" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        this.disabled.delete(source);
+        saveDisabled(this.disabled);
+        toast(`\u5DF2\u5220\u9664\u300C${source}\u300D`, "ok");
+        await this.refresh();
+        this.onChange();
+      } catch (err) {
+        toast(`\u5220\u9664\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`, "err");
+      }
+    }
+    toggle(source, on2) {
+      if (on2) this.disabled.delete(source);
+      else this.disabled.add(source);
+      saveDisabled(this.disabled);
+      this.onChange();
+    }
+    toggleAll() {
+      const allEnabled = this.docs.every((d) => !this.disabled.has(d.source));
+      if (allEnabled) this.docs.forEach((d) => this.disabled.add(d.source));
+      else this.disabled.clear();
+      saveDisabled(this.disabled);
+      this.render();
+      this.onChange();
+    }
+    /** 全选按钮文案跟随勾选状态（单行勾选变更时局部调用，避免整表重建丢焦点） */
+    updateSelectAll() {
+      if (this.docs.length === 0) {
+        this.selectAllBtn.hidden = true;
+        return;
+      }
+      this.selectAllBtn.hidden = false;
+      this.selectAllBtn.textContent = this.docs.every((d) => !this.disabled.has(d.source)) ? "\u53D6\u6D88\u5168\u9009" : "\u5168\u9009";
+    }
+    render() {
+      this.updateSelectAll();
+      if (this.loading && this.docs.length === 0) {
+        this.list.innerHTML = `<div class="sources-empty">\u6B63\u5728\u52A0\u8F7D\u6765\u6E90\u5217\u8868\u2026</div>`;
+        return;
+      }
+      if (this.docs.length === 0) {
+        this.list.innerHTML = `<div class="sources-empty">\u8FD8\u6CA1\u6709\u5DF2\u5165\u5E93\u7684\u6587\u6863\uFF0C\u70B9\u51FB\u4E0A\u65B9\u300C\u6DFB\u52A0\u6765\u6E90\u300D\u5BFC\u5165\u3002</div>`;
+        return;
+      }
+      this.list.innerHTML = "";
+      for (const doc3 of this.docs) {
+        const on2 = !this.disabled.has(doc3.source);
+        const row = el("div", `source-row${on2 ? "" : " off"}`);
+        row.innerHTML = `<input type="checkbox" ${on2 ? "checked" : ""} aria-label="\u542F\u7528\u300C${esc(doc3.source)}\u300D\u53C2\u4E0E\u68C0\u7D22" /><div class="source-main" title="\u70B9\u51FB\u9884\u89C8\u5185\u5BB9"><div class="source-name" title="${esc(doc3.source)}">${esc(doc3.source)}</div><div class="source-meta">${doc3.chunks} \u5757 \xB7 ${esc(formatDate(doc3.createdAt))}</div></div><button type="button" class="source-view" title="\u67E5\u770B\u6E90\u6587\u4EF6" aria-label="\u67E5\u770B\u6E90\u6587\u4EF6"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/><path d="m15.5 8.5.5.5"/></svg></button><button type="button" class="source-del" title="\u5220\u9664\u6765\u6E90" aria-label="\u5220\u9664\u6765\u6E90">\u2715</button>`;
+        const checkbox = row.querySelector("input");
+        checkbox.addEventListener("change", () => {
+          this.toggle(doc3.source, checkbox.checked);
+          row.classList.toggle("off", !checkbox.checked);
+          this.updateSelectAll();
+        });
+        const main = row.querySelector(".source-main");
+        main.addEventListener("click", () => this.onPreview(doc3.source));
+        const viewBtn = row.querySelector(".source-view");
+        viewBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.onPreview(doc3.source);
+        });
+        const delBtn = row.querySelector(".source-del");
+        delBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void this.remove(doc3.source);
+        });
+        this.list.append(row);
+      }
     }
   };
 
@@ -29402,6 +30716,7 @@ img.ProseMirror-separator {
       bubble.refresh(agentRunning);
       review.refresh();
       syncContextChips();
+      completion.schedule();
     },
     onTransaction: () => {
       refreshToolbar();
@@ -29410,19 +30725,31 @@ img.ProseMirror-separator {
     onUpdate: () => {
       updateStats();
       syncContextChips();
+      completion.schedule();
     },
     onBlur: () => {
+      completion.cancel();
+      editor.commands.clearCompletion();
       const active = document.activeElement;
       if (active && (bubble.contains(active) || review.contains(active))) return;
       bubble.hide();
       review.hide();
     }
   });
-  var refreshToolbar = bindToolbar(
+  var rawRefreshToolbar = bindToolbar(
     $("#toolbar"),
     editor,
-    buildCommandMap(editor, { setLink: () => setLink(editor), insertImage: () => insertImage(editor) })
+    buildCommandMap(editor, { setLink: () => void setLink(editor), insertImage: () => void insertImage(editor) })
   );
+  function refreshToolbar() {
+    rawRefreshToolbar();
+    refreshDropdowns($("#toolbar"));
+    const inTable = editor.isActive("table");
+    $$('#toolbar-table, [data-sep="table"]', $("#toolbar")).forEach((el2) => {
+      el2.hidden = !inTable;
+    });
+  }
+  initDropdowns($("#toolbar"));
   var review = new ReviewLayer(editor, editorBounds);
   review.setOnChange(() => syncContextChips());
   review.setOnDecision((suggestionId, state) => {
@@ -29434,11 +30761,70 @@ img.ProseMirror-separator {
     onAsk: () => openPalette(),
     onQuickAction: (prompt) => runAgent(prompt, "agent")
   });
+  var completeToggle = $("#toggle-complete");
+  var completion = new InlineCompletion(editor, {
+    canTrigger: () => editor.isFocused && !agentRunning && !palette.open && !confirmOpen() && !addSourceOpen() && listSuggestions(editor).length === 0,
+    onPhase: (phase) => completeToggle.dataset.phase = phase
+  });
+  var COMPLETE_PREF = "agent-editor:autocomplete";
+  function setAutocomplete(on2) {
+    completion.setEnabled(on2);
+    completeToggle.setAttribute("aria-pressed", String(on2));
+    completeToggle.title = on2 ? "\u81EA\u52A8\u7EED\u5199\u5DF2\u5F00\u542F\uFF1A\u5149\u6807\u5728\u6BB5\u843D\u672B\u5C3E\u505C\u4F4F\u65F6\u7ED9\u51FA\u4E00\u5C0F\u6BB5\u5EFA\u8BAE\uFF0CTab \u91C7\u7EB3" : "\u81EA\u52A8\u7EED\u5199\u5DF2\u5173\u95ED";
+    try {
+      localStorage.setItem(COMPLETE_PREF, on2 ? "1" : "0");
+    } catch {
+    }
+  }
+  completeToggle.addEventListener("click", () => setAutocomplete(!completion.isEnabled));
   var proposalToSuggestion = /* @__PURE__ */ new Map();
   var suggestionToProposal = /* @__PURE__ */ new Map();
+  function setDocHighlight(suggestionId, on2) {
+    editorEl.querySelectorAll(`[data-suggestion-id="${CSS.escape(suggestionId)}"]`).forEach((node) => {
+      node.classList.toggle("linked", on2);
+    });
+  }
+  var hoveredSuggestionId = null;
+  editorEl.addEventListener("mouseover", (e) => {
+    const target = e.target.closest?.("[data-suggestion-id]");
+    const id = target?.dataset.suggestionId ?? null;
+    if (id === hoveredSuggestionId) return;
+    if (hoveredSuggestionId) {
+      setDocHighlight(hoveredSuggestionId, false);
+      const prevProposal = suggestionToProposal.get(hoveredSuggestionId);
+      if (prevProposal) panel.setEditHighlight(prevProposal, false);
+    }
+    hoveredSuggestionId = id;
+    if (id) {
+      setDocHighlight(id, true);
+      const proposalId = suggestionToProposal.get(id);
+      if (proposalId) panel.setEditHighlight(proposalId, true);
+    }
+  });
+  editorEl.addEventListener("mouseleave", () => {
+    if (!hoveredSuggestionId) return;
+    setDocHighlight(hoveredSuggestionId, false);
+    const proposalId = suggestionToProposal.get(hoveredSuggestionId);
+    if (proposalId) panel.setEditHighlight(proposalId, false);
+    hoveredSuggestionId = null;
+  });
   var panel = new AgentPanel({
     onSubmit: (message, mode) => runAgent(message, mode),
     onStop: () => stopAgent(),
+    // 卡片 -> 正文：鼠标划过卡片时点亮它对应的 diff 片段
+    onEditHover: (proposalId, hovering) => {
+      const suggestionId = proposalToSuggestion.get(proposalId);
+      if (suggestionId) setDocHighlight(suggestionId, hovering);
+    },
+    beforeClear: async () => {
+      const pending = listSuggestions(editor).length;
+      return confirmDialog({
+        title: "\u6E05\u7A7A\u8FD9\u8F6E\u4F1A\u8BDD\uFF1F",
+        body: "\u6267\u884C\u8F68\u8FF9\u3001\u56DE\u7B54\u4E0E\u63D0\u6848\u5361\u7247\u90FD\u4F1A\u88AB\u6E05\u6389\uFF0C\u4E14\u65E0\u6CD5\u6062\u590D\u3002" + (pending > 0 ? `<br />\u6587\u6863\u91CC\u7684 <b>${pending}</b> \u5904 diff \u4F1A<b>\u4FDD\u7559</b>\uFF0C\u4F46\u4F60\u5C06\u770B\u4E0D\u5230 Agent \u5F53\u521D\u7ED9\u51FA\u7684\u7406\u7531\u3002` : ""),
+        okLabel: "\u6E05\u7A7A",
+        danger: true
+      });
+    },
     onEditAction: (proposalId, action) => {
       const suggestionId = proposalToSuggestion.get(proposalId);
       if (!suggestionId) {
@@ -29456,6 +30842,35 @@ img.ProseMirror-separator {
     }
   });
   panel.setMode("agent");
+  var sourcePreview = new SourcePreview();
+  var sourcesPanel = new SourcesPanel({
+    onChange: () => syncContextChips(),
+    onPreview: (source) => sourcePreview.show(source)
+  });
+  var addSourceModal = new AddSourceModal({
+    onAdd: (sources) => sourcesPanel.addSources(sources)
+  });
+  $("#sources-add").addEventListener("click", () => addSourceModal.show(sourcesPanel.enabledSourceNames()));
+  var railSubhead = $("#rail-subhead");
+  var sourcesSection = $("#sources-panel");
+  var agentThread = $("#agent-thread");
+  var composerEl = $("#composer");
+  var agentClearBtn = $("#agent-clear");
+  function setRailTab(tab) {
+    document.querySelectorAll("#rail-tabs button[data-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === tab);
+    });
+    const showChat = tab === "chat";
+    railSubhead.hidden = !showChat;
+    agentThread.hidden = !showChat;
+    composerEl.hidden = !showChat;
+    agentClearBtn.hidden = !showChat;
+    sourcesSection.hidden = showChat;
+    if (!showChat) void sourcesPanel.refresh();
+  }
+  document.querySelectorAll("#rail-tabs button[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => setRailTab(btn.dataset.tab));
+  });
   var agentRunning = false;
   var abortCurrent = null;
   function openPalette() {
@@ -29467,8 +30882,10 @@ img.ProseMirror-separator {
     });
   }
   function stopAgent() {
-    abortCurrent?.();
+    if (!abortCurrent) return;
+    abortCurrent();
     abortCurrent = null;
+    toast("\u5DF2\u4E2D\u65AD\u672C\u8F6E\u63A8\u7406\uFF0C\u5DF2\u4EA7\u51FA\u7684\u6539\u52A8\u4ECD\u53EF\u5BA1\u9605", "ok");
   }
   function runAgent(message, mode) {
     if (agentRunning) {
@@ -29479,6 +30896,8 @@ img.ProseMirror-separator {
     const blocks = toDocBlocks(editor, ranges);
     const selection = selectionInfo(editor, ranges);
     bubble.hide();
+    completion.cancel();
+    editor.commands.clearCompletion();
     panel.addUserMessage(message, selection ? `\u9009\u533A \xB7 ${selection.text.trim().length} \u5B57` : `\u6574\u7BC7\u6587\u6863 \xB7 ${blocks.length} \u5757`);
     const turn = panel.startTurn();
     agentRunning = true;
@@ -29486,12 +30905,14 @@ img.ProseMirror-separator {
     setStatus("running", mode === "ask" ? "Agent \u6B63\u5728\u9605\u8BFB\u6587\u6863" : "Agent \u6B63\u5728\u5904\u7406");
     let appliedEdits = 0;
     const { done, abort } = streamAgent(
-      { message, mode, blocks, selection, history: panel.history.slice(-6) },
+      { message, mode, blocks, selection, history: panel.history.slice(-6), enabledSources: sourcesPanel.getEnabledSources() },
       { onEvent: (event) => handleEvent(event, turn, () => appliedEdits += 1) }
     );
     abortCurrent = abort;
-    void done.then(() => {
-      panel.finishTurn(turn, appliedEdits > 0 ? `\u5B8C\u6210 \xB7 ${appliedEdits} \u5904\u6539\u52A8\u5F85\u5BA1\u9605` : "\u5B8C\u6210");
+    void done.then(({ aborted }) => {
+      const tail = appliedEdits > 0 ? ` \xB7 ${appliedEdits} \u5904\u6539\u52A8\u5F85\u5BA1\u9605` : "";
+      if (aborted) panel.finishTurn(turn, `\u5DF2\u505C\u6B62${tail}`, "stopped");
+      else panel.finishTurn(turn, `\u5B8C\u6210${tail || ""}`);
     }).catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
       turn.setStatus("error", `\u6267\u884C\u5931\u8D25\uFF1A${msg}`);
@@ -29517,7 +30938,7 @@ img.ProseMirror-separator {
         turn.toolCall(event.id, event.name, event.args);
         break;
       case "tool_result":
-        turn.toolResult(event.id, event.ok, event.summary);
+        turn.toolResult(event.id, event.name, event.ok, event.summary);
         break;
       case "delta":
         turn.answerDelta(event.content);
@@ -29579,15 +31000,25 @@ img.ProseMirror-separator {
   function syncContextChips() {
     const sel = selectionInfo(editor);
     const pending = listSuggestions(editor).length;
-    const chips = [sel ? `\u9009\u533A ${sel.text.trim().length} \u5B57` : `\u6574\u7BC7\u6587\u6863 ${editor.state.doc.childCount} \u5757`];
-    if (pending > 0) chips.push(`${pending} \u5904\u5F85\u5BA1\u9605`);
+    const chips = [{ label: sel ? `\u9009\u533A ${sel.text.trim().length} \u5B57` : `\u6574\u7BC7\u6587\u6863 ${editor.state.doc.childCount} \u5757` }];
+    if (pending > 0) chips.push({ label: `${pending} \u5904\u5F85\u5BA1\u9605` });
+    const sources = sourcesPanel.summary();
+    if (!sources) chips.push({ label: "\u26A0 \u77E5\u8BC6\u5E93\u4E3A\u7A7A", warn: true });
+    else if (sources.enabled === 0) chips.push({ label: "\u26A0 \u65E0\u5DF2\u542F\u7528\u6765\u6E90", warn: true });
+    else if (sources.enabled < sources.total) chips.push({ label: `${sources.enabled}/${sources.total} \u6765\u6E90\u5DF2\u542F\u7528` });
     panel.setContext(chips);
   }
-  function confirmDiscardSuggestions() {
+  async function confirmDiscardSuggestions() {
     const pending = listSuggestions(editor).length;
     if (pending === 0) return true;
-    if (!confirm(`\u8FD8\u6709 ${pending} \u5904 AI \u6539\u52A8\u672A\u5BA1\u9605\u3002\u7EE7\u7EED\u5C06\u5148\u5168\u90E8\u62D2\u7EDD\uFF08\u6062\u590D\u539F\u6587\uFF09\uFF0C\u662F\u5426\u7EE7\u7EED\uFF1F`)) return false;
-    review.rejectAll(true);
+    const ok = await confirmDialog({
+      title: "\u8FD8\u6709\u6539\u52A8\u6CA1\u5BA1\u9605",
+      body: `\u6587\u6863\u91CC\u8FD8\u6709 <b>${pending}</b> \u5904 AI \u6539\u52A8\u7B49\u7740\u4F60\u70B9\u5934\u3002\u7EE7\u7EED\u4F1A\u5148\u628A\u5B83\u4EEC<b>\u5168\u90E8\u62D2\u7EDD</b>\uFF08\u6062\u590D\u539F\u6587\uFF09\u518D\u6267\u884C\u3002`,
+      okLabel: "\u62D2\u7EDD\u5E76\u7EE7\u7EED",
+      danger: true
+    });
+    if (!ok) return false;
+    await review.rejectAll(true);
     return true;
   }
   setupDocIo(editor, {
@@ -29604,9 +31035,22 @@ img.ProseMirror-separator {
     }
   });
   document.addEventListener("keydown", (e) => {
+    if (confirmOpen() || addSourceOpen()) return;
     if (isModKey(e) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       palette.open ? palette.close() : openPalette();
+      return;
+    }
+    if (isModKey(e) && e.key === "\\") {
+      e.preventDefault();
+      toggleAgentRail();
+      return;
+    }
+    if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      if (review.count > 0) {
+        e.preventDefault();
+        review.stepBy(e.key === "ArrowDown" ? 1 : -1);
+      }
       return;
     }
     if (isModKey(e) && e.key === "Enter") {
@@ -29629,8 +31073,20 @@ img.ProseMirror-separator {
       return;
     }
     if (e.key === "Escape") {
-      bubble.hide();
-      review.hide();
+      if (palette.open) {
+        palette.close();
+        return;
+      }
+      if (currentCompletion(editor)) {
+        completion.cancel();
+        editor.commands.clearCompletion();
+        return;
+      }
+      if (!bubble.hidden || review.popoverOpen) {
+        bubble.hide();
+        review.hide();
+        return;
+      }
       if (agentRunning) stopAgent();
     }
   });
@@ -29650,9 +31106,23 @@ img.ProseMirror-separator {
     openPalette();
   });
   $("#toolbar-ask").addEventListener("click", () => openPalette());
-  $("#toggle-agent").addEventListener("click", () => {
-    document.body.classList.toggle("agent-collapsed");
+  var railToggle = $("#toggle-agent");
+  function setAgentRail(open) {
+    document.body.classList.toggle("agent-collapsed", !open);
+    railToggle.setAttribute("aria-pressed", String(open));
+    railToggle.title = open ? "\u6536\u8D77 Agent \u9762\u677F\uFF08\u2318\\\uFF09" : "\u5C55\u5F00 Agent \u9762\u677F\uFF08\u2318\\\uFF09";
+  }
+  function toggleAgentRail() {
+    setAgentRail(document.body.classList.contains("agent-collapsed"));
+  }
+  railToggle.addEventListener("click", () => toggleAgentRail());
+  setupRailResize($("#rail-resizer"), {
+    onResize: () => {
+      bubble.hide();
+      review.refresh();
+    }
   });
+  setAgentRail(!window.matchMedia("(max-width: 900px)").matches);
   $("#hint-mod").textContent = MOD;
   document.querySelectorAll("[data-mod]").forEach((node) => {
     node.textContent = (node.textContent ?? "").replace("\u2318", MOD);
@@ -29660,6 +31130,12 @@ img.ProseMirror-separator {
   setStatus("idle", "");
   updateStats();
   syncContextChips();
+  var autocompletePref = true;
+  try {
+    autocompletePref = localStorage.getItem(COMPLETE_PREF) !== "0";
+  } catch {
+  }
+  setAutocomplete(autocompletePref);
 })();
 /*! Bundled license information:
 

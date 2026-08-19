@@ -23,6 +23,7 @@ const { Editor } = await import('@tiptap/core');
 const { default: StarterKit } = await import('@tiptap/starter-kit');
 const { AiSuggestion, listSuggestions } = await import('../client/editor/ai-suggestion.js');
 const { scanBlocks, toDocBlocks, selectionInfo, resolveProposal } = await import('../client/editor/blocks.js');
+const { md } = await import('../client/lib/markdown.js');
 type EditProposal = import('../client/agent/protocol.js').EditProposal;
 
 let failures = 0;
@@ -174,6 +175,59 @@ assert(!finalText.includes('8个百分点，') && !finalText.includes('须要'),
 editor.commands.setContent('<p>甲段。</p><p>乙段。</p>');
 const strictProbe = resolveProposal(editor, proposal({ blockId: 1, blockText: '乙段。（旧快照）', replacement: '丙段。' }));
 assert(strictProbe === null, '整块替换的快照对不上时拒绝定位');
+
+// ============ 7. 空文档的初次生成 ============
+section('空文档初次生成');
+editor.commands.setContent('');
+const emptyRanges = scanBlocks(editor);
+console.log(`（空文档实际块数：${emptyRanges.length}）`);
+
+const genHead = resolveProposal(editor, proposal({ kind: 'insert', blockId: -1, replacement: '# 标题\n\n开场段落。' }));
+assert(genHead !== null, '空文档上 after_block_id=-1 的初次生成提案可以定位');
+assert(genHead !== null && genHead.from === 0 && genHead.to === 0, '空文档上定位到文档开头（0,0）');
+
+// 更常见的路径：Agent 直接对唯一那个空段落（块 0）做整块 propose_replace，
+// 把整篇 Markdown 文档塞进 replace 里。空段落的内容范围收缩为 0（from === to），
+// 曾经被 proposeEdit 里"replace 且 from>=to 就拒绝"的保护逻辑误伤，报「无法定位」。
+editor.commands.setContent('<p></p>');
+const emptyBlock = scanBlocks(editor)[0];
+assert(emptyBlock.from === emptyBlock.to, '空段落的内容范围确实是 0 长度（复现前提）');
+
+const genReplace = resolveProposal(
+  editor,
+  proposal({
+    kind: 'replace',
+    blockId: 0,
+    blockText: '',
+    replacement: '# T项目文档\n\n## 一、项目概述\n\n本项目旨在……\n\n## 二、任务\n\n持续推进。',
+  }),
+);
+assert(genReplace !== null, '对空段落整块替换（初次生成整篇文档）可以定位');
+assert(genReplace !== null && genReplace.block_level === true, '空段落整块替换按块级插入处理，而不是行内替换');
+
+if (genReplace) {
+  const applied = editor.commands.proposeEdit({
+    kind: 'replace',
+    from: genReplace.from,
+    to: genReplace.to,
+    html: md.render(
+      '# T项目文档\n\n## 一、项目概述\n\n本项目旨在……\n\n## 二、任务\n\n持续推进。',
+    ),
+    block: true,
+  });
+  assert(applied, 'proposeEdit 不再因为 from===to 被拒绝，真正落成了 diff');
+  // 新内容插在原来那个空段落之后（旧段落作为"待删除"的一侧保留到 Accept 前），
+  // 采纳后旧的空段落会被真正删掉，只留下解析出来的新结构。
+  editor.commands.acceptAllSuggestions();
+  assert(
+    editor.state.doc.content.firstChild?.type.name === 'heading',
+    '生成的标题被解析成真正的 heading 节点，而不是塞进段落里的字面 "#"',
+  );
+  assert(
+    editor.state.doc.content.childCount === 5,
+    `整篇 Markdown 被拆成 5 个顶层块（H1/H2/P/H2/P，实际 ${editor.state.doc.content.childCount}）`,
+  );
+}
 
 if (failures > 0) {
   console.error(`\n${failures} 个断言失败 ❌`);

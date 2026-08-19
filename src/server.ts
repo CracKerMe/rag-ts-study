@@ -6,11 +6,12 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { logger } from './logger.js';
 import { ingestText } from './ingest.js';
-import { answerQuestion, improveText } from './rag.js';
+import { answerQuestion, improveText, searchSources } from './rag.js';
+import { completeInline } from './complete.js';
 import { runAgent } from './agent/loop.js';
 import type { AgentMode, AgentRequest, AgentTurn, DocBlock } from './agent/types.js';
 import { config } from './config.js';
-import { ensureSchema, waitForReady } from './services/weaviate.js';
+import { deleteBySource, ensureSchema, listChunksBySource, listSources, waitForReady } from './services/weaviate.js';
 import { isSupported, parseDocument } from './services/document.js';
 
 const app = express();
@@ -115,6 +116,63 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
   }
 });
 
+// 「检索来源」面板：列出已入库文档（按 source 分组）
+app.get('/sources', async (_req, res) => {
+  try {
+    const sources = await listSources();
+    res.json({ ok: true, sources });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 「检索来源」面板：预览某个来源的全部分块（按标题分组展示，不做无损拼接）
+app.get('/sources/:source/chunks', async (req, res) => {
+  const source = decodeURIComponent(req.params.source ?? '').trim();
+  if (!source) {
+    res.status(400).json({ error: '缺少 source 参数' });
+    return;
+  }
+  try {
+    const chunks = await listChunksBySource(source);
+    res.json({ ok: true, source, chunks });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 「添加来源 · 检索召回」：按 query 召回并按来源聚合，供用户勾选后加入检索范围
+app.post('/sources/search', async (req, res) => {
+  const query = String(req.body?.query ?? '').trim();
+  if (!query) {
+    res.status(400).json({ error: '缺少 query 字段' });
+    return;
+  }
+  try {
+    const limit = Math.min(Math.max(Number(req.body?.limit) || config.retrieval.topK * 3, 1), 100);
+    const results = await searchSources(query, limit);
+    res.json({ ok: true, results });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 「检索来源」面板：删除某个来源的全部分块
+app.delete('/sources/:source', async (req, res) => {
+  const source = decodeURIComponent(req.params.source ?? '').trim();
+  if (!source) {
+    res.status(400).json({ error: '缺少 source 参数' });
+    return;
+  }
+  try {
+    logger.info(`[sources] 删除来源: ${source}`);
+    await deleteBySource(source);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 /** 配置 SSE 响应头并返回 send 函数 */
 function setupSSE(res: express.Response): (payload: unknown) => void {
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -145,6 +203,45 @@ app.post('/ask', async (req, res) => {
 });
 
 // Agent Editor 改进（SSE）：选中文本 + 指令 -> 召回 -> LLM 流式改写
+/**
+ * 行内自动续写：光标在段落末尾停住时由前端触发。
+ *
+ * 刻意不走知识库检索——它是打字间隙里的一次轻量补全，多一次向量检索就会慢到
+ * 用户已经继续敲下去了。要引用资料的场景交给 /agent。
+ */
+app.post('/complete', async (req, res) => {
+  const before = String(req.body?.before ?? '');
+  const heading = String(req.body?.heading ?? '').trim() || undefined;
+  if (before.trim().length < 4) {
+    res.json({ text: '' });
+    return;
+  }
+
+  /**
+   * 用户继续打字时前端会 abort 这次 fetch，这里同步掐断上游 LLM 请求，
+   * 别让废弃的续写继续烧额度。
+   *
+   * 必须挂在 res 上、不能挂在 req 上：req（请求体读取流）在 express.json()
+   * 消费完 body 后很快就会自己触发 'close'，跟客户端是否还连着毫无关系——
+   * 挂在那上面会导致每次请求还没等 LLM 返回就被自己误伤为「已中断」，
+   * 处理函数直接 return 而从不响应，请求就此挂死。res 的 'close' 才真正对应
+   * 「客户端提前断开连接」这件事。
+   */
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  try {
+    const text = await completeInline({ before, heading, signal: controller.signal });
+    if (!res.writableEnded) res.json({ text });
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    logger.error(`[complete] ${err instanceof Error ? err.message : String(err)}`);
+    if (!res.writableEnded) res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 app.post('/improve', async (req, res) => {
   const text = String(req.body?.text ?? '').trim();
   const action = String(req.body?.action ?? 'improve').trim();
@@ -184,6 +281,17 @@ function normalizeBlocks(raw: unknown): DocBlock[] {
   return blocks;
 }
 
+/** 「检索来源」面板传来的启用列表：undefined 表示不过滤，非法值一律按未传处理 */
+function normalizeEnabledSources(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 200)) {
+    const s = String(item ?? '').trim();
+    if (s) seen.add(s);
+  }
+  return [...seen];
+}
+
 function normalizeHistory(raw: unknown): AgentTurn[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -221,6 +329,7 @@ app.post('/agent', async (req, res) => {
           }
         : null,
     history: normalizeHistory(req.body?.history),
+    enabledSources: normalizeEnabledSources(req.body?.enabledSources),
   };
 
   // 注意必须监听 res 而不是 req：body 被 express.json() 读完后 req 立刻触发 close，
@@ -261,7 +370,9 @@ async function bootstrap(): Promise<void> {
     logger.info(`RAG Playground 已启动: http://localhost:${port}`);
     logger.info(`  - Agent Editor: http://localhost:${port}/editor`);
     logger.info('  - 上传入库: POST /upload 或 /ingest (multipart, 字段 file)');
+    logger.info('  - 检索来源: GET /sources · DELETE /sources/:source');
     logger.info('  - 流式问答: POST /ask');
+    logger.info('  - 行内续写: POST /complete');
     logger.info('  - 编辑器改进: POST /improve (SSE)');
     logger.info('  - Agent 主循环: POST /agent (SSE, 工具调用)');
   });

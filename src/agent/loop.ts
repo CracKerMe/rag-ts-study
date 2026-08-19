@@ -104,6 +104,7 @@ export async function runAgent(
     emit,
     sources: [],
     edits: [],
+    enabledSources: req.enabledSources,
   };
 
   let answer = '';

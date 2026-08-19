@@ -9,6 +9,7 @@ import TableRow from '@tiptap/extension-table-row';
 import TableHeader from '@tiptap/extension-table-header';
 import TableCell from '@tiptap/extension-table-cell';
 import TextAlign from '@tiptap/extension-text-align';
+import { AiCompletion } from './ai-completion.js';
 import { AiSuggestion } from './ai-suggestion.js';
 import { $$ } from '../lib/dom.js';
 
@@ -39,6 +40,7 @@ export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
             : '',
       }),
       AiSuggestion,
+      AiCompletion,
     ],
     content: '<p></p>',
     onSelectionUpdate: hooks.onSelectionUpdate,
@@ -53,6 +55,7 @@ export function buildCommandMap(editor: Editor, helpers: { setLink: () => void; 
   return {
     undo: () => editor.chain().focus().undo().run(),
     redo: () => editor.chain().focus().redo().run(),
+    paragraph: () => editor.chain().focus().setParagraph().run(),
     h1: () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
     h2: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
     h3: () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
@@ -73,21 +76,36 @@ export function buildCommandMap(editor: Editor, helpers: { setLink: () => void; 
     link: helpers.setLink,
     image: helpers.insertImage,
     table: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+    addRowBefore: () => editor.chain().focus().addRowBefore().run(),
+    addRowAfter: () => editor.chain().focus().addRowAfter().run(),
+    addColumnBefore: () => editor.chain().focus().addColumnBefore().run(),
+    addColumnAfter: () => editor.chain().focus().addColumnAfter().run(),
+    deleteRow: () => editor.chain().focus().deleteRow().run(),
+    deleteColumn: () => editor.chain().focus().deleteColumn().run(),
+    deleteTable: () => editor.chain().focus().deleteTable().run(),
     clearFormat: () => editor.chain().focus().unsetAllMarks().clearNodes().run(),
   } as Record<string, () => void>;
 }
+
+/**
+ * 这些命令会弹出自己的输入界面，焦点归它们自己管。
+ * 点完还无脑 editor.commands.focus() 的话，弹窗刚拿到的焦点会被立刻抢走，
+ * 用户得再点一次输入框才能打字。
+ */
+const OWNS_FOCUS = new Set(['link', 'image']);
 
 export function bindToolbar(toolbar: HTMLElement, editor: Editor, cmdMap: Record<string, () => void>): () => void {
   $$<HTMLButtonElement>('button[data-cmd]', toolbar).forEach((btn) => {
     btn.addEventListener('click', () => {
       const cmd = btn.dataset.cmd;
       if (cmd && cmdMap[cmd]) cmdMap[cmd]();
-      editor.commands.focus();
+      if (!cmd || !OWNS_FOCUS.has(cmd)) editor.commands.focus();
     });
   });
 
   return function refresh(): void {
     const active: Record<string, boolean> = {
+      paragraph: editor.isActive('paragraph'),
       h1: editor.isActive('heading', { level: 1 }),
       h2: editor.isActive('heading', { level: 2 }),
       h3: editor.isActive('heading', { level: 3 }),
@@ -105,10 +123,14 @@ export function bindToolbar(toolbar: HTMLElement, editor: Editor, cmdMap: Record
       alignRight: editor.isActive({ textAlign: 'right' }),
       alignJustify: editor.isActive({ textAlign: 'justify' }),
       link: editor.isActive('link'),
+      table: editor.isActive('table'),
     };
     $$<HTMLButtonElement>('button[data-cmd]', toolbar).forEach((btn) => {
       const cmd = btn.dataset.cmd;
-      if (cmd && cmd in active) btn.classList.toggle('active', active[cmd]);
+      if (!cmd || !(cmd in active)) return;
+      btn.classList.toggle('active', active[cmd]);
+      // 高亮是给眼睛看的，aria-pressed 是给读屏软件看的，两者必须同步
+      btn.setAttribute('aria-pressed', String(active[cmd]));
     });
   };
 }

@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { listSuggestions, suggestionAt, type Suggestion } from '../editor/ai-suggestion.js';
-import { $, esc } from '../lib/dom.js';
+import { $, MOD, esc } from '../lib/dom.js';
+import { confirmDialog } from './confirm.js';
 import { toast } from './toast.js';
 
 const KIND_LABEL: Record<Suggestion['kind'], string> = {
@@ -21,6 +22,7 @@ export class ReviewLayer {
   private popMeta = $('#decision-meta');
   private bar = $('#review-bar');
   private barCount = $('#review-count');
+  private barPos = $('#review-pos');
   private activeId: string | null = null;
   private cursor = 0;
   private onChange?: (items: Suggestion[]) => void;
@@ -35,10 +37,10 @@ export class ReviewLayer {
     $('#decision-close').addEventListener('click', () => this.hide());
     this.popover.addEventListener('mousedown', (e) => e.preventDefault());
 
-    $('#review-prev').addEventListener('click', () => this.step(-1));
-    $('#review-next').addEventListener('click', () => this.step(1));
-    $('#review-accept-all').addEventListener('click', () => this.acceptAll());
-    $('#review-reject-all').addEventListener('click', () => this.rejectAll());
+    $('#review-prev').addEventListener('click', () => this.stepBy(-1));
+    $('#review-next').addEventListener('click', () => this.stepBy(1));
+    $('#review-accept-all').addEventListener('click', () => void this.acceptAll());
+    $('#review-reject-all').addEventListener('click', () => void this.rejectAll());
   }
 
   setOnChange(fn: (items: Suggestion[]) => void): void {
@@ -65,6 +67,11 @@ export class ReviewLayer {
     return !this.popover.hidden && this.popover.contains(node);
   }
 
+  /** Accept/Reject 浮窗是否展示中（Esc 逐层收起时需要知道） */
+  get popoverOpen(): boolean {
+    return !this.popover.hidden;
+  }
+
   /** 每次事务后调用：同步浮窗位置与底部导航条 */
   refresh(): void {
     const items = this.items;
@@ -77,17 +84,24 @@ export class ReviewLayer {
     }
     this.bar.hidden = false;
     this.barCount.textContent = String(items.length);
+    if (this.cursor >= items.length) this.cursor = items.length - 1;
 
     if (!this.editor.isFocused) {
+      this.updatePos(items.length, -1);
       this.hide();
       return;
     }
     const { from, to } = this.editor.state.selection;
     const target = suggestionAt(items, from, to);
     if (!target) {
+      this.updatePos(items.length, -1);
       this.hide();
       return;
     }
+    // 光标落在某处改动上时，把导航游标同步过去，
+    // 否则点进第 5 处再按 › 会莫名其妙跳回第 2 处
+    this.cursor = items.indexOf(target);
+    this.updatePos(items.length, this.cursor);
     this.show(target);
   }
 
@@ -97,6 +111,7 @@ export class ReviewLayer {
     if (items.length === 0) return;
     this.cursor = ((index % items.length) + items.length) % items.length;
     const target = items[this.cursor];
+    this.updatePos(items.length, this.cursor);
     const pos = target.kind === 'delete' ? target.oldFrom : target.newFrom;
     this.editor.chain().focus().setTextSelection(Math.max(0, pos)).scrollIntoView().run();
     this.show(target);
@@ -107,8 +122,14 @@ export class ReviewLayer {
     if (idx >= 0) this.focusIndex(idx);
   }
 
-  private step(delta: number): void {
+  /** 在改动之间前后跳转（底部导航条与 ⇧⌥↑/↓ 共用） */
+  stepBy(delta: number): void {
     this.focusIndex(this.cursor + delta);
+  }
+
+  /** 底部导航条上的「第 n / N」指示；index < 0 表示光标不在任何改动上 */
+  private updatePos(total: number, index: number): void {
+    this.barPos.textContent = index >= 0 ? `${index + 1}/${total}` : `–/${total}`;
   }
 
   private show(target: Suggestion): void {
@@ -156,7 +177,7 @@ export class ReviewLayer {
     this.onDecision?.(id, 'accepted');
     this.hide();
     this.refresh();
-    toast('已采纳', 'ok');
+    toast(remaining('已采纳', this.count), 'ok');
   }
 
   reject(): void {
@@ -166,25 +187,41 @@ export class ReviewLayer {
     this.onDecision?.(id, 'rejected');
     this.hide();
     this.refresh();
-    toast('已拒绝，原文保留', 'ok');
+    toast(remaining('已拒绝，原文保留', this.count), 'ok');
   }
 
-  /** 光标不在任何建议上时，⌘↩ 先跳到第一处，再按一次才真正采纳 */
+  /**
+   * 光标不在任何建议上时，⌘↩ 先跳到当前游标处的改动，再按一次才真正采纳。
+   * 处理完后自动前进到下一处 —— 连按 ⌘↩ 就能一路审完，不用手动找下一个。
+   */
   acceptFocusedOrJump(): void {
-    if (this.activeId) this.accept();
-    else this.focusIndex(this.cursor);
+    if (!this.activeId) return this.focusIndex(this.cursor);
+    this.accept();
+    this.advance();
   }
 
   rejectFocusedOrJump(): void {
-    if (this.activeId) this.reject();
-    else this.focusIndex(this.cursor);
+    if (!this.activeId) return this.focusIndex(this.cursor);
+    this.reject();
+    this.advance();
   }
 
-  acceptAll(): void {
+  /** 刚处理掉第 cursor 处后，同一个下标现在正是"下一处"，直接落上去 */
+  private advance(): void {
+    if (this.count === 0) return;
+    this.focusIndex(this.cursor);
+  }
+
+  async acceptAll(): Promise<void> {
     const ids = this.items.map((s) => s.id);
     const n = ids.length;
     if (n === 0) return;
-    if (!confirm(`采纳全部 ${n} 处 AI 改动？`)) return;
+    const ok = await confirmDialog({
+      title: `采纳全部 ${n} 处改动？`,
+      body: `这 <b>${n}</b> 处 AI 建议将直接写入文档，原文被替换。此后只能用 ${MOD}Z 逐步撤销。`,
+      okLabel: `采纳 ${n} 处`,
+    });
+    if (!ok) return;
     this.editor.commands.acceptAllSuggestions();
     ids.forEach((id) => this.onDecision?.(id, 'accepted'));
     this.hide();
@@ -192,15 +229,28 @@ export class ReviewLayer {
     toast(`已采纳 ${n} 处改动`, 'ok');
   }
 
-  rejectAll(silent = false): void {
+  async rejectAll(silent = false): Promise<void> {
     const ids = this.items.map((s) => s.id);
     const n = ids.length;
     if (n === 0) return;
-    if (!silent && !confirm(`拒绝全部 ${n} 处 AI 改动？文档将恢复原文。`)) return;
+    if (!silent) {
+      const ok = await confirmDialog({
+        title: `拒绝全部 ${n} 处改动？`,
+        body: `这 <b>${n}</b> 处 AI 建议会被丢弃，文档恢复成 Agent 改动前的原文。`,
+        okLabel: `拒绝 ${n} 处`,
+        danger: true,
+      });
+      if (!ok) return;
+    }
     this.editor.commands.rejectAllSuggestions();
     ids.forEach((id) => this.onDecision?.(id, 'rejected'));
     this.hide();
     this.refresh();
     if (!silent) toast(`已拒绝 ${n} 处改动`, 'ok');
   }
+}
+
+/** 单处处理完后顺带报一下还剩多少，省得用户回头去数底部导航条 */
+function remaining(prefix: string, left: number): string {
+  return left > 0 ? `${prefix} · 还剩 ${left} 处` : `${prefix} · 已全部审阅完`;
 }

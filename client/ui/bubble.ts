@@ -51,6 +51,10 @@ export class SelectionBubble {
     return !this.root.hidden && this.root.contains(node);
   }
 
+  get hidden(): boolean {
+    return this.root.hidden;
+  }
+
   hide(): void {
     this.root.hidden = true;
   }

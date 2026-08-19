@@ -67,8 +67,8 @@ export interface ResolvedTarget {
   /** 编辑目标在文档中的范围 */
   from: number;
   to: number;
-  /** 命中的块 */
-  block: BlockRange;
+  /** 命中的块；文档为空时插入操作没有可锚定的块 */
+  block: BlockRange | null;
   /** 被替换/删除的原文 */
   original: string;
   /** 是否为块级操作（整块替换 / 插入独立块 / 删除整块） */
@@ -119,18 +119,20 @@ function pickBlock(
  */
 export function resolveProposal(editor: Editor, edit: EditProposal): ResolvedTarget | null {
   const ranges = scanBlocks(editor);
-  if (ranges.length === 0) return null;
 
   if (edit.kind === 'insert') {
-    // -1 表示插到文档最前面
-    if (edit.blockId < 0) {
-      return { from: ranges[0].pos, to: ranges[0].pos, block: ranges[0], original: '', block_level: true };
+    // -1 表示插到文档最前面；文档本身还没有任何块（初次生成）时同样落在文档开头
+    if (edit.blockId < 0 || ranges.length === 0) {
+      const pos = ranges[0]?.pos ?? 0;
+      return { from: pos, to: pos, block: ranges[0] ?? null, original: '', block_level: true };
     }
     // 插入只用到锚点位置，定位放宽：找不到就退回序号，最差也只是插错相邻位置
     const anchor = pickBlock(ranges, edit, () => true) ?? ranges.find((b) => b.id === edit.blockId);
     if (!anchor) return null;
     return { from: anchor.end, to: anchor.end, block: anchor, original: '', block_level: true };
   }
+
+  if (ranges.length === 0) return null;
 
   // replace 且带 find：块内精确定位，改动范围最小，因此允许在"已被改过"的块里继续找
   if (edit.kind === 'replace' && edit.find) {
@@ -148,6 +150,12 @@ export function resolveProposal(editor: Editor, edit: EditProposal): ResolvedTar
   const block = pickBlock(ranges, edit, () => true, true);
   if (!block) return null;
   if (edit.kind === 'delete') {
+    return { from: block.pos, to: block.end, block, original: block.text, block_level: true };
+  }
+  // 目标块本身是空块（如空段落）时，块内容范围收缩为 0（from === to）。
+  // 这种整块替换等价于"在空块位置生成新内容"——常见于空文档的初次生成——
+  // 因此按块级插入处理（覆盖整个节点、用块级 Markdown 解析），而不是当作行内替换塞进空段落里。
+  if (block.from === block.to) {
     return { from: block.pos, to: block.end, block, original: block.text, block_level: true };
   }
   return { from: block.from, to: block.to, block, original: block.text, block_level: false };

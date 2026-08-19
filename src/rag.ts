@@ -104,3 +104,78 @@ export async function answerQuestion(
   const answer = await streamChat(messages, { onToken });
   return { answer, sources };
 }
+
+export interface SourceHit {
+  source: string;
+  /** 本次检索里命中该来源的分块数 */
+  hits: number;
+  /** 最佳命中的相关度（0~1，越大越相关；vector 模式由余弦距离换算） */
+  score: number;
+  /** 最佳命中所在的块序号 */
+  chunkIndex: number;
+  /** 最佳命中所属标题，无标题时为空串 */
+  heading: string;
+  /** 最佳命中的正文片段（已剥掉写入时附加的标题前缀） */
+  snippet: string;
+}
+
+/** 把两种检索模式的打分归一到「越大越相关」的 0~1 区间，便于前端统一展示 */
+function relevance(chunk: RetrievedChunk): number {
+  if (typeof chunk.score === 'number') return Math.max(0, Math.min(1, chunk.score));
+  if (typeof chunk.distance === 'number' && Number.isFinite(chunk.distance)) {
+    return Math.max(0, Math.min(1, 1 - chunk.distance));
+  }
+  return 0;
+}
+
+function headingOf(chunk: RetrievedChunk): string {
+  try {
+    return (JSON.parse(chunk.metadata || '{}') as { heading?: string }).heading ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** 低于此相关度的候选来源直接剔除，不展示——向量检索总会凑够 K 个结果，
+ * 完全不相关的文档也可能因为泛化的语义相似被拉进候选池，与其展示一个容易
+ * 误导的极小分数，不如直接从"添加来源"候选列表里去掉。 */
+const MIN_SOURCE_RELEVANCE = 0.05;
+
+/**
+ * 「添加来源 · 检索召回」用的检索：走和问答同一条召回链路，但不喂给 LLM，
+ * 而是按 source 聚合成候选来源列表——用户要选的是"哪些文档进入检索范围"，
+ * 不是"哪几个分块"，所以这里按来源去重并保留其最佳命中作为佐证片段。
+ */
+export async function searchSources(query: string, limit = 30): Promise<SourceHit[]> {
+  const [vector] = await embedder.embed([query]);
+  const { searchMode, hybridAlpha } = config.retrieval;
+  const chunks =
+    searchMode === 'hybrid'
+      ? await hybridSearch(query, vector, limit, hybridAlpha)
+      : await nearVectorSearch(vector, limit);
+
+  const grouped = new Map<string, SourceHit>();
+  for (const chunk of chunks) {
+    const score = relevance(chunk);
+    const existing = grouped.get(chunk.source);
+    if (existing) {
+      existing.hits += 1;
+      if (score <= existing.score) continue;
+    }
+    const heading = headingOf(chunk);
+    const prefix = heading ? `${heading}\n` : '';
+    const snippet = prefix && chunk.text.startsWith(prefix) ? chunk.text.slice(prefix.length) : chunk.text;
+    grouped.set(chunk.source, {
+      source: chunk.source,
+      hits: existing ? existing.hits : 1,
+      score,
+      chunkIndex: chunk.chunkIndex,
+      heading,
+      snippet: snippet.trim(),
+    });
+  }
+  // 命中列表本身已按相关度排序，但聚合后要按各来源的最佳命中重新排一次
+  return [...grouped.values()]
+    .filter((hit) => hit.score >= MIN_SOURCE_RELEVANCE)
+    .sort((a, b) => b.score - a.score);
+}

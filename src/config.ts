@@ -35,6 +35,8 @@ export interface Config {
     searchMode: 'vector' | 'hybrid';
     /** 混合检索权重：0 = 纯 BM25，1 = 纯向量 */
     hybridAlpha: number;
+    /** 命中该分块的融合分数在 BM25 侧完全零命中时，乘以此系数降权（1 = 不降权） */
+    bm25ZeroHitPenalty: number;
   };
   agent: {
     /** Agent 单轮最多的「推理 + 工具」往返步数，防止死循环 */
@@ -121,6 +123,7 @@ export function loadConfig(): Config {
       embedBatchSize: optionalInt('EMBED_BATCH_SIZE', 64),
       searchMode: optional('SEARCH_MODE', 'vector') === 'hybrid' ? 'hybrid' : 'vector',
       hybridAlpha: optionalFloat('HYBRID_ALPHA', 0.5),
+      bm25ZeroHitPenalty: optionalFloat('HYBRID_BM25_ZERO_HIT_PENALTY', 0.1),
     },
     agent: {
       maxSteps: optionalInt('AGENT_MAX_STEPS', 8),

@@ -44,6 +44,25 @@ export interface AgentPayload {
   blocks: DocBlock[];
   selection?: { blockIds: number[]; text: string } | null;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** 「检索来源」面板里启用的来源；undefined 表示不过滤，[] 表示用户关闭了全部来源 */
+  enabledSources?: string[];
+}
+
+/** 与 src/services/weaviate.ts SourceSummary 保持一致 */
+export interface SourceDoc {
+  source: string;
+  chunks: number;
+  createdAt: string | null;
+}
+
+/** 与 src/rag.ts SourceHit 保持一致：「添加来源 · 检索召回」的候选项 */
+export interface SourceHit {
+  source: string;
+  hits: number;
+  score: number;
+  chunkIndex: number;
+  heading: string;
+  snippet: string;
 }
 
 /** 工具名 -> 展示用中文标签 */

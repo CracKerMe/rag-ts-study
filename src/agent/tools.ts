@@ -14,6 +14,8 @@ export interface ToolContext {
   sources: RetrievedChunk[];
   /** 本轮已产出的编辑提案 */
   edits: EditProposal[];
+  /** 「检索来源」面板里启用的来源；undefined 表示不过滤，[] 表示用户关闭了全部来源 */
+  enabledSources?: string[];
 }
 
 export interface ToolOutcome {
@@ -62,6 +64,62 @@ function findBlock(ctx: ToolContext, id: number): DocBlock | undefined {
 
 function nextEditId(ctx: ToolContext): string {
   return `edit-${ctx.edits.length + 1}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+// ---------- 块状态同步 ----------
+//
+// propose_* 提案会在客户端立即落进文档（以待审阅 diff 的形式插入/改写真实节点），并非等到
+// 用户 Accept 才生效。但 ctx.blocks 只是本轮开始时的一份快照，工具调用不会自动刷新它——
+// 从空文档连续生成整篇文档时，第二次 propose_insert 引用的 after_block_id 仍是第一次插入前
+// 的旧序号，读到的 blockText 也是旧快照，于是要么插错位置，要么后续 propose_replace/find
+// 对不上真实块正文而被判定"无法定位"。这里在每次提案后同步更新 ctx.blocks，让同一轮里
+// 后续的工具调用看到的是"假设这条提案已经落地"之后的块结构。
+
+/** 把一段 Markdown 粗略切成顶层块，用来估计 propose_insert 会在文档里产生几个新块 */
+function splitMarkdownBlocks(content: string): Array<{ type: string; level?: number; text: string }> {
+  const chunks = content
+    .split(/\n{2,}/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (chunks.length === 0) return [{ type: 'paragraph', text: content.trim() }];
+  return chunks.map((chunk) => {
+    const heading = /^(#{1,6})\s+(.*)$/.exec(chunk);
+    if (heading && !chunk.includes('\n')) {
+      return { type: 'heading', level: heading[1].length, text: heading[2].trim() };
+    }
+    const lines = chunk.split('\n').map((l) => l.trim()).filter(Boolean);
+    const isList = lines.length > 0 && lines.every((l) => /^[-*]\s+/.test(l) || /^\d+[.)]\s+/.test(l));
+    if (isList) {
+      return { type: 'bulletList', text: lines.map((l) => l.replace(/^[-*]\s+|^\d+[.)]\s+/, '')).join('') };
+    }
+    return { type: 'paragraph', text: chunk.replace(/\s+/g, ' ') };
+  });
+}
+
+function renumber(blocks: DocBlock[]): void {
+  blocks.forEach((b, i) => {
+    b.id = i;
+  });
+}
+
+function syncInsert(ctx: ToolContext, afterId: number, content: string): void {
+  const idx = afterId < 0 ? 0 : ctx.blocks.findIndex((b) => b.id === afterId) + 1;
+  const inserted: DocBlock[] = splitMarkdownBlocks(content).map((b) => ({ id: 0, type: b.type, level: b.level, text: b.text }));
+  ctx.blocks.splice(idx, 0, ...inserted);
+  renumber(ctx.blocks);
+}
+
+function syncReplace(ctx: ToolContext, blockId: number, find: string | undefined, replacement: string): void {
+  const block = ctx.blocks.find((b) => b.id === blockId);
+  if (!block) return;
+  block.text = find ? block.text.split(find).join(replacement) : replacement.replace(/\s+/g, ' ');
+}
+
+function syncDelete(ctx: ToolContext, blockId: number): void {
+  const idx = ctx.blocks.findIndex((b) => b.id === blockId);
+  if (idx === -1) return;
+  ctx.blocks.splice(idx, 1);
+  renumber(ctx.blocks);
 }
 
 // ---------- 工具实现 ----------
@@ -155,11 +213,20 @@ const searchKnowledge: Tool = {
   handler: async (args, ctx) => {
     const query = asString(args.query).trim();
     if (!query) return fail('query 不能为空');
+    if (ctx.enabledSources && ctx.enabledSources.length === 0) {
+      return {
+        ok: true,
+        summary: '知识库中没有已启用的检索来源',
+        content: '（知识库中没有已启用的检索来源，请提示用户在「来源」面板中启用至少一个文档后再检索）',
+      };
+    }
     const { topK, searchMode, hybridAlpha } = config.retrieval;
     const k = Math.min(Math.max(asInt(args.top_k, topK), 1), 20);
     const [vector] = await embedder.embed([query]);
     const chunks =
-      searchMode === 'hybrid' ? await hybridSearch(query, vector, k, hybridAlpha) : await nearVectorSearch(vector, k);
+      searchMode === 'hybrid'
+        ? await hybridSearch(query, vector, k, hybridAlpha, ctx.enabledSources)
+        : await nearVectorSearch(vector, k, ctx.enabledSources);
 
     for (const c of chunks) {
       const dup = ctx.sources.some((s) => s.source === c.source && s.chunkIndex === c.chunkIndex);
@@ -225,6 +292,7 @@ const proposeReplace: Tool = {
     };
     ctx.edits.push(edit);
     ctx.emit({ type: 'edit', edit });
+    syncReplace(ctx, blockId, find, replacement);
     return {
       ok: true,
       summary: `建议修改 ${blockLabel(block)}`,
@@ -269,6 +337,7 @@ const proposeInsert: Tool = {
     };
     ctx.edits.push(edit);
     ctx.emit({ type: 'edit', edit });
+    syncInsert(ctx, afterId, content);
     return {
       ok: true,
       summary: afterId >= 0 ? `建议在块 ${afterId} 后插入内容` : '建议在文档开头插入内容',
@@ -309,6 +378,7 @@ const proposeDelete: Tool = {
     };
     ctx.edits.push(edit);
     ctx.emit({ type: 'edit', edit });
+    syncDelete(ctx, blockId);
     return { ok: true, summary: `建议删除 ${blockLabel(block)}`, content: `已提出删除提案（等待用户 Accept）：块 ${blockId}。` };
   },
 };

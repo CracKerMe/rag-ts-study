@@ -1,16 +1,25 @@
 import type { Editor } from '@tiptap/core';
 import { streamAgent } from './agent/client.js';
 import type { AgentEvent, AgentMode, EditProposal } from './agent/protocol.js';
+import { currentCompletion } from './editor/ai-completion.js';
 import { listSuggestions } from './editor/ai-suggestion.js';
+import { InlineCompletion } from './editor/inline-completion.js';
 import { resolveProposal, scanBlocks, selectionInfo, toDocBlocks } from './editor/blocks.js';
 import { bindToolbar, buildCommandMap, createEditor } from './editor/setup.js';
-import { $, MOD, isModKey } from './lib/dom.js';
+import { $, $$, MOD, isModKey } from './lib/dom.js';
 import { renderBlock, renderInline } from './lib/markdown.js';
-import { AgentPanel, type AgentTurnView } from './ui/agent-panel.js';
+import { AgentPanel, type AgentTurnView, type ContextChip } from './ui/agent-panel.js';
 import { SelectionBubble } from './ui/bubble.js';
 import { insertImage, setLink, setupDocIo } from './ui/doc-io.js';
+import { confirmDialog, confirmOpen } from './ui/confirm.js';
+import { addSourceOpen } from './ui/add-source.js';
+import { initDropdowns, refreshDropdowns } from './ui/dropdown.js';
 import { Palette } from './ui/palette.js';
+import { setupRailResize } from './ui/rail-resize.js';
 import { ReviewLayer } from './ui/review.js';
+import { SourcePreview } from './ui/source-preview.js';
+import { SourcesPanel } from './ui/sources-panel.js';
+import { AddSourceModal } from './ui/add-source.js';
 import { toast } from './ui/toast.js';
 
 // ---------- 编辑器 ----------
@@ -24,6 +33,7 @@ const editor: Editor = createEditor(editorEl, {
     bubble.refresh(agentRunning);
     review.refresh();
     syncContextChips();
+    completion.schedule();
   },
   onTransaction: () => {
     refreshToolbar();
@@ -32,8 +42,12 @@ const editor: Editor = createEditor(editorEl, {
   onUpdate: () => {
     updateStats();
     syncContextChips();
+    // 每敲一个字就重新计时：续写只在真正停手时出现
+    completion.schedule();
   },
   onBlur: () => {
+    completion.cancel();
+    editor.commands.clearCompletion();
     const active = document.activeElement;
     if (active && (bubble.contains(active) || review.contains(active))) return;
     bubble.hide();
@@ -41,11 +55,24 @@ const editor: Editor = createEditor(editorEl, {
   },
 });
 
-const refreshToolbar = bindToolbar(
+// bindToolbar 只负责命令按钮的 active 状态；下拉触发器的 label 同步
+// 依赖这些 .active 类，所以必须包在 refresh 之后统一刷新。
+const rawRefreshToolbar = bindToolbar(
   $('#toolbar'),
   editor,
-  buildCommandMap(editor, { setLink: () => setLink(editor), insertImage: () => insertImage(editor) }),
+  buildCommandMap(editor, { setLink: () => void setLink(editor), insertImage: () => void insertImage(editor) }),
 );
+function refreshToolbar(): void {
+  rawRefreshToolbar();
+  refreshDropdowns($('#toolbar'));
+  // 光标进入表格时，工具条才露出「表格编辑」下拉与分隔线
+  const inTable = editor.isActive('table');
+  $$<HTMLElement>('#toolbar-table, [data-sep="table"]', $('#toolbar')).forEach((el) => {
+    el.hidden = !inTable;
+  });
+}
+// 分组下拉的开关 / 互斥 / 键盘导航 / 外部点击收起
+initDropdowns($('#toolbar'));
 
 // ---------- 审阅层 / 选区浮动条 / 指令面板 ----------
 const review = new ReviewLayer(editor, editorBounds);
@@ -64,15 +91,110 @@ const bubble = new SelectionBubble(editor, editorBounds, {
   onQuickAction: (prompt) => runAgent(prompt, 'agent'),
 });
 
+// ---------- 行内自动续写 ----------
+const completeToggle = $('#toggle-complete') as HTMLButtonElement;
+
+/**
+ * 什么时候不该冒出幽灵文字：
+ * - Agent 正在跑：它马上要改这篇文档，两套 AI 产出叠在一起没法读；
+ * - 文档里还有未审阅的 diff：此时正文里同时存在原文和新文，
+ *   拿它当续写上下文只会得到胡言乱语，而且幽灵文字和 diff 装饰视觉上会打架；
+ * - 有浮层挡着 / 编辑器没焦点：用户注意力根本不在正文上。
+ */
+const completion = new InlineCompletion(editor, {
+  canTrigger: () =>
+    editor.isFocused &&
+    !agentRunning &&
+    !palette.open &&
+    !confirmOpen() &&
+    !addSourceOpen() &&
+    listSuggestions(editor).length === 0,
+  onPhase: (phase) => completeToggle.dataset.phase = phase,
+});
+
+const COMPLETE_PREF = 'agent-editor:autocomplete';
+function setAutocomplete(on: boolean): void {
+  completion.setEnabled(on);
+  completeToggle.setAttribute('aria-pressed', String(on));
+  completeToggle.title = on
+    ? '自动续写已开启：光标在段落末尾停住时给出一小段建议，Tab 采纳'
+    : '自动续写已关闭';
+  try {
+    localStorage.setItem(COMPLETE_PREF, on ? '1' : '0');
+  } catch {
+    /* 隐私模式下写不了 localStorage，不影响本次会话 */
+  }
+}
+completeToggle.addEventListener('click', () => setAutocomplete(!completion.isEnabled));
+
 // ---------- Agent 面板 ----------
 /** 提案 id -> 落到编辑器后的 suggestion id（无法定位时为 null） */
 const proposalToSuggestion = new Map<string, string | null>();
 /** 反向索引：suggestion id -> 提案 id，供审阅层回写卡片状态 */
 const suggestionToProposal = new Map<string, string>();
 
+/**
+ * 卡片 <-> 正文的双向高亮联动。
+ *
+ * 一条建议在正文里落成 diff 后会拆成"划掉的原文"与"新增的替换"两段 Decoration，
+ * 一次跨节点的替换甚至会拆成更多段——所以点亮一条建议要用 querySelectorAll
+ * 把所有共享同一个 data-suggestion-id 的片段一起点亮，而不是只找第一个。
+ */
+function setDocHighlight(suggestionId: string, on: boolean): void {
+  editorEl.querySelectorAll<HTMLElement>(`[data-suggestion-id="${CSS.escape(suggestionId)}"]`).forEach((node) => {
+    node.classList.toggle('linked', on);
+  });
+}
+
+// 正文 -> 卡片：鼠标划过 diff 片段时点亮对应卡片。
+// Decoration 会随每次事务重新渲染，没法直接在 span 上挂监听器，只能在 editorEl 上做事件委托。
+let hoveredSuggestionId: string | null = null;
+editorEl.addEventListener('mouseover', (e) => {
+  const target = (e.target as HTMLElement).closest?.('[data-suggestion-id]') as HTMLElement | null;
+  const id = target?.dataset.suggestionId ?? null;
+  if (id === hoveredSuggestionId) return;
+  if (hoveredSuggestionId) {
+    setDocHighlight(hoveredSuggestionId, false);
+    const prevProposal = suggestionToProposal.get(hoveredSuggestionId);
+    if (prevProposal) panel.setEditHighlight(prevProposal, false);
+  }
+  hoveredSuggestionId = id;
+  if (id) {
+    setDocHighlight(id, true);
+    const proposalId = suggestionToProposal.get(id);
+    if (proposalId) panel.setEditHighlight(proposalId, true);
+  }
+});
+// mouseleave 不冒泡，正合适——只在指针真正离开编辑区时才清掉高亮
+editorEl.addEventListener('mouseleave', () => {
+  if (!hoveredSuggestionId) return;
+  setDocHighlight(hoveredSuggestionId, false);
+  const proposalId = suggestionToProposal.get(hoveredSuggestionId);
+  if (proposalId) panel.setEditHighlight(proposalId, false);
+  hoveredSuggestionId = null;
+});
+
 const panel = new AgentPanel({
   onSubmit: (message, mode) => runAgent(message, mode),
   onStop: () => stopAgent(),
+  // 卡片 -> 正文：鼠标划过卡片时点亮它对应的 diff 片段
+  onEditHover: (proposalId, hovering) => {
+    const suggestionId = proposalToSuggestion.get(proposalId);
+    if (suggestionId) setDocHighlight(suggestionId, hovering);
+  },
+  beforeClear: async () => {
+    const pending = listSuggestions(editor).length;
+    return confirmDialog({
+      title: '清空这轮会话？',
+      body:
+        '执行轨迹、回答与提案卡片都会被清掉，且无法恢复。' +
+        (pending > 0
+          ? `<br />文档里的 <b>${pending}</b> 处 diff 会<b>保留</b>，但你将看不到 Agent 当初给出的理由。`
+          : ''),
+      okLabel: '清空',
+      danger: true,
+    });
+  },
   onEditAction: (proposalId, action) => {
     const suggestionId = proposalToSuggestion.get(proposalId);
     if (!suggestionId) {
@@ -91,6 +213,39 @@ const panel = new AgentPanel({
 });
 panel.setMode('agent');
 
+// ---------- 检索来源面板 ----------
+const sourcePreview = new SourcePreview();
+const sourcesPanel = new SourcesPanel({
+  onChange: () => syncContextChips(),
+  onPreview: (source) => sourcePreview.show(source),
+});
+const addSourceModal = new AddSourceModal({
+  onAdd: (sources) => sourcesPanel.addSources(sources),
+});
+$('#sources-add').addEventListener('click', () => addSourceModal.show(sourcesPanel.enabledSourceNames()));
+
+const railSubhead = $('#rail-subhead');
+const sourcesSection = $('#sources-panel');
+const agentThread = $('#agent-thread');
+const composerEl = $('#composer');
+const agentClearBtn = $('#agent-clear') as HTMLButtonElement;
+
+function setRailTab(tab: 'chat' | 'sources'): void {
+  document.querySelectorAll<HTMLButtonElement>('#rail-tabs button[data-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+  const showChat = tab === 'chat';
+  railSubhead.hidden = !showChat;
+  agentThread.hidden = !showChat;
+  composerEl.hidden = !showChat;
+  agentClearBtn.hidden = !showChat;
+  sourcesSection.hidden = showChat;
+  if (!showChat) void sourcesPanel.refresh();
+}
+document.querySelectorAll<HTMLButtonElement>('#rail-tabs button[data-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => setRailTab(btn.dataset.tab as 'chat' | 'sources'));
+});
+
 // ---------- 运行状态 ----------
 let agentRunning = false;
 let abortCurrent: (() => void) | null = null;
@@ -105,8 +260,11 @@ function openPalette(): void {
 }
 
 function stopAgent(): void {
-  abortCurrent?.();
+  if (!abortCurrent) return;
+  abortCurrent();
   abortCurrent = null;
+  // 面板可能是收起的，用 toast 兜住反馈，两条中断路径（Esc / 停止按钮）行为一致
+  toast('已中断本轮推理，已产出的改动仍可审阅', 'ok');
 }
 
 /**
@@ -125,6 +283,8 @@ function runAgent(message: string, mode: AgentMode): void {
   const selection = selectionInfo(editor, ranges);
 
   bubble.hide();
+  completion.cancel();
+  editor.commands.clearCompletion();
   panel.addUserMessage(message, selection ? `选区 · ${selection.text.trim().length} 字` : `整篇文档 · ${blocks.length} 块`);
   const turn = panel.startTurn();
 
@@ -134,14 +294,17 @@ function runAgent(message: string, mode: AgentMode): void {
 
   let appliedEdits = 0;
   const { done, abort } = streamAgent(
-    { message, mode, blocks, selection, history: panel.history.slice(-6) },
+    { message, mode, blocks, selection, history: panel.history.slice(-6), enabledSources: sourcesPanel.getEnabledSources() },
     { onEvent: (event) => handleEvent(event, turn, () => (appliedEdits += 1)) },
   );
   abortCurrent = abort;
 
   void done
-    .then(() => {
-      panel.finishTurn(turn, appliedEdits > 0 ? `完成 · ${appliedEdits} 处改动待审阅` : '完成');
+    .then(({ aborted }) => {
+      const tail = appliedEdits > 0 ? ` · ${appliedEdits} 处改动待审阅` : '';
+      // 中断后不能报"完成"——那会让用户以为 Agent 已经把活干完了
+      if (aborted) panel.finishTurn(turn, `已停止${tail}`, 'stopped');
+      else panel.finishTurn(turn, `完成${tail || ''}`);
     })
     .catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
@@ -170,7 +333,7 @@ function handleEvent(event: AgentEvent, turn: AgentTurnView, onApplied: () => vo
       turn.toolCall(event.id, event.name, event.args);
       break;
     case 'tool_result':
-      turn.toolResult(event.id, event.ok, event.summary);
+      turn.toolResult(event.id, event.name, event.ok, event.summary);
       break;
     case 'delta':
       turn.answerDelta(event.content);
@@ -245,17 +408,27 @@ function updateStats(): void {
 function syncContextChips(): void {
   const sel = selectionInfo(editor);
   const pending = listSuggestions(editor).length;
-  const chips = [sel ? `选区 ${sel.text.trim().length} 字` : `整篇文档 ${editor.state.doc.childCount} 块`];
-  if (pending > 0) chips.push(`${pending} 处待审阅`);
+  const chips: ContextChip[] = [{ label: sel ? `选区 ${sel.text.trim().length} 字` : `整篇文档 ${editor.state.doc.childCount} 块` }];
+  if (pending > 0) chips.push({ label: `${pending} 处待审阅` });
+  const sources = sourcesPanel.summary();
+  if (!sources) chips.push({ label: '⚠ 知识库为空', warn: true });
+  else if (sources.enabled === 0) chips.push({ label: '⚠ 无已启用来源', warn: true });
+  else if (sources.enabled < sources.total) chips.push({ label: `${sources.enabled}/${sources.total} 来源已启用` });
   panel.setContext(chips);
 }
 
 // ---------- 文档导入导出 ----------
-function confirmDiscardSuggestions(): boolean {
+async function confirmDiscardSuggestions(): Promise<boolean> {
   const pending = listSuggestions(editor).length;
   if (pending === 0) return true;
-  if (!confirm(`还有 ${pending} 处 AI 改动未审阅。继续将先全部拒绝（恢复原文），是否继续？`)) return false;
-  review.rejectAll(true);
+  const ok = await confirmDialog({
+    title: '还有改动没审阅',
+    body: `文档里还有 <b>${pending}</b> 处 AI 改动等着你点头。继续会先把它们<b>全部拒绝</b>（恢复原文）再执行。`,
+    okLabel: '拒绝并继续',
+    danger: true,
+  });
+  if (!ok) return false;
+  await review.rejectAll(true);
   return true;
 }
 
@@ -275,10 +448,27 @@ setupDocIo(editor, {
 
 // ---------- 全局交互 ----------
 document.addEventListener('keydown', (e) => {
+  // 确认弹窗自己接管键盘，全局快捷键一律让路
+  if (confirmOpen() || addSourceOpen()) return;
+
   // ⌘K：唤起指令面板（AI Native 的主入口，任何位置可用）
   if (isModKey(e) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     palette.open ? palette.close() : openPalette();
+    return;
+  }
+  // ⌘\：收起 / 展开 Agent 面板
+  if (isModKey(e) && e.key === '\\') {
+    e.preventDefault();
+    toggleAgentRail();
+    return;
+  }
+  // ⇧⌥↑ / ⇧⌥↓：在改动之间跳转，不用去够底部导航条
+  if (e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    if (review.count > 0) {
+      e.preventDefault();
+      review.stepBy(e.key === 'ArrowDown' ? 1 : -1);
+    }
     return;
   }
   // ⌘↩ / ⌘⌫：采纳 / 拒绝当前光标处的改动
@@ -303,8 +493,22 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
-    bubble.hide();
-    review.hide();
+    // 逐层收起：先关最上面的浮层，最后才是中断 Agent。
+    // 否则"按 Esc 关掉 ⌘K 面板"会顺手把正在跑的推理一起掐了。
+    if (palette.open) {
+      palette.close();
+      return;
+    }
+    if (currentCompletion(editor)) {
+      completion.cancel();
+      editor.commands.clearCompletion();
+      return;
+    }
+    if (!bubble.hidden || review.popoverOpen) {
+      bubble.hide();
+      review.hide();
+      return;
+    }
     if (agentRunning) stopAgent();
   }
 });
@@ -329,9 +533,26 @@ editorEl.addEventListener('keydown', (e) => {
 
 $('#toolbar-ask').addEventListener('click', () => openPalette());
 
-$('#toggle-agent').addEventListener('click', () => {
-  document.body.classList.toggle('agent-collapsed');
+const railToggle = $('#toggle-agent') as HTMLButtonElement;
+function setAgentRail(open: boolean): void {
+  document.body.classList.toggle('agent-collapsed', !open);
+  railToggle.setAttribute('aria-pressed', String(open));
+  railToggle.title = open ? '收起 Agent 面板（⌘\\）' : '展开 Agent 面板（⌘\\）';
+}
+function toggleAgentRail(): void {
+  setAgentRail(document.body.classList.contains('agent-collapsed'));
+}
+railToggle.addEventListener('click', () => toggleAgentRail());
+
+// 编辑区一变宽窄，浮层的锚点就全过期了：选区浮动条直接收掉，审阅导航条重排
+setupRailResize($('#rail-resizer'), {
+  onResize: () => {
+    bubble.hide();
+    review.refresh();
+  },
 });
+// 窄屏下面板是浮层，默认收起，免得一进来就盖住正文
+setAgentRail(!window.matchMedia('(max-width: 900px)').matches);
 
 // 快捷键提示
 $('#hint-mod').textContent = MOD;
@@ -342,3 +563,11 @@ document.querySelectorAll<HTMLElement>('[data-mod]').forEach((node) => {
 setStatus('idle', '');
 updateStats();
 syncContextChips();
+
+let autocompletePref = true;
+try {
+  autocompletePref = localStorage.getItem(COMPLETE_PREF) !== '0';
+} catch {
+  /* 读不到就用默认值 */
+}
+setAutocomplete(autocompletePref);

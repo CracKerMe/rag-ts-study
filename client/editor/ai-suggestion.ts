@@ -78,7 +78,10 @@ export interface ProposeEditParams {
 function buildFragment(schema: Schema, html: string, block: boolean): Fragment {
   const dom = document.createElement('div');
   dom.innerHTML = html;
-  const parsed = DOMParser.fromSchema(schema).parse(dom, { preserveWhitespace: 'full' });
+  // 块级内容（如 markdown-it 渲染的多段 Markdown）在标签之间夹着换行文本节点；
+  // preserveWhitespace:'full' 会把这些换行原样保留，解析成一堆只有 "\n" 的空段落。
+  // 行内替换走的是单行文本，不涉及标签间换行，用 'full' 保留原有空格更安全。
+  const parsed = DOMParser.fromSchema(schema).parse(dom, { preserveWhitespace: block ? false : 'full' });
   if (block) return parsed.content;
 
   const inline: PMNode[] = [];
@@ -118,7 +121,10 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
           const docSize = state.doc.content.size;
           const from = Math.max(0, Math.min(params.from, docSize));
           const to = Math.max(from, Math.min(params.to, docSize));
-          if (params.kind !== 'insert' && from >= to) return false;
+          // delete 若无内容可删是真正的空操作，直接拒绝；
+          // replace 的原文范围为空（例如目标块是空段落）时其实等价于 insert，不应被拒绝——
+          // 这正是"空文档首次生成"最常见的形态：整块替换一个空段落。
+          if (params.kind === 'delete' && from >= to) return false;
 
           const id = params.id ?? `sug-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           const original = params.kind === 'insert' ? '' : state.doc.textBetween(from, to, '\n');

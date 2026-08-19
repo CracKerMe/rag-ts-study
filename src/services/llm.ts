@@ -182,3 +182,33 @@ export async function chat(messages: ChatMessage[]): Promise<string> {
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   return json?.choices?.[0]?.message?.content ?? '';
 }
+
+export interface CompletionOptions {
+  /** 续写只要一小段，单独给上限，避免走 LLM_MAX_TOKENS 那个为长回答准备的额度 */
+  maxTokens?: number;
+  temperature?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * 短文本补全：非流式、可中断、低 token 上限。
+ *
+ * 行内续写是"打字间隙里跑一次"的交互，用户随时会继续敲键盘把它作废，
+ * 所以这里既不流式（一小段没必要），也必须支持 abort（否则废弃的请求会一直占额度）。
+ */
+export async function complete(messages: ChatMessage[], opts: CompletionOptions = {}): Promise<string> {
+  const { url, headers } = endpoint();
+  const { model } = config.llm;
+  const body = {
+    model,
+    messages,
+    stream: false,
+    temperature: opts.temperature ?? 0.4,
+    max_tokens: opts.maxTokens ?? 80,
+  };
+
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal });
+  await ensureOk(res);
+  const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return json?.choices?.[0]?.message?.content ?? '';
+}

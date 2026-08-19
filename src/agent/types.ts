@@ -65,4 +65,6 @@ export interface AgentRequest {
   selection?: { blockIds: number[]; text: string } | null;
   /** 最近若干轮对话（用于多轮上下文） */
   history?: AgentTurn[];
+  /** 「检索来源」面板里启用的来源；undefined 表示不过滤（全库检索），[] 表示用户关闭了全部来源 */
+  enabledSources?: string[];
 }

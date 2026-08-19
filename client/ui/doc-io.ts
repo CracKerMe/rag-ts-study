@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { $ } from '../lib/dom.js';
+import { promptDialog } from './confirm.js';
 import { turndown } from '../lib/markdown.js';
 import { toast } from './toast.js';
 
@@ -12,8 +13,8 @@ export interface DocState {
 const SUPPORTED = /\.(pdf|docx|md|markdown|txt)$/i;
 
 export interface DocIoHooks {
-  /** 导入前需要先清掉未处理的建议；返回 false 表示用户取消 */
-  beforeReplaceContent: () => boolean;
+  /** 导入前需要先清掉未处理的建议；resolve(false) 表示用户取消 */
+  beforeReplaceContent: () => Promise<boolean>;
   onLoaded: (state: DocState) => void;
 }
 
@@ -26,7 +27,7 @@ export function setupDocIo(editor: Editor, hooks: DocIoHooks): { upload: (file: 
       toast('仅支持 pdf / docx / md / markdown / txt', 'err');
       return;
     }
-    if (!hooks.beforeReplaceContent()) return;
+    if (!(await hooks.beforeReplaceContent())) return;
 
     toast(`正在解析并入库「${file.name}」…（含向量化）`);
     try {
@@ -78,21 +79,36 @@ export function setupDocIo(editor: Editor, hooks: DocIoHooks): { upload: (file: 
   // 拖拽导入
   const mask = $('#drop-mask');
   let depth = 0;
+  /**
+   * 只有"从系统拖进来的文件"才算导入意图。
+   * 在编辑器里拖动选中文字同样会触发 dragenter，如果不区分，
+   * 一次普通的文本拖拽就会让整屏弹出「释放以导入文档」——既吓人又挡住落点。
+   */
+  const isFileDrag = (e: DragEvent): boolean => {
+    const types = e.dataTransfer?.types;
+    return types ? [...types].includes('Files') : false;
+  };
+
   window.addEventListener('dragenter', (e) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     depth++;
     mask.classList.add('show');
   });
   window.addEventListener('dragleave', (e) => {
+    if (depth === 0) return;
     e.preventDefault();
     depth = Math.max(0, depth - 1);
     if (depth === 0) mask.classList.remove('show');
   });
-  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('dragover', (e) => {
+    if (isFileDrag(e)) e.preventDefault();
+  });
   window.addEventListener('drop', (e) => {
-    e.preventDefault();
     depth = 0;
     mask.classList.remove('show');
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
     const file = e.dataTransfer?.files?.[0];
     if (file) void upload(file);
   });
@@ -108,8 +124,8 @@ export function setupDocIo(editor: Editor, hooks: DocIoHooks): { upload: (file: 
     URL.revokeObjectURL(url);
   }
 
-  $('#export-html').addEventListener('click', () => {
-    if (!hooks.beforeReplaceContent()) return;
+  $('#export-html').addEventListener('click', () => void (async () => {
+    if (!(await hooks.beforeReplaceContent())) return;
     const html =
       '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="UTF-8" />\n<title>Agent Editor 导出</title>\n' +
       '<style>body{max-width:760px;margin:40px auto;font-family:-apple-system,"PingFang SC",sans-serif;line-height:1.75;color:#1a1d24;padding:0 20px;}</style>\n' +
@@ -118,22 +134,28 @@ export function setupDocIo(editor: Editor, hooks: DocIoHooks): { upload: (file: 
       '\n</body>\n</html>';
     download('document.html', html, 'text/html');
     toast('已导出 HTML', 'ok');
-  });
+  })());
 
-  $('#export-md').addEventListener('click', () => {
-    if (!hooks.beforeReplaceContent()) return;
+  $('#export-md').addEventListener('click', () => void (async () => {
+    if (!(await hooks.beforeReplaceContent())) return;
     download('document.md', turndown.turndown(editor.getHTML()), 'text/markdown');
     toast('已导出 Markdown', 'ok');
-  });
+  })());
 
   return { upload };
 }
 
-export function setLink(editor: Editor): void {
+export async function setLink(editor: Editor): Promise<void> {
   const prev = editor.getAttributes('link').href as string | undefined;
-  const url = window.prompt('请输入链接地址（留空则移除链接）', prev ?? 'https://');
-  if (url === null) return;
-  const href = url.trim();
+  const href = await promptDialog({
+    title: prev ? '编辑链接' : '插入链接',
+    body: '留空并确定可以<b>移除</b>当前链接。',
+    value: prev ?? 'https://',
+    placeholder: 'https://example.com',
+    okLabel: prev ? '更新' : '插入',
+    allowEmpty: true,
+  });
+  if (href === null) return;
   if (!href) {
     editor.chain().focus().extendMarkRange('link').unsetLink().run();
     return;
@@ -141,12 +163,18 @@ export function setLink(editor: Editor): void {
   editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
 }
 
-export function insertImage(editor: Editor): void {
-  const url = window.prompt('请输入图片 URL（留空并确定则从本地上传）', '');
+export async function insertImage(editor: Editor): Promise<void> {
+  const url = await promptDialog({
+    title: '插入图片',
+    body: '填入图片地址；<b>留空并确定</b>则改为从本地选文件。',
+    placeholder: 'https://… 或留空从本地上传',
+    okLabel: '插入',
+    allowEmpty: true,
+  });
   if (url === null) return;
-  if (url.trim() === '') {
+  if (!url) {
     ($('#image-input') as HTMLInputElement).click();
     return;
   }
-  editor.chain().focus().setImage({ src: url.trim() }).run();
+  editor.chain().focus().setImage({ src: url }).run();
 }

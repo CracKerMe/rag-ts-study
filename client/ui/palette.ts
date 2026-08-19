@@ -38,14 +38,19 @@ export class Palette {
   private input = $('#palette-input') as HTMLInputElement;
   private list = $('#palette-list');
   private ctx = $('#palette-ctx');
-  private filtered: PaletteCommand[] = [];
+  /** 当前可选行：自由指令行 + 命中的预置指令，键盘与回车共用这一份顺序 */
+  private rows: Array<{ kind: 'custom'; text: string } | { kind: 'cmd'; cmd: PaletteCommand }> = [];
   private active = 0;
   private hasSelection = false;
   private onSubmit: (result: PaletteResult) => void = () => {};
   private onClose: () => void = () => {};
 
   constructor() {
-    this.input.addEventListener('input', () => this.render());
+    this.input.addEventListener('input', () => {
+      // 改动查询词就把高亮拉回第一行，避免停在一个已经消失的位置上
+      this.active = 0;
+      this.render();
+    });
     this.input.addEventListener('keydown', (e) => this.onKey(e));
     this.root.addEventListener('mousedown', (e) => {
       if (e.target === this.root) this.close();
@@ -80,69 +85,88 @@ export class Palette {
   }
 
   private render(): void {
-    const q = this.input.value.trim().toLowerCase();
-    this.filtered = COMMANDS.filter((c) => {
+    const q = this.input.value.trim();
+    const lower = q.toLowerCase();
+    const matched = COMMANDS.filter((c) => {
       if (c.needsSelection && !this.hasSelection) return false;
-      if (!q) return true;
-      return c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q) || c.id.includes(q);
+      if (!lower) return true;
+      return c.label.toLowerCase().includes(lower) || c.hint.toLowerCase().includes(lower) || c.id.includes(lower);
     });
-    if (this.active >= this.filtered.length) this.active = Math.max(0, this.filtered.length - 1);
 
-    const custom = q
-      ? `<div class="pal-item custom ${this.filtered.length === 0 ? 'active' : ''}" data-custom="1">
-           <div class="pal-main"><span class="pal-icon">✦</span><span>发送给 Agent：<b>${esc(q)}</b></span></div>
-           <div class="pal-key">↩</div>
-         </div>`
-      : '';
+    // 有输入时，"直接发给 Agent"永远是第一候选：自然语言优先于预置指令
+    this.rows = [
+      ...(q ? [{ kind: 'custom' as const, text: q }] : []),
+      ...matched.map((cmd) => ({ kind: 'cmd' as const, cmd })),
+    ];
+    if (this.rows.length === 0) {
+      this.active = 0;
+      this.list.innerHTML = `<div class="pal-empty">直接输入指令，回车交给 Agent（${MOD}K 可随时唤起）</div>`;
+      return;
+    }
+    if (this.active >= this.rows.length) this.active = this.rows.length - 1;
 
-    const rows = this.filtered
-      .map(
-        (c, i) => `<div class="pal-item ${i === this.active && !(q && this.filtered.length === 0) ? 'active' : ''}" data-id="${c.id}">
+    this.list.innerHTML = this.rows
+      .map((row, i) => {
+        const on = i === this.active ? ' active' : '';
+        const attrs = `role="option" aria-selected="${i === this.active}" data-index="${i}"`;
+        if (row.kind === 'custom') {
+          return `<div class="pal-item custom${on}" ${attrs}>
+              <div class="pal-main"><span class="pal-icon">✦</span><span>发送给 Agent：<b>${esc(row.text)}</b></span></div>
+              <div class="pal-key">↩</div>
+            </div>`;
+        }
+        const c = row.cmd;
+        return `<div class="pal-item${on}" ${attrs}>
             <div class="pal-main"><span class="pal-icon">${c.mode === 'ask' ? '?' : '✦'}</span>
               <span>${esc(c.label)}<em>${esc(c.hint)}</em></span></div>
-          </div>`,
-      )
+            ${i === this.active ? '<div class="pal-key">↩</div>' : ''}
+          </div>`;
+      })
       .join('');
 
-    this.list.innerHTML =
-      custom + rows ||
-      `<div class="pal-empty">直接输入指令，回车交给 Agent（${MOD}K 可随时唤起）</div>`;
-
-    this.list.querySelectorAll<HTMLElement>('.pal-item').forEach((row) => {
-      row.addEventListener('mousedown', (e) => {
+    this.list.querySelectorAll<HTMLElement>('.pal-item').forEach((node) => {
+      node.addEventListener('mousedown', (e) => {
         e.preventDefault();
-        if (row.dataset.custom) this.submitCustom();
-        else this.submitCommand(row.dataset.id!);
+        this.submitRow(Number(node.dataset.index));
+      });
+      node.addEventListener('mousemove', () => {
+        const i = Number(node.dataset.index);
+        if (i !== this.active) {
+          this.active = i;
+          this.render();
+        }
       });
     });
+    this.list.querySelector<HTMLElement>('.pal-item.active')?.scrollIntoView({ block: 'nearest' });
   }
 
   private onKey(e: KeyboardEvent): void {
     if (e.key === 'Escape') {
       e.preventDefault();
+      // 关面板是这次 Esc 的全部意图：不能让它继续冒泡去中断正在运行的 Agent
+      e.stopPropagation();
       this.close();
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const delta = e.key === 'ArrowDown' ? 1 : -1;
-      const n = this.filtered.length;
-      if (n > 0) this.active = ((this.active + delta) % n + n) % n;
+      const n = this.rows.length;
+      if (n > 0) this.active = (((this.active + (e.key === 'ArrowDown' ? 1 : -1)) % n) + n) % n;
       this.render();
       return;
     }
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
-      const typed = this.input.value.trim();
-      // 输入了内容且没有主动上下移动过 → 优先当作自定义指令
-      if (typed && this.filtered.length === 0) return this.submitCustom();
-      if (typed && this.active === 0 && !this.filtered.some((c) => c.label.toLowerCase() === typed.toLowerCase())) {
-        return this.submitCustom();
-      }
-      const cmd = this.filtered[this.active];
-      if (cmd) this.submitCommand(cmd.id);
-      else if (typed) this.submitCustom();
+      this.submitRow(this.active);
     }
+  }
+
+  /** 唯一的提交出口：高亮哪一行，回车就执行哪一行 */
+  private submitRow(index: number): void {
+    const row = this.rows[index];
+    if (!row) return;
+    if (row.kind === 'custom') this.submitCustom();
+    else this.submitCommand(row.cmd.id);
   }
 
   private submitCustom(): void {
