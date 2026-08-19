@@ -347,13 +347,23 @@ app.post('/agent', async (req, res) => {
 });
 
 // 文件路由的 history fallback：/editor 或未匹配的 GET 均交回 TanStack Router。
+// 只兜底"看起来像页面导航"的请求（路径末段不带文件扩展名）——否则像 /favicon.ico、
+// 过期缓存引用的旧 hashed chunk 这类请求会因为 Accept 里带 */* 而被误判成"接受 html"，
+// 悄悄拿到 200 的 index.html 而不是应有的 404。
 app.get('*', (req, res, next) => {
-  if (!req.accepts('html')) {
+  if (!req.accepts('html') || /\.[^./]+$/.test(req.path)) {
     next();
     return;
   }
   res.sendFile(join(frontendDist, 'index.html'), (err) => {
-    if (err) next(err);
+    if (!err) return;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      // frond-client/dist 未构建（忘了先跑 pnpm build / pnpm build:client）：
+      // 明确回 404 并给出提示，而不是掉进下面的通用错误处理把文件系统报错当成 400 抛回去。
+      res.status(404).send('前端构建产物不存在：请先执行 `pnpm build`（或仅前端 `pnpm build:client`）。');
+      return;
+    }
+    next(err);
   });
 });
 

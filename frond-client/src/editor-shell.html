@@ -6,28 +6,54 @@
     <title>Agent Editor · AI Native 文档工作台</title>
     <style>
       :root {
-        --bg: #f4f5f9;
+        /* 画布与面板：纯白卡浮在冷灰画布上，制造层次 */
+        --bg: #edeef4;
+        --bg-accent: #e7e8f3;
         --panel: #ffffff;
-        --panel-soft: #fbfbfe;
-        --primary: #5b5bd6;
-        --primary-hover: #4b4bc4;
-        --primary-soft: #eeeefc;
-        --accent: #7b5cff;
-        --text: #191b23;
-        --text-secondary: #656b7a;
-        --text-faint: #9aa0ae;
-        --border: #e5e7f0;
-        --border-strong: #d3d7e4;
+        --panel-soft: #f7f8fc;
+        --panel-sunk: #f1f2f7;
+
+        /* 主色：克制的靛紫，比通用 AI 紫更沉一点 */
+        --primary: #5b54d6;
+        --primary-hover: #4942c6;
+        --primary-soft: #ececfc;
+        --primary-tint: #f3f2fe;
+
+        /* AI 强调色：仅用于 spark / Ask AI 这类「机器在思考」的入口 */
+        --accent: #8b5cff;
+        --accent-2: #b06bff;
+        --grad: linear-gradient(135deg, #6d5bfc 0%, #9b6bff 100%);
+        --grad-soft: linear-gradient(135deg, rgba(109, 91, 252, 0.12), rgba(155, 107, 255, 0.16));
+
+        /* 文字阶梯 */
+        --text: #16181f;
+        --text-strong: #0f1117;
+        --text-secondary: #5c6271;
+        --text-faint: #969cab;
+
+        /* 描边阶梯 */
+        --border: #e6e8f1;
+        --border-soft: #eef0f6;
+        --border-strong: #d6d9e6;
+
+        /* 语义色 */
         --danger: #e5484d;
         --danger-bg: #fdecec;
-        --success: #17936b;
-        --success-bg: #e6f6f0;
-        --warn: #b7791f;
-        --warn-bg: #fdf4e3;
-        --radius: 14px;
+        --success: #15a06b;
+        --success-bg: #e7f7f0;
+        --warn: #c0811f;
+        --warn-bg: #fbf2e0;
+
+        /* 圆角 */
+        --radius: 16px;
+        --radius-md: 12px;
         --radius-sm: 9px;
-        --shadow: 0 6px 24px rgba(24, 30, 60, 0.08);
-        --shadow-lg: 0 18px 48px rgba(20, 26, 55, 0.18);
+
+        /* 阴影：分层，从发丝边到浮层 */
+        --shadow-sm: 0 1px 2px rgba(20, 24, 45, 0.05), 0 1px 3px rgba(20, 24, 45, 0.06);
+        --shadow: 0 6px 20px rgba(20, 24, 45, 0.07), 0 1px 4px rgba(20, 24, 45, 0.05);
+        --shadow-lg: 0 16px 44px rgba(18, 22, 50, 0.18);
+
         --rail-w: 400px;
       }
 
@@ -45,12 +71,12 @@
       }
 
       body {
-        font-family:
-          -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI",
-          "Microsoft YaHei", sans-serif;
-        background: var(--bg);
+        /* 字体栈已由全局 styles.css 的 :root 定义，此处继承即可，不重复声明 */
+        background:
+          radial-gradient(130% 120% at 50% -12%, #f5f5fb 0%, var(--bg) 52%) fixed;
         color: var(--text);
         -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
         overflow: hidden;
       }
       button,
@@ -70,52 +96,77 @@
 
       /* ================= 顶栏 ================= */
       .topbar {
-        height: 56px;
+        height: 58px;
         flex: none;
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 0 16px;
-        background: rgba(255, 255, 255, 0.88);
-        backdrop-filter: saturate(180%) blur(14px);
+        padding: 0 18px;
+        background: rgba(255, 255, 255, 0.82);
+        backdrop-filter: saturate(180%) blur(18px);
+        -webkit-backdrop-filter: saturate(180%) blur(18px);
         border-bottom: 1px solid var(--border);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6),
+          0 8px 22px -16px rgba(20, 24, 45, 0.35);
         position: relative;
         z-index: 30;
       }
       .brand {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 11px;
         flex: none;
       }
       .brand .logo {
-        width: 30px;
-        height: 30px;
-        border-radius: 9px;
-        background: linear-gradient(140deg, #5b5bd6, #9d6bff);
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        background: var(--grad);
         display: grid;
         place-items: center;
         color: #fff;
         font-weight: 800;
         font-size: 14px;
+        letter-spacing: 0.02em;
+        box-shadow: 0 4px 12px rgba(109, 91, 252, 0.36),
+          inset 0 1px 0 rgba(255, 255, 255, 0.35);
       }
       .brand .name {
-        font-size: 14px;
+        font-size: 14.5px;
         font-weight: 700;
         letter-spacing: 0.01em;
+        color: var(--text-strong);
       }
 
       .doc-chip {
+        position: relative;
         display: flex;
         align-items: center;
         gap: 8px;
-        padding: 5px 12px;
+        padding: 6px 12px 6px 30px;
         border-radius: 999px;
-        background: #f0f1f7;
+        background: var(--panel-sunk);
         border: 1px solid var(--border);
         font-size: 12.5px;
         color: var(--text-secondary);
         max-width: 320px;
+        transition: border-color 0.15s, background 0.15s;
+      }
+      .doc-chip::before {
+        content: "";
+        position: absolute;
+        left: 11px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 15px;
+        height: 15px;
+        background: var(--text-faint);
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 2h8l4 4v16H6z' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M14 2v4h4' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 2h8l4 4v16H6z' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M14 2v4h4' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+        transition: background 0.15s;
+      }
+      .doc-chip:has(#doc-name.loaded)::before {
+        background: var(--primary);
       }
       .doc-chip #doc-name {
         overflow: hidden;
@@ -136,7 +187,8 @@
         color: var(--primary);
         padding: 5px 12px;
         border-radius: 999px;
-        background: var(--primary-soft);
+        background: var(--primary-tint);
+        border: 1px solid rgba(91, 84, 214, 0.14);
       }
       .status.running::before {
         content: "";
@@ -166,9 +218,9 @@
         border: 1px solid var(--border);
         background: #fff;
         color: var(--text);
-        padding: 7px 14px;
+        padding: 3px 12px;
         border-radius: var(--radius-sm);
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 600;
         transition:
           background 0.15s,
@@ -176,7 +228,7 @@
           transform 0.05s;
       }
       .btn:hover {
-        background: #f6f7fb;
+        background: var(--panel-sunk);
         border-color: var(--border-strong);
       }
       .btn:active {
@@ -196,7 +248,7 @@
         color: var(--text-secondary);
       }
       .btn.ghost:hover {
-        background: #eef0f6;
+        background: var(--primary-tint);
       }
       .btn.ghost[aria-pressed="true"] {
         background: var(--primary-soft);
@@ -210,6 +262,62 @@
         opacity: 0.6;
         margin-left: 6px;
         font-size: 11px;
+      }
+      .topbar .btn {
+        height: 32px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      /* 圆形图标按钮：顶栏里「操作说明」这类无需文字标签的入口 */
+      .btn.icon-btn {
+        width: 32px;
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .btn.icon-btn svg {
+        width: 16px;
+        height: 16px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      /* 顶栏里的分组下拉：复用工具栏 .drop 的开合行为，但外观要跟其它顶栏按钮一致，
+     而不是工具栏里那种扁平紧凑的 29px 触发器 */
+      .topbar .drop {
+        flex: none;
+      }
+      .topbar .drop-trigger {
+        height: 32px;
+        padding: 0 10px 0 14px;
+        border: 1px solid var(--border);
+        background: #fff;
+        border-radius: var(--radius-sm);
+        color: var(--text);
+        font-size: 13px;
+        gap: 4px;
+      }
+      .topbar .drop-trigger:hover {
+        background: #f6f7fb;
+        border-color: var(--border-strong);
+      }
+      .topbar .drop-trigger[aria-expanded="true"] {
+        background: var(--primary-tint);
+        border-color: rgba(91, 91, 214, 0.28);
+        color: var(--primary);
+      }
+      .topbar .drop-menu {
+        min-width: 200px;
+      }
+      /* 靠右侧的顶栏下拉向右展开会出视口，改右对齐 */
+      .topbar .drop[data-drop="doc-io"] .drop-menu {
+        left: auto;
+        right: 0;
       }
 
       /* ================= 主区 ================= */
@@ -229,7 +337,7 @@
         background: var(--panel);
         border-radius: var(--radius);
         border: 1px solid var(--border);
-        box-shadow: var(--shadow);
+        box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.7);
         overflow: hidden;
         position: relative;
       }
@@ -241,9 +349,9 @@
         align-items: center;
         flex-wrap: wrap;
         gap: 2px;
-        padding: 7px 12px;
+        padding: 8px 12px;
         border-bottom: 1px solid var(--border);
-        background: var(--panel-soft);
+        background: linear-gradient(180deg, #fcfcff, var(--panel-soft));
         position: relative;
         z-index: 5;
         user-select: none;
@@ -255,37 +363,43 @@
       }
       .toolbar .sep {
         width: 1px;
-        height: 20px;
-        background: var(--border);
-        margin: 0 6px;
+        height: 18px;
+        background: var(--border-soft);
+        margin: 0 7px;
         flex: none;
+        border-radius: 1px;
       }
       .toolbar .spacer {
         flex: 1;
       }
       .toolbar .tb {
         position: relative;
-        min-width: 29px;
-        height: 29px;
+        min-width: 30px;
+        height: 30px;
         padding: 0 6px;
         border: none;
         background: transparent;
-        border-radius: 7px;
-        color: #5b616e;
+        border-radius: 8px;
+        color: var(--text-secondary);
         display: inline-flex;
         align-items: center;
         justify-content: center;
         transition:
-          background 0.12s,
-          color 0.12s;
+          background 0.14s,
+          color 0.14s,
+          transform 0.08s;
       }
       .toolbar .tb:hover {
-        background: #ebedf4;
+        background: var(--primary-tint);
         color: var(--text);
+      }
+      .toolbar .tb:active {
+        transform: scale(0.94);
       }
       .toolbar .tb.active {
         background: var(--primary);
         color: #fff;
+        box-shadow: 0 3px 9px rgba(91, 84, 214, 0.34);
       }
       .toolbar .tb svg {
         width: 17px;
@@ -365,26 +479,28 @@
       .drop-trigger {
         display: inline-flex;
         align-items: center;
-        gap: 2px;
-        height: 29px;
-        padding: 0 6px 0 8px;
-        border: none;
+        gap: 3px;
+        height: 30px;
+        padding: 0 7px 0 9px;
+        border: 1px solid transparent;
         background: transparent;
-        border-radius: 7px;
-        color: #5b616e;
+        border-radius: 8px;
+        color: var(--text-secondary);
         font-size: 12.5px;
         font-weight: 600;
         transition:
-          background 0.12s,
-          color 0.12s;
+          background 0.14s,
+          color 0.14s,
+          border-color 0.14s;
       }
       .drop-trigger:hover {
-        background: #ebedf4;
+        background: var(--primary-tint);
         color: var(--text);
       }
       .drop-trigger.active {
         background: var(--primary);
         color: #fff;
+        box-shadow: 0 3px 9px rgba(91, 84, 214, 0.34);
       }
       .drop-trigger .drop-label {
         display: inline-flex;
@@ -554,31 +670,32 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        height: 29px;
-        padding: 0 12px;
+        height: 30px;
+        padding: 0 14px;
         border-radius: 999px;
-        border: 1px solid rgba(123, 92, 255, 0.3);
-        background: linear-gradient(
-          135deg,
-          rgba(91, 91, 214, 0.1),
-          rgba(157, 107, 255, 0.12)
-        );
-        color: #5b40c9;
+        border: none;
+        background: var(--grad);
+        color: #fff;
         font-size: 12.5px;
         font-weight: 700;
+        box-shadow: 0 4px 12px rgba(109, 91, 252, 0.32);
+        transition:
+          transform 0.1s,
+          box-shadow 0.15s,
+          filter 0.15s;
       }
       .ask-ai:hover {
-        background: linear-gradient(
-          135deg,
-          rgba(91, 91, 214, 0.18),
-          rgba(157, 107, 255, 0.2)
-        );
+        filter: brightness(1.05);
+        box-shadow: 0 6px 16px rgba(109, 91, 252, 0.42);
+      }
+      .ask-ai:active {
+        transform: scale(0.97);
       }
       .ask-ai .kbd {
         font-size: 10.5px;
         font-weight: 700;
-        opacity: 0.75;
-        background: rgba(255, 255, 255, 0.7);
+        opacity: 0.85;
+        background: rgba(255, 255, 255, 0.22);
         border-radius: 4px;
         padding: 1px 5px;
       }
@@ -591,33 +708,39 @@
       }
 
       .ProseMirror {
-        max-width: 760px;
+        max-width: 740px;
         margin: 0 auto;
         outline: none;
         font-size: 16px;
-        line-height: 1.78;
+        line-height: 1.8;
         color: var(--text);
         min-height: 60vh;
+        letter-spacing: -0.002em;
       }
       .ProseMirror p {
-        margin: 0 0 12px;
+        margin: 0 0 13px;
+      }
+      .ProseMirror h1,
+      .ProseMirror h2,
+      .ProseMirror h3 {
+        color: var(--text-strong);
+        letter-spacing: -0.018em;
+        font-weight: 750;
       }
       .ProseMirror h1 {
-        font-size: 1.8em;
-        font-weight: 700;
-        margin: 1.2em 0 0.6em;
-        line-height: 1.3;
+        font-size: 1.95em;
+        margin: 1.25em 0 0.55em;
+        line-height: 1.28;
       }
       .ProseMirror h2 {
-        font-size: 1.42em;
-        font-weight: 700;
-        margin: 1.1em 0 0.5em;
-        line-height: 1.35;
+        font-size: 1.5em;
+        margin: 1.15em 0 0.5em;
+        line-height: 1.32;
       }
       .ProseMirror h3 {
-        font-size: 1.18em;
-        font-weight: 700;
-        margin: 1em 0 0.45em;
+        font-size: 1.22em;
+        margin: 1.05em 0 0.45em;
+        line-height: 1.35;
       }
       .ProseMirror ul,
       .ProseMirror ol {
@@ -629,18 +752,20 @@
       }
       .ProseMirror blockquote {
         border-left: 3px solid var(--primary);
-        padding: 4px 16px;
-        margin: 0 0 12px;
+        padding: 6px 16px;
+        margin: 0 0 14px;
         color: var(--text-secondary);
-        background: var(--primary-soft);
+        background: var(--primary-tint);
         border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
       }
       .ProseMirror code {
-        background: #f0f1f6;
+        background: var(--panel-sunk);
+        border: 1px solid var(--border-soft);
         padding: 2px 6px;
         border-radius: 5px;
         font-family: "SF Mono", "JetBrains Mono", Menlo, monospace;
-        font-size: 0.88em;
+        font-size: 0.86em;
+        color: var(--text);
       }
       .ProseMirror pre {
         background: #1e2230;
@@ -711,7 +836,7 @@
         pointer-events: none;
       }
       .ProseMirror ::selection {
-        background: #d4d4f8;
+        background: var(--primary-soft);
       }
 
       /* ---------- AI diff 装饰 ---------- */
@@ -790,11 +915,12 @@
         display: flex;
         align-items: center;
         gap: 16px;
-        padding: 7px 16px;
+        padding: 8px 16px;
         border-top: 1px solid var(--border);
-        background: var(--panel-soft);
+        background: linear-gradient(180deg, var(--panel-soft), #f3f4f9);
         font-size: 12px;
         color: var(--text-secondary);
+        letter-spacing: 0.01em;
       }
       .statusbar b {
         color: var(--text);
@@ -802,9 +928,6 @@
       }
       .statusbar .spacer {
         flex: 1;
-      }
-      .statusbar .hint {
-        color: var(--text-faint);
       }
       .statusbar .sb-toggle {
         display: inline-flex;
@@ -850,14 +973,42 @@
         background: var(--success);
       }
 
-      .statusbar .hint kbd {
+      /* ---------- 操作说明弹窗 ---------- */
+      /* 从底部状态条挪过来的快捷键清单：原先常驻一行很挤，现在收进顶栏「?」触发的弹窗，
+     用列表铺开反而看得更清楚 */
+      .help-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .help-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 8px 2px;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--text);
+      }
+      .help-row:last-child {
+        border-bottom: none;
+      }
+      .help-row .help-keys {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+      }
+      .help-row kbd {
         background: #eceef5;
         border: 1px solid var(--border);
         border-bottom-width: 2px;
         border-radius: 4px;
-        padding: 1px 5px;
-        font-size: 11px;
+        padding: 1px 6px;
+        font-size: 11.5px;
         font-family: inherit;
+        color: var(--text-secondary);
       }
 
       /* ---------- 审阅导航条 ---------- */
@@ -869,9 +1020,12 @@
         z-index: 40;
         display: flex;
         align-items: center;
+        justify-content: center;
+        flex-wrap: wrap;
         gap: 6px;
+        max-width: calc(100vw - 32px);
         padding: 6px 8px 6px 14px;
-        border-radius: 999px;
+        border-radius: 16px;
         background: rgba(30, 34, 48, 0.94);
         color: #fff;
         box-shadow: var(--shadow-lg);
@@ -939,7 +1093,7 @@
         background: var(--panel);
         border: 1px solid var(--border);
         border-radius: var(--radius);
-        box-shadow: var(--shadow);
+        box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, 0.7);
         overflow: hidden;
       }
       body.agent-collapsed .agent-rail {
@@ -1012,11 +1166,56 @@
         flex: 1;
       }
 
+      /* 侧栏头部 Tab（对话/来源）：页面级导航，用「下划线指示条」表达当前所在视图；
+     与 rail-subhead 里「改写/问答」的 .seg 胶囊（模式切换）在视觉上分层——一个是导航、一个是模式 */
+      .tabs {
+        display: inline-flex;
+        gap: 2px;
+        background: transparent;
+        padding: 0;
+      }
+      .tabs button {
+        position: relative;
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 6px 10px;
+        border-radius: 7px;
+        transition:
+          background 0.12s,
+          color 0.12s;
+      }
+      .tabs button:hover {
+        background: #f0f1f7;
+        color: var(--text);
+      }
+      .tabs button.active {
+        color: var(--primary);
+        font-weight: 700;
+      }
+      .tabs button.active::after {
+        content: "";
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        bottom: 0;
+        height: 2px;
+        border-radius: 2px;
+        background: var(--primary);
+      }
+      .tabs button:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: -2px;
+      }
+
       .seg {
         display: inline-flex;
-        background: #eff0f6;
-        border-radius: 8px;
-        padding: 2px;
+        background: var(--panel-sunk);
+        border: 1px solid var(--border-soft);
+        border-radius: 9px;
+        padding: 3px;
         gap: 2px;
       }
       .seg button {
@@ -1034,7 +1233,8 @@
       .seg button.active {
         background: #fff;
         color: var(--primary);
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        box-shadow: 0 1px 3px rgba(20, 24, 45, 0.12),
+          0 1px 2px rgba(91, 84, 214, 0.14);
       }
 
       .rail-subhead {
@@ -1052,6 +1252,95 @@
         gap: 14px;
       }
 
+      /* ---------- 自定义 Checkbox（全站统一） ---------- */
+      /* 原生 checkbox 各浏览器渲染不一、无过渡、indeterminate 态极不明显，
+     自绘一个 18px 圆角方块 + SVG 对勾/横杠，勾选动画只动 transform/opacity。
+     原生 input 保留在 DOM 里（opacity:0 覆盖整个区域），键盘焦点、读屏语义不丢。 */
+      .cb {
+        position: relative;
+        flex: none;
+        width: 18px;
+        height: 18px;
+        display: block;
+      }
+      .cb input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
+        z-index: 1;
+      }
+      .cb-box {
+        position: absolute;
+        inset: 0;
+        border: 1.5px solid var(--border-strong);
+        border-radius: 6px;
+        background: #fff;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+        transition:
+          border-color 0.15s,
+          background-color 0.15s,
+          box-shadow 0.15s,
+          transform 0.08s;
+      }
+      .cb-box svg {
+        grid-area: 1 / 1;
+        width: 11px;
+        height: 11px;
+        stroke: #fff;
+        fill: none;
+        stroke-width: 3;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        opacity: 0;
+        transform: scale(0.4);
+        transition:
+          opacity 0.12s ease,
+          transform 0.13s cubic-bezier(0.2, 0.8, 0.3, 1.25);
+      }
+      .cb-box .dash {
+        stroke-width: 2.6;
+      }
+      .cb:hover .cb-box {
+        border-color: var(--primary);
+      }
+      .cb input:checked + .cb-box {
+        background: var(--primary);
+        border-color: var(--primary);
+      }
+      .cb input:checked + .cb-box .check {
+        opacity: 1;
+        transform: scale(1);
+      }
+      .cb input:indeterminate + .cb-box {
+        background: var(--primary-soft);
+        border-color: var(--primary);
+      }
+      .cb input:indeterminate + .cb-box .dash {
+        opacity: 1;
+        transform: scale(1);
+      }
+      .cb input:active + .cb-box {
+        transform: scale(0.88);
+      }
+      .cb input:focus-visible + .cb-box {
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(91, 91, 214, 0.22);
+      }
+      .cb input:disabled {
+        cursor: not-allowed;
+      }
+      .cb input:disabled + .cb-box {
+        opacity: 0.4;
+        border-color: var(--border);
+        background: var(--panel-soft);
+      }
+
       /* ---------- 来源面板 ---------- */
       .sources-panel {
         flex: 1;
@@ -1061,14 +1350,112 @@
         flex-direction: column;
         gap: 10px;
       }
+      /* 工具栏一行 + 说明文字一行，各管各的，不用挤在同一行里抢空间 */
       .sources-toolbar {
         display: flex;
         align-items: center;
         gap: 10px;
       }
+      .sources-toolbar .spacer {
+        flex: 1;
+      }
+      /* 启用计数 chip：面板级状态摘要，与来源行、全选行三者信息互补不重复 */
+      .sources-count {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--success);
+        background: var(--success-bg);
+        border: 1px solid rgba(23, 147, 107, 0.22);
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-variant-numeric: tabular-nums;
+      }
+      .sources-count::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--success);
+        flex: none;
+      }
+      .sources-count.partial {
+        color: var(--primary);
+        background: var(--primary-soft);
+        border-color: rgba(91, 91, 214, 0.24);
+      }
+      .sources-count.partial::before {
+        background: var(--primary);
+      }
+      .sources-count.none {
+        color: var(--warn);
+        background: var(--warn-bg);
+        border-color: rgba(183, 121, 31, 0.26);
+      }
+      .sources-count.none::before {
+        background: var(--warn);
+      }
+      /* 全选行：与来源行共用「卡片 + checkbox」语言，放在列表顶部当列表头，
+     不再是一个孤零零悬在工具栏角落的原生 checkbox */
+      .select-all {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px dashed var(--border-strong);
+        background: var(--panel-soft);
+        cursor: pointer;
+        user-select: none;
+        transition:
+          border-color 0.13s,
+          background-color 0.13s;
+      }
+      .select-all:hover {
+        border-color: rgba(91, 91, 214, 0.45);
+        background: #f6f6fd;
+      }
+      .select-all:active {
+        background: var(--primary-soft);
+      }
+      .select-all .select-all-text {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        transition: color 0.12s;
+      }
+      .select-all:hover .select-all-text {
+        color: var(--text);
+      }
+      .select-all:has(input:checked) .select-all-text,
+      .select-all:has(input:indeterminate) .select-all-text {
+        color: var(--primary);
+      }
       .sources-hint {
+        display: flex;
+        align-items: center;
+        gap: 6px;
         font-size: 11.5px;
         color: var(--text-faint);
+        line-height: 1.5;
+        margin-top: -5px; /* 与工具栏属于同一组，收紧间距 */
+      }
+      .sources-hint::before {
+        content: "";
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--border-strong);
+        flex: none;
+      }
+      @media (max-width: 640px) {
+        .sources-hint {
+          font-size: 10px;
+          opacity: 0.7;
+        }
       }
       .sources-list {
         display: flex;
@@ -1078,8 +1465,12 @@
       .sources-empty {
         color: var(--text-faint);
         font-size: 12.5px;
-        padding: 18px 4px;
+        padding: 26px 18px;
         text-align: center;
+        line-height: 1.7;
+        border: 1px dashed var(--border);
+        border-radius: 10px;
+        background: var(--panel-soft);
       }
 
       .source-row {
@@ -1093,19 +1484,45 @@
         cursor: pointer;
         transition:
           border-color 0.13s,
-          opacity 0.13s;
+          background-color 0.13s,
+          box-shadow 0.13s;
       }
       .source-row:hover {
         border-color: var(--border-strong);
-      }
-      .source-row input[type="checkbox"] {
-        flex: none;
-        width: 15px;
-        height: 15px;
-        accent-color: var(--primary);
+        box-shadow: 0 1px 4px rgba(24, 30, 60, 0.05);
       }
       .source-row.off {
-        opacity: 0.55;
+        background: #f8f9fc;
+      }
+      .source-row.off .source-name {
+        color: var(--text-faint);
+      }
+      /* 文件类型徽章：一眼区分 pdf/docx/md/txt，替代单调的纯文字行 */
+      .source-type {
+        flex: none;
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        display: grid;
+        place-items: center;
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: 0.02em;
+        user-select: none;
+      }
+      .source-type.t-pdf {
+        background: #fdecec;
+        color: #d1333a;
+      }
+      .source-type.t-docx {
+        background: #e7ecfd;
+        color: #4253c8;
+      }
+      .source-type.t-md,
+      .source-type.t-txt,
+      .source-type.t-other {
+        background: #eef0f6;
+        color: var(--text-secondary);
       }
       .source-main {
         flex: 1;
@@ -1118,20 +1535,22 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+        transition: color 0.13s;
       }
       .source-meta {
         font-size: 11px;
         color: var(--text-faint);
         margin-top: 2px;
+        font-variant-numeric: tabular-nums;
       }
       .source-del {
         flex: none;
         border: none;
         background: transparent;
         color: var(--text-faint);
-        width: 22px;
-        height: 22px;
-        border-radius: 6px;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
         font-size: 12px;
         display: grid;
         place-items: center;
@@ -1139,9 +1558,23 @@
           background 0.12s,
           color 0.12s;
       }
+      .source-del svg {
+        width: 14px;
+        height: 14px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
       .source-del:hover {
         background: var(--danger-bg);
         color: var(--danger);
+      }
+      .source-del:focus-visible,
+      .source-view:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 1px;
       }
       /* 「查看源文件」按钮：小图标位，hover 时主色反馈 */
       .source-view {
@@ -1765,10 +2198,24 @@
         color: #fff;
         display: grid;
         place-items: center;
-        font-size: 14px;
+        transition:
+          background 0.15s,
+          transform 0.06s;
+      }
+      .composer .send svg {
+        width: 15px;
+        height: 15px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
       .composer .send:hover {
         background: var(--primary-hover);
+      }
+      .composer .send:active {
+        transform: scale(0.92);
       }
       .composer .send:disabled {
         opacity: 0.45;
@@ -1813,7 +2260,7 @@
         background: rgba(255, 255, 255, 0.14);
       }
       .bubble .ask {
-        background: linear-gradient(135deg, #6d5bff, #9d6bff);
+        background: var(--grad);
         color: #fff;
         display: inline-flex;
         align-items: center;
@@ -1870,7 +2317,7 @@
         flex: none;
         display: grid;
         place-items: center;
-        background: linear-gradient(140deg, #5b5bd6, #9d6bff);
+        background: var(--grad);
         color: #fff;
         font-size: 13px;
       }
@@ -2300,12 +2747,8 @@
       .hit-row.already {
         background: var(--panel-soft);
       }
-      .hit-row input[type="checkbox"] {
-        flex: none;
-        width: 15px;
-        height: 15px;
+      .hit-row .cb {
         margin-top: 2px;
-        accent-color: var(--primary);
       }
       .hit-main {
         flex: 1;
@@ -2386,12 +2829,6 @@
         border: 1px solid var(--border);
         background: #fff;
       }
-      .file-row input[type="checkbox"] {
-        flex: none;
-        width: 15px;
-        height: 15px;
-        accent-color: var(--primary);
-      }
       .file-main {
         flex: 1;
         min-width: 0;
@@ -2426,9 +2863,9 @@
         border: none;
         background: transparent;
         color: var(--text-faint);
-        width: 22px;
-        height: 22px;
-        border-radius: 6px;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
         font-size: 12px;
         display: grid;
         place-items: center;
@@ -2436,9 +2873,22 @@
           background 0.12s,
           color 0.12s;
       }
+      .file-del svg {
+        width: 14px;
+        height: 14px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
       .file-del:hover {
         background: var(--danger-bg);
         color: var(--danger);
+      }
+      .file-del:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 1px;
       }
       .add-source-foot {
         flex: none;
@@ -2531,6 +2981,92 @@
         background: rgba(255, 255, 255, 0.34);
       }
 
+      /* ================= 滚动条（轻量定制） ================= */
+      .editor-scroll,
+      .rail-thread,
+      .sources-panel,
+      .palette .list,
+      .source-preview-body,
+      .add-source-body,
+      .add-source-results {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border-strong) transparent;
+      }
+      .editor-scroll::-webkit-scrollbar,
+      .rail-thread::-webkit-scrollbar,
+      .sources-panel::-webkit-scrollbar,
+      .palette .list::-webkit-scrollbar,
+      .source-preview-body::-webkit-scrollbar,
+      .add-source-body::-webkit-scrollbar,
+      .add-source-results::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+      .editor-scroll::-webkit-scrollbar-thumb,
+      .rail-thread::-webkit-scrollbar-thumb,
+      .sources-panel::-webkit-scrollbar-thumb,
+      .palette .list::-webkit-scrollbar-thumb,
+      .source-preview-body::-webkit-scrollbar-thumb,
+      .add-source-body::-webkit-scrollbar-thumb,
+      .add-source-results::-webkit-scrollbar-thumb {
+        background: var(--border-strong);
+        border: 3px solid transparent;
+        background-clip: padding-box;
+        border-radius: 999px;
+      }
+      .editor-scroll::-webkit-scrollbar-thumb:hover,
+      .rail-thread::-webkit-scrollbar-thumb:hover,
+      .sources-panel::-webkit-scrollbar-thumb:hover,
+      .palette .list::-webkit-scrollbar-thumb:hover,
+      .source-preview-body::-webkit-scrollbar-thumb:hover,
+      .add-source-body::-webkit-scrollbar-thumb:hover,
+      .add-source-results::-webkit-scrollbar-thumb:hover {
+        background: var(--text-faint);
+        background-clip: padding-box;
+      }
+
+      /* ================= 入场动效 ================= */
+      @keyframes rise {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      .msg.agent,
+      .edit-card {
+        animation: rise 0.26s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+      }
+      @keyframes fade {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes pop {
+        from {
+          opacity: 0;
+          transform: translateY(8px) scale(0.985);
+        }
+        to {
+          opacity: 1;
+          transform: none;
+        }
+      }
+      .modal,
+      .palette {
+        animation: fade 0.16s ease both;
+      }
+      .modal-box,
+      .palette .box {
+        animation: pop 0.2s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+      }
+
       /* ================= 键盘可达性 ================= */
       /* 全站统一的焦点环：只在键盘导航时出现，不干扰鼠标操作 */
       :focus-visible {
@@ -2550,12 +3086,13 @@
       .composer .send:focus-visible,
       .composer .stop:focus-visible,
       .toast .toast-action:focus-visible {
-        outline: 2px solid var(--primary);
-        outline-offset: 2px;
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(91, 84, 214, 0.3);
       }
       .bubble button:focus-visible,
       .review-bar button:focus-visible {
-        outline-color: #fff;
+        outline: none;
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.45);
       }
       .pal-item:focus-visible {
         outline: 2px solid var(--primary);
@@ -2601,11 +3138,8 @@
         }
       }
       @media (max-width: 640px) {
-        .statusbar .hint {
-          display: none;
-        }
-        #export-html {
-          display: none;
+        .topbar .drop-trigger {
+          padding: 0 8px;
         }
       }
 
@@ -2620,6 +3154,7 @@
           scroll-behavior: auto !important;
         }
       }
+      .clear-btn {height: 28px; border-radius: 8px;}
     </style>
   </head>
   <body>
@@ -2638,12 +3173,55 @@
           hidden
         ></span>
         <div class="spacer"></div>
-        <button class="btn" id="upload-btn">导入文档</button>
-        <button class="btn" id="sources-add-top" title="添加知识库来源">
-          + 添加来源
+        <div class="drop" data-drop="doc-io">
+          <button
+            type="button"
+            class="drop-trigger"
+            data-drop-trigger
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="drop-doc-io"
+            title="导入 / 导出文档"
+          >
+            <span class="drop-label" data-drop-label><span>文档</span></span>
+            <svg class="drop-chev" viewBox="0 0 24 24">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <div class="drop-menu" id="drop-doc-io" role="menu" hidden>
+            <button type="button" class="drop-item" id="upload-btn" role="menuitem">
+              导入文档…
+            </button>
+            <button
+              type="button"
+              class="drop-item"
+              id="sources-add-top"
+              role="menuitem"
+              title="添加知识库来源"
+            >
+              添加知识库来源…
+            </button>
+            <div class="drop-sep"></div>
+            <button type="button" class="drop-item" id="export-md" role="menuitem">
+              导出为 Markdown
+            </button>
+            <button type="button" class="drop-item" id="export-html" role="menuitem">
+              导出为 HTML
+            </button>
+          </div>
+        </div>
+        <button
+          class="btn ghost icon-btn"
+          id="help-btn"
+          aria-haspopup="dialog"
+          title="操作说明与快捷键"
+        >
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9.5 9a2.5 2.5 0 0 1 4.9.8c0 1.7-2.4 2-2.4 3.6" />
+            <path d="M12 17.2h.01" />
+          </svg>
         </button>
-        <button class="btn ghost" id="export-md">导出 MD</button>
-        <button class="btn ghost" id="export-html">导出 HTML</button>
         <button
           class="btn ghost"
           id="toggle-agent"
@@ -2651,7 +3229,11 @@
           aria-controls="agent-rail"
           title="收起 / 展开 Agent 面板（⌘\）"
         >
-          ⇥ 面板
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M9 4v16" />
+          </svg>
+          <span>面板</span>
         </button>
         <input
           type="file"
@@ -3296,12 +3878,6 @@
               <span class="dot"></span>自动续写
             </button>
             <span class="spacer"></span>
-            <span class="hint"
-              ><kbd id="hint-mod">⌘</kbd><kbd>K</kbd> 指令面板 ·
-              <kbd data-mod>⌘</kbd><kbd>↩</kbd> 采纳 · <kbd data-mod>⌘</kbd
-              ><kbd>⌫</kbd> 拒绝 · <kbd data-mod>⌘</kbd><kbd>J</kbd> 输入框 ·
-              <kbd>Tab</kbd> 采纳续写</span
-            >
           </div>
         </section>
 
@@ -3322,13 +3898,13 @@
           <div class="rail-head">
             <div class="title"><span class="spark">✦</span> Agent</div>
             <div class="spacer"></div>
-            <div class="seg" id="rail-tabs">
-              <button data-tab="chat" class="active">对话</button>
-              <button data-tab="sources">来源</button>
-            </div>
-            <button class="btn ghost" id="agent-clear" title="清空会话">
+            <button class="btn ghost clear-btn" id="agent-clear" title="清空会话">
               清空
             </button>
+            <div class="tabs" id="rail-tabs" role="tablist">
+              <button data-tab="chat" class="active" role="tab" aria-selected="true">对话</button>
+              <button data-tab="sources" role="tab" aria-selected="false">来源</button>
+            </div>
           </div>
           <div class="rail-subhead" id="rail-subhead">
             <div class="seg" id="agent-mode">
@@ -3339,12 +3915,32 @@
 
           <section class="sources-panel" id="sources-panel" hidden>
             <div class="sources-toolbar">
-              <button class="btn ghost" id="sources-add">+ 添加来源</button>
-              <button class="btn ghost" id="sources-select-all" hidden>
-                全选
-              </button>
-              <span class="sources-hint">未勾选的来源不参与 Agent 检索</span>
+              <button class="btn ghost" id="sources-add">＋ 添加来源</button>
+              <span class="spacer"></span>
+              <span
+                class="sources-count"
+                id="sources-count"
+                role="status"
+                aria-live="polite"
+                hidden
+              ></span>
             </div>
+            <p class="sources-hint">勾选的来源参与 Agent 检索，未勾选会被排除</p>
+            <!-- 全选行：列表头，与来源行共用 checkbox 与卡片语言 -->
+            <label class="select-all" id="sources-select-all-wrap" hidden>
+              <span class="cb">
+                <input type="checkbox" id="sources-select-all" aria-label="全选来源" />
+                <span class="cb-box">
+                  <svg class="check" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m5 12 4.5 4.5L19 7" />
+                  </svg>
+                  <svg class="dash" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 12h14" />
+                  </svg>
+                </span>
+              </span>
+              <span class="select-all-text">全选</span>
+            </label>
             <div class="sources-list" id="sources-list"></div>
           </section>
           <input
@@ -3403,7 +3999,12 @@
                 rows="1"
                 placeholder="让 Agent 改文档，例如「按知识库口径核对第二节」"
               ></textarea>
-              <button class="send" id="agent-send" title="发送（↩）">↑</button>
+              <button class="send" id="agent-send" title="发送（↩）" aria-label="发送">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M22 2 11 13" />
+                  <path d="M22 2 15 22l-4-9-9-4Z" />
+                </svg>
+              </button>
               <button class="stop" id="agent-stop" hidden>停止</button>
             </div>
           </div>
@@ -3500,6 +4101,57 @@
         <div class="modal-actions">
           <button class="btn" id="confirm-cancel">取消</button>
           <button class="btn primary" id="confirm-ok">确定</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 操作说明弹窗：顶栏「?」触发 -->
+    <div
+      class="modal"
+      id="help-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="help-modal-title"
+      hidden
+    >
+      <div class="modal-box">
+        <h2 class="modal-title" id="help-modal-title">操作说明</h2>
+        <div class="modal-body">
+          <div class="help-list">
+            <div class="help-row">
+              <span>指令面板</span>
+              <span class="help-keys"><kbd id="hint-mod">⌘</kbd><kbd>K</kbd></span>
+            </div>
+            <div class="help-row">
+              <span>采纳当前改动</span>
+              <span class="help-keys"><kbd data-mod>⌘</kbd><kbd>↩</kbd></span>
+            </div>
+            <div class="help-row">
+              <span>拒绝当前改动</span>
+              <span class="help-keys"><kbd data-mod>⌘</kbd><kbd>⌫</kbd></span>
+            </div>
+            <div class="help-row">
+              <span>聚焦 Agent 输入框</span>
+              <span class="help-keys"><kbd data-mod>⌘</kbd><kbd>J</kbd></span>
+            </div>
+            <div class="help-row">
+              <span>采纳自动续写</span>
+              <span class="help-keys"><kbd>Tab</kbd></span>
+            </div>
+            <div class="help-row">
+              <span>收起 / 展开 Agent 面板</span>
+              <span class="help-keys"><kbd data-mod>⌘</kbd><kbd>\</kbd></span>
+            </div>
+            <div class="help-row">
+              <span>在改动之间跳转</span>
+              <span class="help-keys"
+                ><kbd>⇧</kbd><kbd>⌥</kbd><kbd>↑</kbd>/<kbd>↓</kbd></span
+              >
+            </div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn primary" id="help-modal-close">知道了</button>
         </div>
       </div>
     </div>

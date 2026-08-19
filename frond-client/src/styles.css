@@ -3,6 +3,11 @@
     "Microsoft YaHei", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+
+  /* 全局页面色板：route-error 与 playground.css 共用，避免同一批色值散落在多个文件里 */
+  --page-bg: #f6f7f9;
+  --page-text: #1a1d24;
+  --page-accent: #4c6fff;
 }
 
 html,
@@ -26,12 +31,12 @@ textarea {
   min-height: 100vh;
   place-items: center;
   padding: 24px;
-  background: #f6f7f9;
-  color: #1a1d24;
+  background: var(--page-bg);
+  color: var(--page-text);
   text-align: center;
 }
 
 .route-error a {
-  color: #4c6fff;
+  color: var(--page-accent);
   font-weight: 700;
 }

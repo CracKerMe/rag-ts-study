@@ -1,11 +1,12 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent, KeyboardEvent } from 'react'
+import type { SourceChunk } from '../client/agent/protocol.js'
+import { readSSELines } from '../client/lib/sse.js'
 import '../playground.css'
 
 type UploadState = { kind: 'idle' } | { kind: 'loading'; filename: string } | { kind: 'success'; filename: string; chunks: number } | { kind: 'error'; message: string }
-type Source = { chunkIndex?: number; distance?: number; score?: number; source?: string; text?: string }
-type ChatMessage = { id: number; role: 'ai' | 'user'; text: string; sources?: Source[]; status?: 'error' | 'streaming' }
+type ChatMessage = { id: number; role: 'ai' | 'user'; text: string; sources?: SourceChunk[]; status?: 'error' | 'streaming' }
 
 export const Route = createFileRoute('/')({ component: PlaygroundPage })
 
@@ -43,24 +44,29 @@ function PlaygroundPage() {
     const trimmed = raw.trim(); if (!trimmed || busy) return
     const userId = nextId.current++; const assistantId = nextId.current++
     setBusy(true); setQuestion(''); setMessages(current => [...current, { id: userId, role: 'user', text: trimmed }, { id: assistantId, role: 'ai', text: '', status: 'streaming' }])
+    let answer = ''
+    // 逐 token 的 delta 不逐条 setState（那是 O(消息数 × token 数) 的整表重渲染），
+    // 而是攒进 answer、按帧合并成一次更新——观感上依旧是逐字打出来，但重渲染次数降到帧率级别。
+    let frame = 0
+    const flushAnswer = () => { frame = 0; updateMessage(assistantId, { text: answer }) }
+    const scheduleFlush = () => { if (!frame) frame = requestAnimationFrame(flushAnswer) }
     try {
       const response = await fetch('/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: trimmed }) })
       if (!response.ok) { const data = (await response.json().catch(() => ({}))) as { error?: string }; throw new Error(data.error || `HTTP ${response.status}`) }
-      if (!response.body) throw new Error('浏览器未提供流式响应体')
-      const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ''; let answer = ''; let sources: Source[] = []
-      const consume = (chunk: string) => {
-        buffer += chunk; const events = buffer.split('\n\n'); buffer = events.pop() ?? ''
-        for (const event of events) for (const line of event.split('\n')) {
-          if (!line.startsWith('data:')) continue; const rawData = line.slice(5).trim(); if (!rawData) continue
-          let data: { content?: string; message?: string; sources?: Source[]; type?: string }; try { data = JSON.parse(rawData) } catch { continue }
-          if (data.type === 'delta') { answer += data.content ?? ''; updateMessage(assistantId, { text: answer }) }
-          else if (data.type === 'sources') sources = data.sources ?? []
-          else if (data.type === 'error') throw new Error(data.message || '回答生成失败')
-        }
+      let sources: SourceChunk[] = []
+      for await (const sseLine of readSSELines(response)) {
+        let data: { content?: string; message?: string; sources?: SourceChunk[]; type?: string }
+        try { data = JSON.parse(sseLine) } catch { continue }
+        if (data.type === 'delta') { answer += data.content ?? ''; scheduleFlush() }
+        else if (data.type === 'sources') sources = data.sources ?? []
+        else if (data.type === 'error') throw new Error(data.message || '回答生成失败')
       }
-      while (true) { const { done, value } = await reader.read(); if (done) break; consume(decoder.decode(value, { stream: true })) }
-      consume(decoder.decode()); updateMessage(assistantId, { sources, status: undefined, text: answer.trim() ? answer : '（未生成回答）' })
-    } catch (error) { updateMessage(assistantId, { status: 'error', text: `⚠️ 出错了：${error instanceof Error ? error.message : String(error)}` }) }
+      if (frame) cancelAnimationFrame(frame)
+      updateMessage(assistantId, { sources, status: undefined, text: answer.trim() ? answer : '（未生成回答）' })
+    } catch (error) {
+      if (frame) cancelAnimationFrame(frame)
+      updateMessage(assistantId, { status: 'error', text: `⚠️ 出错了：${error instanceof Error ? error.message : String(error)}` })
+    }
     finally { setBusy(false) }
   }
 
@@ -81,5 +87,5 @@ function UploadStatus({ state }: { state: UploadState }) {
   return <div className="playground-upload-status error" role="alert">✗ 入库失败：{state.message}</div>
 }
 
-function Message({ message }: { message: ChatMessage }) { return <article className={`playground-message ${message.role}`}><div className="playground-role">{message.role === 'user' ? '你' : '助手'}</div><div className={`playground-bubble${message.status === 'streaming' ? ' typing' : ''}${message.status === 'error' ? ' error' : ''}`}>{message.text}</div>{message.sources?.length ? <Sources sources={message.sources} /> : null}</article> }
-function Sources({ sources }: { sources: Source[] }) { return <details className="playground-sources"><summary>参考来源（{sources.length}）</summary>{sources.map((source, index) => { const metric = typeof source.score === 'number' ? `得分 ${source.score.toFixed(4)}` : `距离 ${typeof source.distance === 'number' ? source.distance.toFixed(4) : (source.distance ?? '-')}`; return <div className="playground-source" key={`${source.source}-${source.chunkIndex}-${index}`}><div className="playground-source-meta">[{index + 1}] {source.source ?? ''} · 块 {source.chunkIndex ?? '-'} · {metric}</div><div>{String(source.text ?? '').slice(0, 120)}…</div></div> })}</details> }
+const Message = memo(function Message({ message }: { message: ChatMessage }) { return <article className={`playground-message ${message.role}`}><div className="playground-role">{message.role === 'user' ? '你' : '助手'}</div><div className={`playground-bubble${message.status === 'streaming' ? ' typing' : ''}${message.status === 'error' ? ' error' : ''}`}>{message.text}</div>{message.sources?.length ? <Sources sources={message.sources} /> : null}</article> })
+function Sources({ sources }: { sources: SourceChunk[] }) { return <details className="playground-sources"><summary>参考来源（{sources.length}）</summary>{sources.map((source, index) => { const metric = typeof source.score === 'number' ? `得分 ${source.score.toFixed(4)}` : `距离 ${typeof source.distance === 'number' ? source.distance.toFixed(4) : (source.distance ?? '-')}`; return <div className="playground-source" key={`${source.source}-${source.chunkIndex}-${index}`}><div className="playground-source-meta">[{index + 1}] {source.source ?? ''} · 块 {source.chunkIndex ?? '-'} · {metric}</div><div>{String(source.text ?? '').slice(0, 120)}…</div></div> })}</details> }

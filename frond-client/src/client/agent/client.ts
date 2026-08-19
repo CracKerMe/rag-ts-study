@@ -1,4 +1,5 @@
 import type { AgentEvent, AgentPayload } from './protocol.js';
+import { readSSELines } from '../lib/sse.js';
 
 export interface AgentHandlers {
   onEvent: (event: AgentEvent) => void;
@@ -38,37 +39,19 @@ export function streamAgent(
       throw new Error(info.error || `HTTP ${res.status}`);
     }
 
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      let chunk: ReadableStreamReadResult<Uint8Array>;
-      try {
-        chunk = await reader.read();
-      } catch (err) {
-        if (controller.signal.aborted) return { aborted: true };
-        throw err;
-      }
-      if (chunk.done) break;
-      buffer += decoder.decode(chunk.value, { stream: true });
-
-      const frames = buffer.split('\n\n');
-      buffer = frames.pop() ?? '';
-      for (const frame of frames) {
-        for (const line of frame.split('\n')) {
-          if (!line.startsWith('data:')) continue;
-          const raw = line.slice(5).trim();
-          if (!raw) continue;
-          let event: AgentEvent;
-          try {
-            event = JSON.parse(raw) as AgentEvent;
-          } catch {
-            continue;
-          }
-          handlers.onEvent(event);
+    try {
+      for await (const raw of readSSELines(res)) {
+        let event: AgentEvent;
+        try {
+          event = JSON.parse(raw) as AgentEvent;
+        } catch {
+          continue;
         }
+        handlers.onEvent(event);
       }
+    } catch (err) {
+      if (controller.signal.aborted) return { aborted: true };
+      throw err;
     }
     return { aborted: controller.signal.aborted };
   })();

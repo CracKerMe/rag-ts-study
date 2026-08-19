@@ -197,8 +197,14 @@ export class AddSourceModal {
       const checked = already || this.picked.has(hit.source);
       const row = el('label', `hit-row${already ? ' already' : ''}`);
       row.innerHTML =
+        `<span class="cb">` +
         `<input type="checkbox" ${checked ? 'checked' : ''} ${already ? 'disabled' : ''} ` +
         `aria-label="添加「${esc(hit.source)}」到当前来源" />` +
+        `<span class="cb-box">` +
+        `<svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>` +
+        `<svg class="dash" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>` +
+        `</span>` +
+        `</span>` +
         `<div class="hit-main">` +
         `<div class="hit-head">` +
         `<span class="hit-name" title="${esc(hit.source)}">${esc(hit.source)}</span>` +
@@ -259,13 +265,21 @@ export class AddSourceModal {
               ? item.message || '入库失败'
               : formatSize(item.file.size);
       row.innerHTML =
+        `<span class="cb">` +
         `<input type="checkbox" ${item.checked ? 'checked' : ''} ${item.state === 'idle' ? '' : 'disabled'} ` +
         `aria-label="上传「${esc(item.file.name)}」" />` +
+        `<span class="cb-box">` +
+        `<svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>` +
+        `<svg class="dash" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>` +
+        `</span>` +
+        `</span>` +
         `<div class="file-main">` +
         `<div class="file-name" title="${esc(item.file.name)}">${esc(item.file.name)}</div>` +
         `<div class="file-meta">${esc(status)}</div>` +
         `</div>` +
-        (item.state === 'idle' ? `<button type="button" class="file-del" aria-label="移除">✕</button>` : '');
+        (item.state === 'idle'
+          ? `<button type="button" class="file-del" aria-label="移除" title="移除"><svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button>`
+          : '');
 
       const checkbox = row.querySelector('input') as HTMLInputElement;
       checkbox.addEventListener('change', () => {

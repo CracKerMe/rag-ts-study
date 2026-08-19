@@ -104,6 +104,10 @@ npm run ask
 
 ### 6. HTTP 服务（可选）
 
+> 生产模式（直接 `npm run server`）由服务端同源托管 `frond-client/dist`；这个目录不随仓库提交，
+> 首次运行前需要先构建一次：`pnpm build`（或只构建前端 `pnpm build:client`）。
+> 只是想在本地开发前端页面的话不必构建，跳到下方「Agent Editor」一节用 `pnpm dev:server` + `pnpm dev:client` 即可。
+
 ```bash
 npm run server
 # 另开终端：

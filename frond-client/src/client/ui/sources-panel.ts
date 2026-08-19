@@ -31,6 +31,24 @@ function formatDate(iso: string | null): string {
   return d.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
+function sourceExt(name: string): string {
+  const m = /\.([a-z0-9]+)$/i.exec(name);
+  return m ? m[1].toLowerCase() : 'other';
+}
+/** 来源行类型徽章：按扩展名区分视觉（pdf 红 / docx 蓝 / 其余灰） */
+function extClass(name: string): string {
+  const ext = sourceExt(name);
+  if (ext === 'pdf') return 'pdf';
+  if (ext === 'docx') return 'docx';
+  if (ext === 'md' || ext === 'markdown') return 'md';
+  if (ext === 'txt') return 'txt';
+  return 'other';
+}
+function extLabel(name: string): string {
+  const ext = sourceExt(name);
+  return ext === 'markdown' ? 'MD' : ext.toUpperCase().slice(0, 4);
+}
+
 /**
  * 编辑器右侧「来源」Tab：列出已入库文档，可勾选启用/禁用（决定 Agent 检索范围）、
  * 上传新来源、删除来源。参考 NotebookLM 的来源管理，但检索范围过滤是本项目独有的能力
@@ -39,7 +57,9 @@ function formatDate(iso: string | null): string {
 export class SourcesPanel {
   private list = $('#sources-list');
   private fileInput = $('#sources-file-input') as HTMLInputElement;
-  private selectAllBtn = $('#sources-select-all') as HTMLButtonElement;
+  private selectAllWrap = $('#sources-select-all-wrap') as HTMLLabelElement;
+  private selectAllInput = $('#sources-select-all') as HTMLInputElement;
+  private countEl = $('#sources-count') as HTMLElement;
   private disabled = loadDisabled();
   private docs: SourceDoc[] = [];
   private loading = false;
@@ -54,7 +74,7 @@ export class SourcesPanel {
       this.fileInput.value = '';
       if (file) void this.upload(file);
     });
-    this.selectAllBtn.addEventListener('click', () => this.toggleAll());
+    this.selectAllInput.addEventListener('change', () => this.toggleAll());
     void this.refresh();
   }
 
@@ -169,18 +189,34 @@ export class SourcesPanel {
     this.onChange();
   }
 
-  /** 全选按钮文案跟随勾选状态（单行勾选变更时局部调用，避免整表重建丢焦点） */
+  /** 全选是自定义 checkbox（视觉由 .cb 处理），checked / indeterminate 两个原生属性照常驱动 */
   private updateSelectAll(): void {
     if (this.docs.length === 0) {
-      this.selectAllBtn.hidden = true;
+      this.selectAllWrap.hidden = true;
       return;
     }
-    this.selectAllBtn.hidden = false;
-    this.selectAllBtn.textContent = this.docs.every((d) => !this.disabled.has(d.source)) ? '取消全选' : '全选';
+    this.selectAllWrap.hidden = false;
+    const enabledCount = this.docs.filter((d) => !this.disabled.has(d.source)).length;
+    this.selectAllInput.checked = enabledCount === this.docs.length;
+    this.selectAllInput.indeterminate = enabledCount > 0 && enabledCount < this.docs.length;
+  }
+
+  /** 工具栏右侧的启用计数 chip：全部/部分/无 三态着色 */
+  private updateCount(): void {
+    if (this.docs.length === 0) {
+      this.countEl.hidden = true;
+      return;
+    }
+    const enabled = this.docs.filter((d) => !this.disabled.has(d.source)).length;
+    this.countEl.hidden = false;
+    this.countEl.textContent = `${enabled}/${this.docs.length} 已启用`;
+    this.countEl.classList.toggle('partial', enabled > 0 && enabled < this.docs.length);
+    this.countEl.classList.toggle('none', enabled === 0);
   }
 
   private render(): void {
     this.updateSelectAll();
+    this.updateCount();
 
     if (this.loading && this.docs.length === 0) {
       this.list.innerHTML = `<div class="sources-empty">正在加载来源列表…</div>`;
@@ -196,7 +232,14 @@ export class SourcesPanel {
       const on = !this.disabled.has(doc.source);
       const row = el('div', `source-row${on ? '' : ' off'}`);
       row.innerHTML =
+        `<label class="cb">` +
         `<input type="checkbox" ${on ? 'checked' : ''} aria-label="启用「${esc(doc.source)}」参与检索" />` +
+        `<span class="cb-box">` +
+        `<svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>` +
+        `<svg class="dash" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>` +
+        `</span>` +
+        `</label>` +
+        `<span class="source-type t-${extClass(doc.source)}" aria-hidden="true">${extLabel(doc.source)}</span>` +
         `<div class="source-main" title="点击预览内容">` +
         `<div class="source-name" title="${esc(doc.source)}">${esc(doc.source)}</div>` +
         `<div class="source-meta">${doc.chunks} 块 · ${esc(formatDate(doc.createdAt))}</div>` +
@@ -204,13 +247,16 @@ export class SourcesPanel {
         `<button type="button" class="source-view" title="查看源文件" aria-label="查看源文件">` +
         `<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/><path d="m15.5 8.5.5.5"/></svg>` +
         `</button>` +
-        `<button type="button" class="source-del" title="删除来源" aria-label="删除来源">✕</button>`;
+        `<button type="button" class="source-del" title="删除来源" aria-label="删除来源">` +
+        `<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>` +
+        `</button>`;
 
       const checkbox = row.querySelector('input') as HTMLInputElement;
       checkbox.addEventListener('change', () => {
         this.toggle(doc.source, checkbox.checked);
         row.classList.toggle('off', !checkbox.checked);
         this.updateSelectAll();
+        this.updateCount();
       });
       const main = row.querySelector('.source-main') as HTMLElement;
       main.addEventListener('click', () => this.onPreview(doc.source));

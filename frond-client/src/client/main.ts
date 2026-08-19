@@ -22,6 +22,7 @@ import { SelectionBubble } from "./ui/bubble.js";
 import { insertImage, setLink, setupDocIo } from "./ui/doc-io.js";
 import { confirmDialog, confirmOpen } from "./ui/confirm.js";
 import { addSourceOpen } from "./ui/add-source.js";
+import { helpModalOpen, initHelpModal } from "./ui/help-modal.js";
 import { initDropdowns, refreshDropdowns } from "./ui/dropdown.js";
 import { Palette } from "./ui/palette.js";
 import { setupRailResize } from "./ui/rail-resize.js";
@@ -87,6 +88,9 @@ function refreshToolbar(): void {
 }
 // 分组下拉的开关 / 互斥 / 键盘导航 / 外部点击收起
 initDropdowns($("#toolbar"));
+// 顶栏「文档」下拉（导入 / 导出）单独一份互斥域，跟工具栏下拉互不影响
+initDropdowns($(".topbar"));
+initHelpModal();
 
 // ---------- 审阅层 / 选区浮动条 / 指令面板 ----------
 const review = new ReviewLayer(editor, editorBounds);
@@ -264,7 +268,9 @@ function setRailTab(tab: "chat" | "sources"): void {
   document
     .querySelectorAll<HTMLButtonElement>("#rail-tabs button[data-tab]")
     .forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === tab);
+      const selected = btn.dataset.tab === tab;
+      btn.classList.toggle("active", selected);
+      btn.setAttribute("aria-selected", String(selected));
     });
   const showChat = tab === "chat";
   railSubhead.hidden = !showChat;
@@ -516,7 +522,7 @@ setupDocIo(editor, {
 // ---------- 全局交互 ----------
 document.addEventListener("keydown", (e) => {
   // 确认弹窗自己接管键盘，全局快捷键一律让路
-  if (confirmOpen() || addSourceOpen()) return;
+  if (confirmOpen() || addSourceOpen() || helpModalOpen()) return;
 
   // ⌘K：唤起指令面板（AI Native 的主入口，任何位置可用）
   if (isModKey(e) && e.key.toLowerCase() === "k") {
