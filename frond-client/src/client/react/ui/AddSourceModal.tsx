@@ -23,7 +23,7 @@ function Checkbox({ checked, disabled, onChange, ariaLabel }: { checked: boolean
   return (
     <span className="cb relative mt-0.5 block h-[18px] w-[18px] flex-none">
       <input type="checkbox" className="absolute inset-0 z-[1] m-0 h-full w-full cursor-pointer opacity-0" checked={checked} disabled={disabled} aria-label={ariaLabel} onChange={(e) => onChange(e.target.checked)} />
-      <span className={`pointer-events-none absolute inset-0 grid place-items-center rounded-md border-[1.5px] transition-colors ${checked ? 'border-ed-primary bg-ed-primary' : 'border-ed-border-strong bg-white'}`}>
+      <span className={`pointer-events-none absolute inset-0 grid place-items-center rounded-md border-[1.5px] transition-colors ${checked ? 'border-ed-primary bg-ed-primary' : 'border-ed-border-strong bg-ed-panel'}`}>
         <svg className={`h-[11px] w-[11px] stroke-white transition-[opacity,transform] ${checked ? 'scale-100 opacity-100' : 'scale-[0.4] opacity-0'}`} viewBox="0 0 24 24" fill="none" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
           <path d="m5 12 4.5 4.5L19 7" />
         </svg>
@@ -198,7 +198,7 @@ export function AddSourceModal({
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="flex max-h-[82vh] w-[min(640px,92vw)] flex-col overflow-hidden rounded-2xl border border-ed-border bg-white shadow-ed-lg animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both]">
+      <div className="flex max-h-[82vh] w-[min(640px,92vw)] flex-col overflow-hidden rounded-2xl border border-ed-border bg-ed-panel shadow-ed-lg animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both]">
         <div className="flex flex-none items-center gap-3 px-[18px] pt-4">
           <h2 id="add-source-title" className="flex-1 text-[15px] font-bold text-ed-text">添加来源</h2>
           <button type="button" className="btn ghost grid h-[26px] w-[26px] flex-none place-items-center rounded-lg text-ed-text-faint transition-colors hover:bg-ed-panel-soft hover:text-ed-text" aria-label="关闭" onClick={close}>
@@ -207,10 +207,10 @@ export function AddSourceModal({
         </div>
 
         <div role="tablist" className="mx-[18px] mt-3 flex flex-none gap-1 rounded-[10px] bg-ed-panel-soft p-[3px]">
-          <button type="button" role="tab" className={`flex-1 rounded-lg py-[7px] text-[12.5px] font-semibold transition-colors ${pane === 'search' ? 'bg-white text-ed-primary shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : 'text-ed-text-secondary'}`} onClick={() => setPane('search')}>
+          <button type="button" role="tab" className={`flex-1 rounded-lg py-[7px] text-[12.5px] font-semibold transition-colors ${pane === 'search' ? 'bg-ed-panel text-ed-primary shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : 'text-ed-text-secondary'}`} onClick={() => setPane('search')}>
             检索召回
           </button>
-          <button type="button" role="tab" className={`flex-1 rounded-lg py-[7px] text-[12.5px] font-semibold transition-colors ${pane === 'upload' ? 'bg-white text-ed-primary shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : 'text-ed-text-secondary'}`} onClick={() => setPane('upload')}>
+          <button type="button" role="tab" className={`flex-1 rounded-lg py-[7px] text-[12.5px] font-semibold transition-colors ${pane === 'upload' ? 'bg-ed-panel text-ed-primary shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : 'text-ed-text-secondary'}`} onClick={() => setPane('upload')}>
             本地上传
           </button>
         </div>
@@ -250,7 +250,7 @@ export function AddSourceModal({
                     const already = enabled.has(hit.source);
                     const checked = already || picked.has(hit.source);
                     return (
-                      <label key={hit.source} className={`hit-row flex cursor-pointer items-start gap-2.5 rounded-[10px] border border-ed-border px-[11px] py-2.5 transition-colors hover:border-ed-border-strong ${already ? 'bg-ed-panel-soft' : 'bg-white'}`}>
+                      <label key={hit.source} className={`hit-row flex cursor-pointer items-start gap-2.5 rounded-[10px] border border-ed-border px-[11px] py-2.5 transition-colors hover:border-ed-border-strong ${already ? 'bg-ed-panel-soft' : 'bg-ed-panel'}`}>
                         <Checkbox
                           checked={checked}
                           disabled={already}
@@ -302,7 +302,7 @@ export function AddSourceModal({
                 }}
               >
                 <p className="mb-2.5 text-[12.5px] text-ed-text-secondary">拖拽文件到这里，或</p>
-                <button type="button" className="btn rounded-lg border border-ed-border bg-white px-4 py-2 text-xs font-semibold text-ed-text transition-colors hover:bg-ed-panel-sunk" onClick={() => fileInputRef.current?.click()}>
+                <button type="button" className="btn rounded-lg border border-ed-border bg-ed-panel px-4 py-2 text-xs font-semibold text-ed-text transition-colors hover:bg-ed-panel-sunk" onClick={() => fileInputRef.current?.click()}>
                   选择文件
                 </button>
                 <p className="mb-0 mt-2 text-[11px] text-ed-text-faint">支持 pdf / docx / md / markdown / txt，单个文件不超过 50MB</p>
@@ -312,7 +312,7 @@ export function AddSourceModal({
                   const status = item.state === 'uploading' ? '正在解析入库…' : item.state === 'done' ? item.message || '已入库' : item.state === 'error' ? item.message || '入库失败' : formatSize(item.file.size);
                   const statusTone = item.state === 'uploading' ? 'text-ed-primary' : item.state === 'done' ? 'text-ed-success' : item.state === 'error' ? 'text-ed-danger' : 'text-ed-text-faint';
                   return (
-                    <div key={item.key} className={`file-row flex items-center gap-2.5 rounded-[10px] border bg-white px-2.5 py-[9px] ${item.state === 'error' ? 'border-ed-danger' : 'border-ed-border'}`}>
+                    <div key={item.key} className={`file-row flex items-center gap-2.5 rounded-[10px] border bg-ed-panel px-2.5 py-[9px] ${item.state === 'error' ? 'border-ed-danger' : 'border-ed-border'}`}>
                       <Checkbox
                         checked={item.checked}
                         disabled={item.state !== 'idle'}
@@ -363,7 +363,7 @@ export function AddSourceModal({
 
         <div className="mt-3.5 flex flex-none items-center gap-2.5 border-t border-ed-border px-[18px] py-3.5">
           <span className="flex-1 text-[11.5px] text-ed-text-faint">{footerParts.join(' · ')}</span>
-          <button type="button" className="btn rounded-lg border border-ed-border bg-white px-4 py-[7px] text-xs font-semibold text-ed-text transition-colors hover:bg-ed-panel-sunk" onClick={close}>
+          <button type="button" className="btn rounded-lg border border-ed-border bg-ed-panel px-4 py-[7px] text-xs font-semibold text-ed-text transition-colors hover:bg-ed-panel-sunk" onClick={close}>
             取消
           </button>
           <button type="button" className="btn primary rounded-lg bg-ed-primary px-4 py-[7px] text-xs font-semibold text-white transition-colors hover:bg-ed-primary-hover disabled:opacity-50" disabled={submitDisabled} onClick={() => void submit()}>

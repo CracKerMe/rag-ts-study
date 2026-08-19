@@ -246,7 +246,7 @@ export const ReviewLayer = forwardRef<
           ref={popoverRef}
           role="group"
           aria-label="改动审阅"
-          className="decision fixed z-[110] flex max-w-[380px] items-center gap-0.5 rounded-xl border border-ed-border bg-white p-1.5 shadow-ed-lg select-none"
+          className="decision fixed z-[110] flex max-w-[380px] items-center gap-0.5 rounded-xl border border-ed-border bg-ed-panel p-1.5 shadow-ed-lg select-none"
           style={{ left: pos.left, top: pos.top }}
           onMouseDown={(e) => e.preventDefault()}
         >
@@ -276,7 +276,7 @@ export const ReviewLayer = forwardRef<
           <button type="button" className="rounded-lg bg-ed-success px-[11px] py-1.5 text-[12.5px] font-bold text-white transition-colors hover:bg-[#12805d]" title="采纳（采用新文）" onClick={accept}>
             ✓ 采纳
           </button>
-          <button type="button" className="rounded-lg px-2 py-1.5 text-[12.5px] font-bold text-ed-text-faint transition-colors hover:bg-[#f1f2f7]" title="收起" onClick={hide}>
+          <button type="button" className="rounded-lg px-2 py-1.5 text-[12.5px] font-bold text-ed-text-faint transition-colors hover:bg-ed-panel-sunk" title="收起" onClick={hide}>
             ×
           </button>
         </div>

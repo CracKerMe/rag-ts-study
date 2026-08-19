@@ -79,7 +79,7 @@ export const AgentRail = forwardRef<
               key={t}
               role="tab"
               aria-selected={tab === t}
-              className={`relative rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${tab === t ? 'text-ed-primary after:absolute after:bottom-0 after:left-2.5 after:right-2.5 after:h-0.5 after:rounded-full after:bg-ed-primary' : 'text-ed-text-secondary hover:bg-[#f0f1f7] hover:text-ed-text'}`}
+              className={`relative rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${tab === t ? 'text-ed-primary after:absolute after:bottom-0 after:left-2.5 after:right-2.5 after:h-0.5 after:rounded-full after:bg-ed-primary' : 'text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text'}`}
               onClick={() => {
                 setTab(t);
                 if (t === 'sources') onSourcesChange();
@@ -97,7 +97,7 @@ export const AgentRail = forwardRef<
             {(['agent', 'ask'] as const).map((m) => (
               <button
                 key={m}
-                className={`rounded-md px-[11px] py-1 text-xs font-bold transition-colors ${mode === m ? 'bg-white text-ed-primary shadow-[0_1px_3px_rgba(20,24,45,0.12),0_1px_2px_rgba(91,84,214,0.14)]' : 'text-ed-text-secondary'}`}
+                className={`rounded-md px-[11px] py-1 text-xs font-bold transition-colors ${mode === m ? 'bg-ed-panel text-ed-primary shadow-[0_1px_3px_rgba(20,24,45,0.12),0_1px_2px_rgba(91,84,214,0.14)]' : 'text-ed-text-secondary'}`}
                 onClick={() => onModeChange(m)}
               >
                 {m === 'agent' ? '改写' : '问答'}
@@ -116,7 +116,16 @@ export const AgentRail = forwardRef<
           <div ref={threadRef} className="rail-thread ed-scroll flex flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
             {session.messages.length === 0 ? (
               <div className="rail-empty text-[13px] leading-[1.8] text-ed-text-secondary">
-                <h3 className="mb-2 text-[13.5px] text-ed-text">把文档交给 Agent</h3>
+                <svg viewBox="0 0 160 120" className="mx-auto mb-3 h-[104px] w-[132px]" fill="none" aria-hidden="true">
+                  <rect x="30" y="10" width="72" height="94" rx="8" className="fill-ed-panel stroke-ed-border-strong" strokeWidth="1.5" />
+                  <path d="M42 32h48M42 44h48M42 56h32M42 68h40" className="stroke-ed-border-strong" strokeWidth="2.5" strokeLinecap="round" />
+                  <rect x="74" y="46" width="66" height="52" rx="9" className="fill-ed-panel stroke-ed-primary" strokeWidth="1.5" />
+                  <path d="M87 66h40M87 76h28" className="stroke-ed-primary-soft" strokeWidth="3" strokeLinecap="round" />
+                  <circle cx="107" cy="57" r="3.5" className="fill-ed-primary" />
+                  <path d="M124 20 L127 27 L134 30 L127 33 L124 40 L121 33 L114 30 L121 27 Z" className="fill-ed-accent-2" />
+                  <path d="M28 88 L29.6 92 L34 93.5 L29.6 95 L28 99 L26.4 95 L22 93.5 L26.4 92 Z" className="fill-ed-accent" />
+                </svg>
+                <h3 className="mb-2 text-center text-[13.5px] text-ed-text">把文档交给 Agent</h3>
                 它会自己读文档、检索知识库，然后把改动<b className="font-semibold text-ed-text">以 diff 提案的形式</b>放进编辑器——每一处都要你点头才生效。
                 <ul className="mt-2.5 flex flex-col gap-[7px]">
                   {EXAMPLES.map((ex) => (
@@ -168,12 +177,12 @@ export const AgentRail = forwardRef<
           <div className="composer flex-none border-t border-ed-border bg-ed-panel-soft px-3 pb-3 pt-2.5">
             <div className="ctx mb-[7px] flex min-h-5 flex-wrap gap-1.5">
               {contextChips.map((c, i) => (
-                <span key={i} className={`chip max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-full border px-[9px] py-0.5 text-[11px] font-semibold ${c.warn ? 'border-[rgba(183,121,31,0.3)] bg-ed-warn-bg text-ed-warn' : 'border-ed-border bg-[#eef0f6] text-ed-text-secondary'}`}>
+                <span key={i} className={`chip max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-full border px-[9px] py-0.5 text-[11px] font-semibold ${c.warn ? 'border-[rgba(183,121,31,0.3)] bg-ed-warn-bg text-ed-warn' : 'border-ed-border bg-ed-panel-sunk text-ed-text-secondary'}`}>
                   {c.label}
                 </span>
               ))}
             </div>
-            <div className="box flex items-end gap-2 rounded-xl border border-ed-border-strong bg-white py-2 pl-3 pr-2 transition-[border-color,box-shadow] focus-within:border-ed-primary focus-within:shadow-[0_0_0_3px_rgba(91,91,214,0.12)]">
+            <div className="box flex items-end gap-2 rounded-xl border border-ed-border-strong bg-ed-panel py-2 pl-3 pr-2 transition-[border-color,box-shadow] focus-within:border-ed-primary focus-within:shadow-[0_0_0_3px_rgba(91,91,214,0.12)]">
               <textarea
                 ref={inputRef}
                 rows={1}

@@ -103,7 +103,7 @@
   min-width: 60px;
   position: relative;
 }
-.ProseMirror th { background: #f2f4fa; font-weight: 700; text-align: left; }
+.ProseMirror th { background: var(--color-ed-panel-sunk); font-weight: 700; text-align: left; }
 .ProseMirror .selectedCell::after {
   content: "";
   position: absolute;
@@ -120,25 +120,25 @@
 }
 .ProseMirror ::selection { background: var(--color-ed-primary-soft); }
 
-/* ---------- AI diff 装饰 ---------- */
+/* ---------- AI diff 装饰：克制的色阶——删除走中性灰，新增走低饱和绿，两者都不抢正文的注意力 ---------- */
 .ProseMirror .ai-strike {
   text-decoration: line-through;
   text-decoration-thickness: 1.5px;
-  text-decoration-color: #b6bccb;
-  color: #99a0b0;
-  background: rgba(220, 224, 234, 0.35);
+  text-decoration-color: var(--color-ed-diff-del-line);
+  color: var(--color-ed-diff-del-text);
+  background: var(--color-ed-diff-del-bg);
   border-radius: 3px;
   padding: 0 2px;
 }
 .ProseMirror .ai-add {
-  background: #d6f5e3;
-  color: #0f3d2b;
+  background: var(--color-ed-diff-add-bg);
+  color: var(--color-ed-diff-add-text);
   border-radius: 3px;
   padding: 0 2px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   text-decoration: none;
-  box-shadow: inset 0 -1px 0 rgba(23, 147, 107, 0.3);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--color-ed-diff-add-line) 55%, transparent);
 }
 .ProseMirror .ai-add * { text-decoration: none; }
 .ProseMirror .ai-strike.linked,
@@ -188,6 +188,26 @@
 .ed-scroll::-webkit-scrollbar-thumb:hover {
   background: var(--color-ed-text-faint);
   background-clip: padding-box;
+}
+
+/* ---------- 响应式：窄屏下 Agent 面板从「挤压正文」改为「浮层覆盖」 ---------- */
+@media (max-width: 860px) {
+  .main { padding: 0 !important; gap: 0; }
+  .editor-pane { border-radius: 0; border-width: 0; }
+  .rail-resizer { display: none; }
+  .agent-rail {
+    position: fixed;
+    inset: 58px 0 0 0;
+    width: 100% !important;
+    z-index: 40;
+    border-radius: 0;
+    border-width: 0;
+    animation: rise 0.2s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  }
+}
+@media (max-width: 640px) {
+  .editor-scroll { padding-left: 18px !important; padding-right: 18px !important; }
+  .toolbar .ask-ai span:last-child { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

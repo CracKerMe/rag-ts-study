@@ -35,8 +35,8 @@ export function StatusBar({
       <span>已入库 <b className="font-semibold text-ed-text">{chunks}</b> 块</span>
       <button
         type="button"
-        className={`inline-flex items-center gap-1.5 rounded-full border border-ed-border px-[9px] py-0.5 text-[11.5px] font-semibold text-ed-text-secondary transition-colors hover:border-ed-border-strong hover:bg-[#f2f3f9] ${
-          completion.enabled ? 'border-[rgba(91,91,214,0.28)] bg-ed-primary-soft text-ed-primary' : 'bg-white'
+        className={`inline-flex items-center gap-1.5 rounded-full border border-ed-border px-[9px] py-0.5 text-[11.5px] font-semibold text-ed-text-secondary transition-colors hover:border-ed-border-strong hover:bg-ed-panel-sunk ${
+          completion.enabled ? 'border-[rgba(91,91,214,0.28)] bg-ed-primary-soft text-ed-primary' : 'bg-ed-panel'
         }`}
         aria-pressed={completion.enabled}
         title="光标在段落末尾停住时自动续写一小段，Tab 采纳"

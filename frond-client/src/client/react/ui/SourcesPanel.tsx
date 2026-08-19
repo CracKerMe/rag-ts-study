@@ -38,9 +38,9 @@ function extLabel(name: string): string {
 }
 function extTone(name: string): string {
   const ext = sourceExt(name);
-  if (ext === 'pdf') return 'bg-[#fdecec] text-[#d1333a]';
-  if (ext === 'docx') return 'bg-[#e7ecfd] text-[#4253c8]';
-  return 'bg-[#eef0f6] text-ed-text-secondary';
+  if (ext === 'pdf') return 'bg-ed-danger-bg text-ed-danger';
+  if (ext === 'docx') return 'bg-ed-primary-tint text-ed-primary';
+  return 'bg-ed-panel-sunk text-ed-text-secondary';
 }
 
 export interface SourcesPanelHandle {
@@ -68,7 +68,7 @@ function Checkbox({ checked, indeterminate, disabled, onChange, ariaLabel }: { c
       />
       <span
         className={`pointer-events-none absolute inset-0 grid place-items-center rounded-md border-[1.5px] transition-colors ${
-          checked ? 'border-ed-primary bg-ed-primary' : indeterminate ? 'border-ed-primary bg-ed-primary-soft' : 'border-ed-border-strong bg-white'
+          checked ? 'border-ed-primary bg-ed-primary' : indeterminate ? 'border-ed-primary bg-ed-primary-soft' : 'border-ed-border-strong bg-ed-panel'
         }`}
       >
         <svg className={`col-start-1 row-start-1 h-[11px] w-[11px] stroke-white transition-[opacity,transform] ${checked ? 'scale-100 opacity-100' : 'scale-[0.4] opacity-0'}`} viewBox="0 0 24 24" fill="none" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round">
@@ -253,7 +253,7 @@ export const SourcesPanel = forwardRef<SourcesPanelHandle, { onChange: () => voi
             return (
               <div
                 key={doc.source}
-                className={`source-row flex cursor-pointer items-center gap-2.5 rounded-[10px] border border-ed-border px-2.5 py-[9px] transition-[border-color,box-shadow] hover:border-ed-border-strong hover:shadow-[0_1px_4px_rgba(24,30,60,0.05)] ${on ? 'bg-white' : 'bg-[#f8f9fc]'}`}
+                className={`source-row flex cursor-pointer items-center gap-2.5 rounded-[10px] border border-ed-border px-2.5 py-[9px] transition-[border-color,box-shadow] hover:border-ed-border-strong hover:shadow-[0_1px_4px_rgba(24,30,60,0.05)] ${on ? 'bg-ed-panel' : 'bg-ed-panel-soft'}`}
                 onClick={() => onPreview(doc.source)}
               >
                 <span onClick={(e) => e.stopPropagation()}>

@@ -144,7 +144,7 @@ export function ConfirmHost() {
       }}
       onKeyDown={onKeyDown}
     >
-      <div className="w-[min(400px,100%)] animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both] rounded-2xl border border-ed-border bg-white p-5 shadow-ed-lg">
+      <div className="w-[min(400px,100%)] animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both] rounded-2xl border border-ed-border bg-ed-panel p-5 shadow-ed-lg">
         <h2 className="mb-2 text-[15px] font-bold text-ed-text">{spec.title}</h2>
         {spec.body && (
           <div
@@ -167,7 +167,7 @@ export function ConfirmHost() {
           <button
             ref={cancelRef}
             type="button"
-            className="rounded-[9px] border border-ed-border bg-white px-4 py-1.5 text-xs font-semibold text-ed-text transition-colors hover:bg-ed-panel-sunk"
+            className="rounded-[9px] border border-ed-border bg-ed-panel px-4 py-1.5 text-xs font-semibold text-ed-text transition-colors hover:bg-ed-panel-sunk"
             onClick={() => settle(null)}
           >
             {spec.cancelLabel ?? '取消'}

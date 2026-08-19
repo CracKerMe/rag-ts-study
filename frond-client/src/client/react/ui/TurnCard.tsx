@@ -80,7 +80,7 @@ function EditCard({ item, onAction, onHover }: { item: TurnData['edits'][number]
   return (
     <div
       className={`edit-card overflow-hidden rounded-[11px] border transition-[border-color,opacity,box-shadow] animate-[rise_0.26s_cubic-bezier(0.2,0.8,0.3,1)_both] ${
-        state === 'accepted' ? 'border-[rgba(23,147,107,0.4)] bg-white opacity-[0.62]' : state === 'rejected' ? 'bg-white opacity-50' : 'border-ed-border bg-white hover:border-ed-border-strong'
+        state === 'accepted' ? 'border-[rgba(23,147,107,0.4)] bg-ed-panel opacity-[0.62]' : state === 'rejected' ? 'bg-ed-panel opacity-50' : 'border-ed-border bg-ed-panel hover:border-ed-border-strong'
       } ${state === 'pending' ? 'border-[rgba(123,92,255,0.35)] bg-[rgba(123,92,255,0.035)]' : ''} ${linked ? 'border-ed-accent shadow-[0_0_0_3px_rgba(123,92,255,0.16)]' : ''}`}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
@@ -94,14 +94,14 @@ function EditCard({ item, onAction, onHover }: { item: TurnData['edits'][number]
       {open && (
         <div className="px-[11px] pb-[11px]">
           <div className="mb-[7px] text-[12.5px] leading-[1.6] text-ed-text">{edit.reason}</div>
-          {before && <div className="mb-1 break-words rounded-md bg-[#f3f4f8] px-2 py-[5px] text-[11.5px] leading-[1.6] text-[#8b92a3] line-through decoration-[#c3c8d4]">{clip(before)}</div>}
-          {after && <div className="mb-1 break-words rounded-md bg-[#e6f6ec] px-2 py-[5px] text-[11.5px] leading-[1.6] text-[#14503a]">{clip(after)}</div>}
+          {before && <div className="mb-1 break-words rounded-md bg-ed-diff-del-bg px-2 py-[5px] text-[11.5px] leading-[1.6] text-ed-diff-del-text line-through decoration-ed-diff-del-line">{clip(before)}</div>}
+          {after && <div className="mb-1 break-words rounded-md bg-ed-diff-add-bg px-2 py-[5px] text-[11.5px] leading-[1.6] text-ed-diff-add-text">{clip(after)}</div>}
           {state === 'pending' && (
             <div className="mt-2 flex gap-1.5">
-              <button type="button" className="flex-1 rounded-[7px] border border-ed-border bg-white py-[5px] text-xs font-semibold text-ed-text-secondary transition-colors hover:bg-[#f5f6fa]" onClick={() => onAction('focus')}>
+              <button type="button" className="flex-1 rounded-[7px] border border-ed-border bg-ed-panel py-[5px] text-xs font-semibold text-ed-text-secondary transition-colors hover:bg-ed-panel-sunk" onClick={() => onAction('focus')}>
                 定位
               </button>
-              <button type="button" className="flex-1 rounded-[7px] border border-ed-border bg-white py-[5px] text-xs font-semibold text-ed-text-secondary transition-colors hover:border-[rgba(229,72,77,0.3)] hover:bg-ed-danger-bg hover:text-ed-danger" onClick={() => onAction('reject')}>
+              <button type="button" className="flex-1 rounded-[7px] border border-ed-border bg-ed-panel py-[5px] text-xs font-semibold text-ed-text-secondary transition-colors hover:border-[rgba(229,72,77,0.3)] hover:bg-ed-danger-bg hover:text-ed-danger" onClick={() => onAction('reject')}>
                 拒绝
               </button>
               <button type="button" className="flex-1 rounded-[7px] border border-ed-success bg-ed-success py-[5px] text-xs font-semibold text-white transition-colors hover:bg-[#12805d]" onClick={() => onAction('accept')}>
@@ -142,7 +142,7 @@ export function TurnCard({
       {hasTrace && (
         <details open={turn.traceOpen} className="trace-box overflow-hidden rounded-[9px] border border-ed-border bg-ed-panel-soft">
           <summary
-            className="trace-head [&::-webkit-details-marker]:hidden flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-bold text-ed-text-secondary transition-colors hover:bg-[#f0f1f7]"
+            className="trace-head [&::-webkit-details-marker]:hidden flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-bold text-ed-text-secondary transition-colors hover:bg-ed-panel-sunk"
             onClick={(e) => {
               e.preventDefault();
               onToggleTrace(!turn.traceOpen);
@@ -161,7 +161,7 @@ export function TurnCard({
         </details>
       )}
 
-      {turn.answer && <div className="answer text-[13.5px] leading-[1.75] text-ed-text [&_p]:mb-2 [&_ul]:mb-2 [&_ul]:pl-5 [&_ol]:mb-2 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-[#f0f1f6] [&_code]:px-1.5 [&_code]:py-px [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[#1e2230] [&_pre]:p-2.5 [&_pre]:text-[#e6e8f0]" dangerouslySetInnerHTML={{ __html: md.render(turn.answer) }} />}
+      {turn.answer && <div className="answer text-[13.5px] leading-[1.75] text-ed-text [&_p]:mb-2 [&_ul]:mb-2 [&_ul]:pl-5 [&_ol]:mb-2 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-ed-panel-sunk [&_code]:px-1.5 [&_code]:py-px [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[#1e2230] [&_pre]:p-2.5 [&_pre]:text-[#e6e8f0]" dangerouslySetInnerHTML={{ __html: md.render(turn.answer) }} />}
 
       {turn.edits.length > 0 && (
         <div className="edit-list flex flex-col gap-[7px]">

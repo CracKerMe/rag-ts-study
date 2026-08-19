@@ -47,7 +47,7 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-[min(400px,100%)] animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both] rounded-2xl border border-ed-border bg-white p-5 shadow-ed-lg">
+      <div className="w-[min(400px,100%)] animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both] rounded-2xl border border-ed-border bg-ed-panel p-5 shadow-ed-lg">
         <h2 id="help-modal-title" className="mb-2 text-[15px] font-bold text-ed-text">
           操作说明
         </h2>
@@ -62,7 +62,7 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
                 {row.keys.map((k, i) => (
                   <kbd
                     key={i}
-                    className="rounded border border-b-2 border-ed-border bg-[#eceef5] px-1.5 py-0.5 font-sans text-[11.5px] text-ed-text-secondary"
+                    className="rounded border border-b-2 border-ed-border bg-ed-panel-sunk px-1.5 py-0.5 font-sans text-[11.5px] text-ed-text-secondary"
                   >
                     {k}
                   </kbd>

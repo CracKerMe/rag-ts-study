@@ -71,7 +71,7 @@ export function SourcePreviewModal({ source, onClose }: { source: string | null;
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[82vh] w-[min(760px,92vw)] flex-col overflow-hidden rounded-2xl border border-ed-border bg-white shadow-ed-lg animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both]">
+      <div className="flex max-h-[82vh] w-[min(760px,92vw)] flex-col overflow-hidden rounded-2xl border border-ed-border bg-ed-panel shadow-ed-lg animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both]">
         <div className="flex flex-none items-center gap-3 border-b border-ed-border px-[18px] py-4">
           <h2 id="source-preview-title" className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[15px] font-bold text-ed-text">
             {source}

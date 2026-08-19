@@ -11,6 +11,7 @@ import { useAgentSession } from './hooks/useAgentSession.js';
 import { useDocIo } from './hooks/useDocIo.js';
 import { useEditorInstance } from './hooks/useEditorInstance.js';
 import { useRailWidth } from './hooks/useRailWidth.js';
+import { useTheme } from './hooks/useTheme.js';
 import { AddSourceModal } from './ui/AddSourceModal.js';
 import { AgentRail, type ContextChip } from './ui/AgentRail.js';
 import { confirmDialog, confirmOpen, ConfirmHost } from './ui/ConfirmHost.js';
@@ -112,7 +113,7 @@ export function EditorApp() {
     inst.setEnabled(pref);
     setCompletionEnabled(pref);
     return () => {
-      inst.cancel();
+      inst.destroy();
       completionRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -370,6 +371,9 @@ export function EditorApp() {
   // ---------- 帮助弹窗 ----------
   const [helpOpen, setHelpOpen] = useState(false);
 
+  // ---------- 外观（浅色 / 深色 / 跟随系统） ----------
+  const { theme, cycle: cycleTheme } = useTheme();
+
   // ---------- Agent 侧栏开合 / 宽度 ----------
   const [agentRailOpen, setAgentRailOpen] = useState(() => (typeof window === 'undefined' ? true : !window.matchMedia('(max-width: 900px)').matches));
   function toggleAgentRail(): void {
@@ -512,6 +516,8 @@ export function EditorApp() {
         onAddSource={() => setAddSourceOpen(true)}
         onExportMd={() => void docIo.exportMd()}
         onExportHtml={() => void docIo.exportHtml()}
+        theme={theme}
+        onCycleTheme={cycleTheme}
       />
 
       <div className="main flex min-h-0 flex-1 p-4 md:p-6">

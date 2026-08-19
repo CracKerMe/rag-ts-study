@@ -137,7 +137,7 @@ export function Dropdown({
         <div
           ref={menuRef}
           role="menu"
-          className={`drop-menu absolute top-[calc(100%+6px)] z-[70] min-w-[172px] rounded-[11px] border border-ed-border bg-white p-[5px] shadow-ed-lg animate-[drop-in_0.14s_ease-out] ${
+          className={`drop-menu absolute top-[calc(100%+6px)] z-[70] min-w-[172px] rounded-[11px] border border-ed-border bg-ed-panel p-[5px] shadow-ed-lg animate-[drop-in_0.14s_ease-out] ${
             align === 'right' ? 'right-0' : 'left-0'
           } ${menuClassName}`}
           onKeyDown={onMenuKeyDown}
@@ -153,7 +153,7 @@ export function Dropdown({
                   ? 'text-ed-danger hover:bg-ed-danger-bg'
                   : it.active
                     ? 'bg-ed-primary-soft font-bold text-ed-primary'
-                    : 'text-ed-text hover:bg-[#f1f2f8]'
+                    : 'text-ed-text hover:bg-ed-panel-sunk'
               }`}
               onClick={() => {
                 it.onSelect();

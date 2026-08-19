@@ -121,7 +121,7 @@ export function Palette({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="box w-[min(620px,92vw)] overflow-hidden rounded-2xl border border-ed-border bg-white shadow-ed-lg animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both]">
+      <div className="box w-[min(620px,92vw)] overflow-hidden rounded-2xl border border-ed-border bg-ed-panel shadow-ed-lg animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both]">
         <div className="flex items-center gap-2.5 border-b border-ed-border px-4 py-3.5">
           <div className="grid h-[26px] w-[26px] flex-none place-items-center rounded-lg bg-[image:var(--ed-grad)] text-[13px] text-white">✦</div>
           <input
@@ -148,15 +148,15 @@ export function Palette({
               <span className="chip max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-full border border-[rgba(91,91,214,0.25)] bg-ed-primary-soft px-[9px] py-0.5 text-[11px] font-semibold text-ed-primary">
                 选区 {selectionText.trim().length} 字
               </span>
-              <span className="chip max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-full border border-ed-border bg-[#eef0f6] px-[9px] py-0.5 text-[11px] font-semibold text-ed-text-secondary">
+              <span className="chip max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-full border border-ed-border bg-ed-panel-sunk px-[9px] py-0.5 text-[11px] font-semibold text-ed-text-secondary">
                 {selectionText.trim().slice(0, 48)}
                 {selectionText.trim().length > 48 ? '…' : ''}
               </span>
             </>
           ) : (
             <>
-              <span className="chip rounded-full border border-ed-border bg-[#eef0f6] px-[9px] py-0.5 text-[11px] font-semibold text-ed-text-secondary">整篇文档</span>
-              <span className="chip rounded-full border border-ed-border bg-[#eef0f6] px-[9px] py-0.5 text-[11px] font-semibold text-ed-text-secondary">知识库可检索</span>
+              <span className="chip rounded-full border border-ed-border bg-ed-panel-sunk px-[9px] py-0.5 text-[11px] font-semibold text-ed-text-secondary">整篇文档</span>
+              <span className="chip rounded-full border border-ed-border bg-ed-panel-sunk px-[9px] py-0.5 text-[11px] font-semibold text-ed-text-secondary">知识库可检索</span>
             </>
           )}
         </div>
@@ -182,14 +182,14 @@ export function Palette({
                 >
                   {row.kind === 'custom' ? (
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-md text-xs font-extrabold text-ed-primary ${isActive ? 'bg-white' : 'bg-[#eef0f6]'}`}>✦</span>
+                      <span className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-md text-xs font-extrabold text-ed-primary ${isActive ? 'bg-ed-panel' : 'bg-ed-panel-sunk'}`}>✦</span>
                       <span>
                         发送给 Agent：<b className="text-ed-primary">{row.text}</b>
                       </span>
                     </div>
                   ) : (
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-md text-xs font-extrabold text-ed-primary ${isActive ? 'bg-white' : 'bg-[#eef0f6]'}`}>
+                      <span className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-md text-xs font-extrabold text-ed-primary ${isActive ? 'bg-ed-panel' : 'bg-ed-panel-sunk'}`}>
                         {row.cmd.mode === 'ask' ? '?' : '✦'}
                       </span>
                       <span>
