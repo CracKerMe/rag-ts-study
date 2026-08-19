@@ -1,0 +1,286 @@
+import type { Editor } from '@tiptap/core';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { listSuggestions, suggestionAt, type Suggestion } from '../../editor/ai-suggestion.js';
+import { MOD, esc } from '../../lib/dom.js';
+import { confirmDialog } from './ConfirmHost.js';
+import { toast } from './ToastHost.js';
+
+const KIND_LABEL: Record<Suggestion['kind'], string> = { replace: '修改', insert: '新增', delete: '删除' };
+
+export interface ReviewLayerHandle {
+  count: number;
+  popoverOpen: boolean;
+  contains: (node: Node) => boolean;
+  hide: () => void;
+  stepBy: (delta: number) => void;
+  focusSuggestion: (id: string) => void;
+  acceptFocusedOrJump: () => void;
+  rejectFocusedOrJump: () => void;
+  rejectAll: (silent?: boolean) => Promise<void>;
+}
+
+function remaining(prefix: string, left: number): string {
+  return left > 0 ? `${prefix} · 还剩 ${left} 处` : `${prefix} · 已全部审阅完`;
+}
+
+/**
+ * 审阅层：编辑器内的 Accept/Reject 浮窗 + 底部「N 处待审阅」导航条。
+ * 每次 `revision` 变化（即每次 ProseMirror transaction）都从编辑器状态重新派生建议列表，
+ * 不再需要手工调用 `.refresh()`。
+ */
+export const ReviewLayer = forwardRef<
+  ReviewLayerHandle,
+  {
+    editor: Editor;
+    revision: number;
+    bounds: () => DOMRect;
+    onItemsChange: (items: Suggestion[]) => void;
+    onDecision: (suggestionId: string, state: 'accepted' | 'rejected') => void;
+  }
+>(function ReviewLayer({ editor, revision, bounds, onItemsChange, onDecision }, ref) {
+  const [cursor, setCursor] = useState(0);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  const items = listSuggestions(editor);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  useEffect(() => {
+    onItemsChange(items);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
+
+  // 每次事务后重新定位浮窗 / 判断光标是否落在某处改动上
+  useEffect(() => {
+    const list = itemsRef.current;
+    if (list.length === 0) {
+      setActiveId(null);
+      setPos(null);
+      return;
+    }
+    let c = cursor;
+    if (c >= list.length) c = list.length - 1;
+
+    if (!editor.isFocused) {
+      setActiveId(null);
+      setPos(null);
+      if (c !== cursor) setCursor(c);
+      return;
+    }
+    const { from, to } = editor.state.selection;
+    const target = suggestionAt(list, from, to);
+    if (!target) {
+      setActiveId(null);
+      setPos(null);
+      if (c !== cursor) setCursor(c);
+      return;
+    }
+    const idx = list.indexOf(target);
+    if (idx !== cursor) setCursor(idx);
+    showAt(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
+
+  function showAt(target: Suggestion): void {
+    setActiveId(target.id);
+    try {
+      const anchor = target.kind === 'delete' ? target.oldFrom : target.newFrom;
+      const clamped = Math.max(0, Math.min(anchor, editor.state.doc.content.size - 1));
+      const rect = editor.view.coordsAtPos(clamped);
+      const width = popoverRef.current?.offsetWidth || 300;
+      const b = bounds();
+      const minLeft = b.left + 8;
+      const maxLeft = b.right - width - 8;
+      let left = rect.left - width / 2;
+      left = maxLeft >= minLeft ? Math.max(minLeft, Math.min(maxLeft, left)) : minLeft;
+      let top = rect.bottom + 10;
+      if (top + 70 > window.innerHeight) top = Math.max(8, rect.top - 62);
+      setPos({ left, top });
+    } catch {
+      setActiveId(null);
+      setPos(null);
+    }
+  }
+
+  function hide(): void {
+    setActiveId(null);
+    setPos(null);
+  }
+
+  function focusIndex(index: number): void {
+    const list = itemsRef.current;
+    if (list.length === 0) return;
+    const c = ((index % list.length) + list.length) % list.length;
+    setCursor(c);
+    const target = list[c];
+    const p = target.kind === 'delete' ? target.oldFrom : target.newFrom;
+    editor.chain().focus().setTextSelection(Math.max(0, p)).scrollIntoView().run();
+    showAt(target);
+  }
+
+  function stepBy(delta: number): void {
+    focusIndex(cursor + delta);
+  }
+
+  function accept(): void {
+    if (!activeId) return;
+    const id = activeId;
+    editor.commands.acceptSuggestion(id);
+    onDecision(id, 'accepted');
+    hide();
+    toast(remaining('已采纳', itemsRef.current.length - 1), 'ok');
+  }
+
+  function reject(): void {
+    if (!activeId) return;
+    const id = activeId;
+    editor.commands.rejectSuggestion(id);
+    onDecision(id, 'rejected');
+    hide();
+    toast(remaining('已拒绝，原文保留', itemsRef.current.length - 1), 'ok');
+  }
+
+  async function acceptAll(): Promise<void> {
+    const ids = itemsRef.current.map((s) => s.id);
+    const n = ids.length;
+    if (n === 0) return;
+    const ok = await confirmDialog({
+      title: `采纳全部 ${n} 处改动？`,
+      body: `这 <b>${n}</b> 处 AI 建议将直接写入文档，原文被替换。此后只能用 ${MOD}Z 逐步撤销。`,
+      okLabel: `采纳 ${n} 处`,
+    });
+    if (!ok) return;
+    editor.commands.acceptAllSuggestions();
+    ids.forEach((id) => onDecision(id, 'accepted'));
+    hide();
+    toast(`已采纳 ${n} 处改动`, 'ok');
+  }
+
+  async function rejectAll(silent = false): Promise<void> {
+    const ids = itemsRef.current.map((s) => s.id);
+    const n = ids.length;
+    if (n === 0) return;
+    if (!silent) {
+      const ok = await confirmDialog({
+        title: `拒绝全部 ${n} 处改动？`,
+        body: `这 <b>${n}</b> 处 AI 建议会被丢弃，文档恢复成 Agent 改动前的原文。`,
+        okLabel: `拒绝 ${n} 处`,
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    editor.commands.rejectAllSuggestions();
+    ids.forEach((id) => onDecision(id, 'rejected'));
+    hide();
+    if (!silent) toast(`已拒绝 ${n} 处改动`, 'ok');
+  }
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      get count() {
+        return itemsRef.current.length;
+      },
+      get popoverOpen() {
+        return activeId != null;
+      },
+      contains: (node: Node) => activeId != null && !!popoverRef.current?.contains(node),
+      hide,
+      stepBy,
+      focusSuggestion: (id: string) => {
+        const idx = itemsRef.current.findIndex((s) => s.id === id);
+        if (idx >= 0) focusIndex(idx);
+      },
+      acceptFocusedOrJump: () => {
+        if (!activeId) return focusIndex(cursor);
+        accept();
+        if (itemsRef.current.length > 1) focusIndex(cursor);
+      },
+      rejectFocusedOrJump: () => {
+        if (!activeId) return focusIndex(cursor);
+        reject();
+        if (itemsRef.current.length > 1) focusIndex(cursor);
+      },
+      rejectAll,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeId, cursor],
+  );
+
+  const active = activeId ? items.find((s) => s.id === activeId) : null;
+
+  return (
+    <>
+      {items.length > 0 && (
+        <div
+          role="toolbar"
+          aria-label="AI 改动审阅"
+          className="review-bar absolute bottom-[52px] left-1/2 z-40 flex max-w-[calc(100vw-32px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl bg-[rgba(30,34,48,0.94)] px-2 py-1.5 pl-3.5 text-[12.5px] font-semibold text-white shadow-ed-lg backdrop-blur-[10px]"
+        >
+          <span>
+            <span className="mr-1 rounded-full bg-ed-accent px-2 py-px text-[11px] font-extrabold">{items.length}</span>处 AI 改动待审阅
+          </span>
+          <button type="button" className="flex-none rounded-full px-[9px] py-[5px] transition-colors hover:bg-white/20" title="上一处（⇧⌥↑）" onClick={() => stepBy(-1)}>
+            ‹
+          </button>
+          <span className="min-w-[34px] text-center text-[11.5px] font-bold tabular-nums opacity-60">
+            {activeId ? `${cursor + 1}/${items.length}` : `–/${items.length}`}
+          </span>
+          <button type="button" className="flex-none rounded-full px-[9px] py-[5px] transition-colors hover:bg-white/20" title="下一处（⇧⌥↓）" onClick={() => stepBy(1)}>
+            ›
+          </button>
+          <span className="mx-[3px] h-4 w-px bg-white/18" />
+          <button type="button" className="flex-none rounded-full bg-[rgba(23,147,107,0.8)] px-2.5 py-[5px] transition-colors hover:bg-[rgba(23,147,107,1)]" onClick={() => void acceptAll()}>
+            全部采纳
+          </button>
+          <button type="button" className="flex-none rounded-full px-2.5 py-[5px] transition-colors hover:bg-[rgba(229,72,77,0.85)]" onClick={() => void rejectAll()}>
+            全部拒绝
+          </button>
+        </div>
+      )}
+
+      {active && pos && (
+        <div
+          ref={popoverRef}
+          role="group"
+          aria-label="改动审阅"
+          className="decision fixed z-[110] flex max-w-[380px] items-center gap-0.5 rounded-xl border border-ed-border bg-white p-1.5 shadow-ed-lg select-none"
+          style={{ left: pos.left, top: pos.top }}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <span
+            className={`flex-none rounded px-[7px] py-0.5 text-[10.5px] font-extrabold ${
+              active.kind === 'replace' ? 'bg-ed-primary-soft text-ed-primary' : active.kind === 'insert' ? 'bg-ed-success-bg text-ed-success' : 'bg-ed-danger-bg text-ed-danger'
+            }`}
+          >
+            {KIND_LABEL[active.kind]}
+          </span>
+          {active.reason && <span className="max-w-[150px] overflow-hidden text-ellipsis whitespace-nowrap px-2 text-[11.5px] text-ed-text-secondary">{active.reason}</span>}
+          <span
+            className="flex-none px-1.5 text-[11px] text-ed-text-faint"
+            dangerouslySetInnerHTML={{
+              __html:
+                active.kind === 'insert'
+                  ? `新增 ${active.replacement.length} 字`
+                  : active.kind === 'delete'
+                    ? `删除 ${active.original.length} 字`
+                    : `${esc(String(active.original.length))} → ${esc(String(active.replacement.length))} 字`,
+            }}
+          />
+          <span className="mx-[3px] h-4 w-px flex-none bg-ed-border" />
+          <button type="button" className="rounded-lg px-[11px] py-1.5 text-[12.5px] font-bold text-ed-text transition-colors hover:bg-ed-danger-bg hover:text-ed-danger" title="拒绝（恢复原文）" onClick={reject}>
+            ✕ 拒绝
+          </button>
+          <button type="button" className="rounded-lg bg-ed-success px-[11px] py-1.5 text-[12.5px] font-bold text-white transition-colors hover:bg-[#12805d]" title="采纳（采用新文）" onClick={accept}>
+            ✓ 采纳
+          </button>
+          <button type="button" className="rounded-lg px-2 py-1.5 text-[12.5px] font-bold text-ed-text-faint transition-colors hover:bg-[#f1f2f7]" title="收起" onClick={hide}>
+            ×
+          </button>
+        </div>
+      )}
+    </>
+  );
+});

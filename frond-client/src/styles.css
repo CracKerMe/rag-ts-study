@@ -1,3 +1,54 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI",
+    "Microsoft YaHei", sans-serif;
+
+  /* 画布与面板：纯白卡浮在冷灰画布上，制造层次（editor-shell 设计令牌） */
+  --color-ed-bg: #edeef4;
+  --color-ed-bg-accent: #e7e8f3;
+  --color-ed-panel: #ffffff;
+  --color-ed-panel-soft: #f7f8fc;
+  --color-ed-panel-sunk: #f1f2f7;
+
+  /* 主色：克制的靛紫 */
+  --color-ed-primary: #5b54d6;
+  --color-ed-primary-hover: #4942c6;
+  --color-ed-primary-soft: #ececfc;
+  --color-ed-primary-tint: #f3f2fe;
+
+  /* AI 强调色 */
+  --color-ed-accent: #8b5cff;
+  --color-ed-accent-2: #b06bff;
+
+  /* 文字阶梯 */
+  --color-ed-text: #16181f;
+  --color-ed-text-strong: #0f1117;
+  --color-ed-text-secondary: #5c6271;
+  --color-ed-text-faint: #969cab;
+
+  /* 描边阶梯 */
+  --color-ed-border: #e6e8f1;
+  --color-ed-border-soft: #eef0f6;
+  --color-ed-border-strong: #d6d9e6;
+
+  /* 语义色 */
+  --color-ed-danger: #e5484d;
+  --color-ed-danger-bg: #fdecec;
+  --color-ed-success: #15a06b;
+  --color-ed-success-bg: #e7f7f0;
+  --color-ed-warn: #c0811f;
+  --color-ed-warn-bg: #fbf2e0;
+
+  --radius-ed-lg: 16px;
+  --radius-ed-md: 12px;
+  --radius-ed-sm: 9px;
+
+  --shadow-ed-sm: 0 1px 2px rgba(20, 24, 45, 0.05), 0 1px 3px rgba(20, 24, 45, 0.06);
+  --shadow-ed: 0 6px 20px rgba(20, 24, 45, 0.07), 0 1px 4px rgba(20, 24, 45, 0.05);
+  --shadow-ed-lg: 0 16px 44px rgba(18, 22, 50, 0.18);
+}
+
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI",
     "Microsoft YaHei", sans-serif;

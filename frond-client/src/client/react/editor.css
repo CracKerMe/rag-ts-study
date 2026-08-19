@@ -1,0 +1,200 @@
+/*
+ * 编辑器页面专属样式：只放 Tailwind 工具类表达不了（或表达出来会很别扭）的东西——
+ * 渐变令牌、关键帧动画、ProseMirror 内容排版、AI diff 装饰、自定义滚动条。
+ * 布局/间距/颜色/圆角等全部走 Tailwind utility class，见各组件文件。
+ */
+
+:root {
+  --ed-grad: linear-gradient(135deg, #6d5bfc 0%, #9b6bff 100%);
+  --ed-grad-soft: linear-gradient(135deg, rgba(109, 91, 252, 0.12), rgba(155, 107, 255, 0.16));
+  --rail-w: 400px;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.7); }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes drop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes ghost-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.msg.agent,
+.edit-card {
+  animation: rise 0.26s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+/* ---------- ProseMirror 文档排版 ---------- */
+.ProseMirror {
+  max-width: 720px;
+  margin: 0 auto;
+  outline: none;
+  font-size: 16px;
+  line-height: 1.75;
+  color: var(--color-ed-text);
+  min-height: 60vh;
+  letter-spacing: -0.002em;
+}
+.ProseMirror p { margin: 0 0 14px; }
+.ProseMirror h1, .ProseMirror h2, .ProseMirror h3 {
+  color: var(--color-ed-text-strong);
+  letter-spacing: -0.018em;
+  font-weight: 750;
+}
+.ProseMirror h1 { font-size: 1.9em; margin: 1.4em 0 0.6em; line-height: 1.25; }
+.ProseMirror h2 { font-size: 1.45em; margin: 1.25em 0 0.55em; line-height: 1.3; }
+.ProseMirror h3 { font-size: 1.2em; margin: 1.1em 0 0.5em; line-height: 1.35; }
+.ProseMirror ul, .ProseMirror ol { padding-left: 1.6em; margin: 0 0 14px; }
+.ProseMirror li { margin: 5px 0; }
+.ProseMirror blockquote {
+  border-left: 3px solid var(--color-ed-primary);
+  padding: 6px 16px;
+  margin: 0 0 14px;
+  color: var(--color-ed-text-secondary);
+  background: var(--color-ed-primary-tint);
+  border-radius: 0 var(--radius-ed-sm) var(--radius-ed-sm) 0;
+}
+.ProseMirror code {
+  background: var(--color-ed-panel-sunk);
+  border: 1px solid var(--color-ed-border-soft);
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-family: "SF Mono", "JetBrains Mono", Menlo, monospace;
+  font-size: 0.86em;
+  color: var(--color-ed-text);
+}
+.ProseMirror pre {
+  background: #1e2230;
+  color: #e6e8f0;
+  padding: 14px 18px;
+  border-radius: var(--radius-ed-sm);
+  overflow-x: auto;
+  margin: 0 0 12px;
+}
+.ProseMirror pre code { background: transparent; color: inherit; padding: 0; font-size: 0.86em; }
+.ProseMirror hr { border: none; border-top: 1px solid var(--color-ed-border); margin: 20px 0; }
+.ProseMirror a { color: var(--color-ed-primary); text-decoration: underline; text-underline-offset: 2px; }
+.ProseMirror img { max-width: 100%; height: auto; border-radius: 8px; margin: 4px 0; display: block; }
+.ProseMirror img.ProseMirror-selectednode { outline: 2px solid var(--color-ed-primary); outline-offset: 2px; }
+.ProseMirror table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 0 0 12px; }
+.ProseMirror th, .ProseMirror td {
+  border: 1px solid var(--color-ed-border);
+  padding: 8px 12px;
+  vertical-align: top;
+  min-width: 60px;
+  position: relative;
+}
+.ProseMirror th { background: #f2f4fa; font-weight: 700; text-align: left; }
+.ProseMirror .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(91, 91, 214, 0.12);
+  pointer-events: none;
+}
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--color-ed-text-faint);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.ProseMirror ::selection { background: var(--color-ed-primary-soft); }
+
+/* ---------- AI diff 装饰 ---------- */
+.ProseMirror .ai-strike {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: #b6bccb;
+  color: #99a0b0;
+  background: rgba(220, 224, 234, 0.35);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.ProseMirror .ai-add {
+  background: #d6f5e3;
+  color: #0f3d2b;
+  border-radius: 3px;
+  padding: 0 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  text-decoration: none;
+  box-shadow: inset 0 -1px 0 rgba(23, 147, 107, 0.3);
+}
+.ProseMirror .ai-add * { text-decoration: none; }
+.ProseMirror .ai-strike.linked,
+.ProseMirror .ai-add.linked {
+  outline: 2px solid var(--color-ed-accent);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+.ProseMirror .ai-ghost {
+  color: var(--color-ed-text-faint);
+  cursor: pointer;
+  user-select: none;
+  border-bottom: 1px dashed var(--color-ed-border-strong);
+  animation: ghost-in 0.18s ease-out;
+}
+.ProseMirror .ai-ghost:hover {
+  color: var(--color-ed-text-secondary);
+  border-bottom-color: var(--color-ed-primary);
+}
+.ProseMirror .ai-ghost::after {
+  content: attr(data-hint);
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: 1px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #eceef5;
+  border: 1px solid var(--color-ed-border);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  color: var(--color-ed-text-faint);
+}
+
+/* ---------- 自定义滚动条 ---------- */
+.ed-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ed-border-strong) transparent;
+}
+.ed-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.ed-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-ed-border-strong);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+.ed-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--color-ed-text-faint);
+  background-clip: padding-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ed-app *, .ed-app *::before, .ed-app *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

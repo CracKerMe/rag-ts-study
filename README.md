@@ -38,23 +38,25 @@ rag-ts-study/
 │   │   ├── ingest.ts           # 入库 CLI
 │   │   └── ask.ts              # 问答 CLI（流式输出）
 │   └── server.ts               # HTTP 服务（SSE 流式问答 + /agent）
-├── frond-client/               # React + TanStack Router 文件路由前端
+├── frond-client/               # React + TanStack Router 文件路由前端（Tailwind CSS）
 │   ├── src/routes/index.tsx    # RAG Playground 路由
-│   ├── src/routes/editor.tsx   # Agent Editor 路由
-│   ├── src/editor-shell.html   # Editor 界面模板
-│   └── src/client/             # Agent Editor 核心（TipTap / Agent / 审阅交互）
-│       ├── main.ts             # 编排层：把编辑器、Agent、审阅层接起来
+│   ├── src/routes/editor.tsx   # Agent Editor 路由（渲染 EditorApp）
+│   └── src/client/
+│       ├── react/              # Agent Editor 的 React 视图层
+│       │   ├── EditorApp.tsx   # 编排层：把编辑器、Agent、审阅层接起来
+│       │   ├── editor.css      # 设计令牌 / 关键帧 / ProseMirror 内容排版（Tailwind 表达不了的部分）
+│       │   ├── hooks/          # useEditorInstance / useAgentSession / useRailWidth / useDocIo
+│       │   └── ui/             # 指令面板 / Agent 面板 / 审阅层 / 选区浮动条 / 各类弹窗（均为 React 组件）
 │       ├── agent/
 │       │   ├── protocol.ts     # 与服务端 AgentEvent 对齐的前端类型
 │       │   └── client.ts       # /agent SSE 客户端（含中断）
-│       ├── editor/
-│       │   ├── setup.ts        # TipTap 编辑器与工具栏
+│       ├── editor/             # TipTap/ProseMirror 引擎层（框架无关，被 useEditorInstance 包装）
+│       │   ├── setup.ts        # TipTap 编辑器与命令表
 │       │   ├── ai-suggestion.ts# AI 建议扩展（diff 装饰 + Accept/Reject）
 │       │   ├── ai-completion.ts# 行内续写扩展（幽灵文字 + Tab 采纳）
 │       │   ├── inline-completion.ts# 续写触发器（停顿检测 + 上下文提取 + 中断）
 │       │   └── blocks.ts       # 文档块坐标系 + 编辑提案定位
-│       ├── ui/                 # 指令面板 / Agent 面板 / 审阅层 / 选区浮动条
-│       └── lib/                # DOM 与 Markdown 工具
+│       └── lib/                # dom（MOD/esc 等纯函数）与 Markdown 工具
 └── examples/sample.md          # 测试用示例文档
 ```
 
@@ -188,17 +190,17 @@ Agent 的每一步都会实时呈现在右侧：调用了哪个工具、参数�
 - **建议位置自动跟随**（`frond-client/src/client/editor/ai-suggestion.ts`）:建议存在 ProseMirror plugin state 里,
   每个事务用 `tr.mapping` 重新映射，用户在改动之间手动打字也不会错位。
   diff 效果全部由 Decoration 提供，不往文档写任何 mark，Accept/Reject 后无样式残留，导出干净。
-- **卡片 <-> 正文双向高亮**（`frond-client/src/client/main.ts` + `frond-client/src/client/ui/agent-panel.ts`）:
+- **卡片 <-> 正文双向高亮**（`frond-client/src/client/react/EditorApp.tsx` + `frond-client/src/client/react/ui/TurnCard.tsx`）:
   一条建议在正文里落成 diff 后会拆成"划掉的原文"与"新增的替换"两段（跨节点的替换甚至更多段），
   点亮时用 `querySelectorAll` 把共享同一个 suggestion id 的所有片段一起点亮，不是只点第一段。
   Decoration 随事务重渲染、没法直接挂监听器，正文侧用事件委托在 `editorEl` 上做；
   卡片的 `linked` 高亮独立于 `pending`/`accepted` 等审阅状态类，状态切换时不会被顺带冲掉——
   否则"正在悬停时用户点了采纳"这种时序就会让高亮环消失一帧。
-- **审阅流可连按**（`frond-client/src/client/ui/review.ts`）:导航游标跟随用户光标而不是自走一套,
+- **审阅流可连按**（`frond-client/src/client/react/ui/ReviewLayer.tsx`）:导航游标跟随用户光标而不是自走一套,
   点进第 5 处再按 `›` 就是第 6 处；`⌘↩` 处理完当前这处后自动落到下一处，
   于是「连按 ⌘↩」就是最快的通读审阅路径。全部采纳 / 全部拒绝用应用内弹窗确认并说明影响范围，
   不再弹原生 `confirm()` 打断编辑节奏。
-- **不用原生对话框**（`frond-client/src/client/ui/confirm.ts`）:确认与输入(全部采纳 / 全部拒绝 / 清空会话 /
+- **不用原生对话框**（`frond-client/src/client/react/ui/ConfirmHost.tsx`）:确认与输入(全部采纳 / 全部拒绝 / 清空会话 /
   插入链接 / 插入图片）统一走应用内模态框。原生 `confirm()` / `prompt()` 会冻结整个页面——
   流式输出和 Agent 轨迹全停——而且说不清这次操作影响多大范围。模态框自带焦点锁与焦点归还，
   Esc / Enter 在捕获阶段就被拦下，不会冒泡出去误伤正在运行的推理。

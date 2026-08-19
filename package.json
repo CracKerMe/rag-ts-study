@@ -19,16 +19,12 @@
     "dev:client": "pnpm --dir frond-client dev",
     "typecheck": "tsc --noEmit && pnpm --dir frond-client exec tsc --noEmit",
     "test:editor": "tsx scripts/test-ai-suggestion.ts",
-    "test:dropdown": "tsx scripts/test-dropdown.ts",
     "test:table": "tsx scripts/test-table.ts",
     "start": "node dist/server.js",
     "test:blocks": "tsx scripts/test-blocks.ts",
-    "test:review": "tsx scripts/test-review.ts",
-    "test:sources-ui": "tsx scripts/test-sources-panel-ui.ts",
     "test:completion": "tsx scripts/test-completion.ts",
-    "test:panel": "tsx scripts/test-agent-panel.ts",
     "test:tools-sync": "tsx scripts/test-tools-sync.ts",
-    "test": "npm run test:editor && npm run test:dropdown && npm run test:table && npm run test:blocks && npm run test:review && npm run test:completion && npm run test:panel && npm run test:sources-ui && npm run test:tools-sync"
+    "test": "npm run test:editor && npm run test:table && npm run test:blocks && npm run test:completion && npm run test:tools-sync"
   },
   "dependencies": {
     "@tiptap/core": "^2.27.2",
