@@ -17,9 +17,10 @@ import { isSupported, parseDocument } from './services/document.js';
 const app = express();
 app.use(express.json({ limit: '8mb' })); // Agent 请求会带上整篇文档的块列表
 
-// 静态页面：public/ 下的 playground 与 editor
+// TanStack Router 前端生产构建；API 与 SPA 同源部署。
 const here = fileURLToPath(new URL('.', import.meta.url));
-app.use(express.static(join(here, '../public')));
+const frontendDist = join(here, '../frond-client/dist');
+app.use(express.static(frontendDist));
 
 // 上传：写入系统临时目录并保留原始扩展名，便于 parseDocument 识别
 const storage = multer.diskStorage({
@@ -67,10 +68,6 @@ const upload = multer({
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
-});
-
-app.get('/editor', (_req, res) => {
-  res.redirect('/editor.html');
 });
 
 // 文件上传：解析 -> 入库 -> 返回文本与 HTML（供 Agent Editor 加载）
@@ -347,6 +344,17 @@ app.post('/agent', async (req, res) => {
   } finally {
     res.end();
   }
+});
+
+// 文件路由的 history fallback：/editor 或未匹配的 GET 均交回 TanStack Router。
+app.get('*', (req, res, next) => {
+  if (!req.accepts('html')) {
+    next();
+    return;
+  }
+  res.sendFile(join(frontendDist, 'index.html'), (err) => {
+    if (err) next(err);
+  });
 });
 
 // 统一错误处理（含 multer 错误）
