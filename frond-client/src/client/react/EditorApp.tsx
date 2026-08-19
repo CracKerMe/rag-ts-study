@@ -28,6 +28,24 @@ import { TopBar } from './ui/TopBar.js';
 import './editor.css';
 
 const COMPLETE_PREF = 'agent-editor:autocomplete';
+const SESSION_ID_KEY = 'agent-editor:session-id';
+const SCAN_PROMPT = '请通读全文，主动找出可能的事实错误、术语口径不一致、引用缺失或表述矛盾之处，最多列出 5 条，逐条给出所在位置与简要说明；没有问题就直说没发现明显问题。';
+
+function loadSessionId(): string | null {
+  try {
+    return localStorage.getItem(SESSION_ID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveSessionId(id: string): void {
+  try {
+    localStorage.setItem(SESSION_ID_KEY, id);
+  } catch {
+    /* 隐私模式下写不了 localStorage，不影响本次会话 */
+  }
+}
 
 export function EditorApp() {
   useEffect(() => {
@@ -131,6 +149,24 @@ export function EditorApp() {
 
   // ---------- Agent 会话 ----------
   const session = useAgentSession();
+  const sessionIdRef = useRef<string | null>(null);
+
+  // 刷新页面后接回上一次的对话历史：本地只存了会话 id，正文历史落在服务端 sqlite 里。
+  useEffect(() => {
+    const stored = loadSessionId();
+    if (!stored) return;
+    sessionIdRef.current = stored;
+    fetch(`/sessions/${encodeURIComponent(stored)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { messages?: Array<{ role: 'user' | 'assistant'; content: string; turnId: string | null }> } | null) => {
+        if (data?.messages && data.messages.length > 0) session.restore(data.messages);
+      })
+      .catch(() => {
+        /* 恢复失败就当作新会话，不打断使用 */
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const [mode, setMode] = useState<AgentMode>('agent');
   const [agentBusy, setAgentBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -214,7 +250,21 @@ export function EditorApp() {
     const id = `sug-${edit.id}`;
     const isBlock = target.block_level;
     const html = edit.kind === 'delete' ? '' : isBlock ? renderBlock(edit.replacement) : renderInline(edit.replacement);
-    const ok = editor.commands.proposeEdit({ id, kind: edit.kind, from: target.from, to: target.to, html, block: isBlock, reason: edit.reason, origin: 'agent' });
+    const extraVariantsHtml =
+      edit.kind === 'replace' && edit.variants && edit.variants.length > 0
+        ? edit.variants.map((v) => (isBlock ? renderBlock(v) : renderInline(v)))
+        : undefined;
+    const ok = editor.commands.proposeEdit({
+      id,
+      kind: edit.kind,
+      from: target.from,
+      to: target.to,
+      html,
+      block: isBlock,
+      reason: edit.reason,
+      origin: 'agent',
+      extraVariantsHtml,
+    });
     proposalToSuggestion.current.set(edit.id, ok ? id : null);
     if (ok) suggestionToProposal.current.set(id, edit.id);
     return ok;
@@ -222,6 +272,15 @@ export function EditorApp() {
 
   function handleEvent(event: AgentEvent, turnId: string, onApplied: () => void): void {
     switch (event.type) {
+      case 'session':
+        if (sessionIdRef.current !== event.sessionId) {
+          sessionIdRef.current = event.sessionId;
+          saveSessionId(event.sessionId);
+        }
+        break;
+      case 'plan':
+        session.dispatchPlan(turnId, event.items);
+        break;
       case 'step':
         session.dispatchStep(turnId, event.index);
         break;
@@ -277,7 +336,15 @@ export function EditorApp() {
 
     let appliedEdits = 0;
     const { done, abort } = streamAgent(
-      { message, mode: runMode, blocks: blockList, selection, history: session.history.slice(-6), enabledSources: sourcesPanelRef.current?.getEnabledSources() },
+      {
+        message,
+        mode: runMode,
+        blocks: blockList,
+        selection,
+        history: session.history.slice(-6),
+        enabledSources: sourcesPanelRef.current?.getEnabledSources(),
+        sessionId: sessionIdRef.current ?? undefined,
+      },
       { onEvent: (event) => handleEvent(event, turnId, () => (appliedEdits += 1)) },
     );
     abortCurrentRef.current = abort;
@@ -310,10 +377,25 @@ export function EditorApp() {
   }
 
   // ---------- 审阅层回调 ----------
+  // 把 Accept/Reject 决定回灌给服务端：Reject 附带的理由会被记成长期偏好，
+  // 下一轮对话会自动提醒 Agent，不用用户重复说明同一个问题。
+  function postDecision(proposalId: string, status: 'accepted' | 'rejected', reason?: string): void {
+    void fetch(`/proposals/${encodeURIComponent(proposalId)}/decision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, reason }),
+    }).catch(() => {
+      /* 决策已经在本地生效，通知失败不影响使用，只是这条不会被记成长期记忆 */
+    });
+  }
+
   const onDecision = useCallback(
-    (suggestionId: string, state: 'accepted' | 'rejected') => {
+    (suggestionId: string, state: 'accepted' | 'rejected', reason?: string) => {
       const proposalId = suggestionToProposal.current.get(suggestionId);
-      if (proposalId) session.setEditState(proposalId, state);
+      if (proposalId) {
+        session.setEditState(proposalId, state);
+        postDecision(proposalId, state, reason);
+      }
     },
     [session],
   );
@@ -330,7 +412,9 @@ export function EditorApp() {
     }
     if (action === 'accept') editor?.commands.acceptSuggestion(suggestionId);
     else editor?.commands.rejectSuggestion(suggestionId);
-    session.setEditState(proposalId, action === 'accept' ? 'accepted' : 'rejected');
+    const state = action === 'accept' ? 'accepted' : 'rejected';
+    session.setEditState(proposalId, state);
+    postDecision(proposalId, state);
   }
 
   function onEditHover(proposalId: string, hovering: boolean): void {
@@ -516,6 +600,7 @@ export function EditorApp() {
         onAddSource={() => setAddSourceOpen(true)}
         onExportMd={() => void docIo.exportMd()}
         onExportHtml={() => void docIo.exportHtml()}
+        onScanDocument={() => runAgent(SCAN_PROMPT, 'ask')}
         theme={theme}
         onCycleTheme={cycleTheme}
       />

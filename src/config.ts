@@ -44,6 +44,12 @@ export interface Config {
     /** 单次请求随文档上传的最大块数（超出部分由 Agent 用检索工具定位） */
     maxBlocks: number;
   };
+  sqlite: {
+    /** 会话 / 文档元数据 / 长期记忆的本地存储文件路径 */
+    path: string;
+    /** 系统提示词里注入的最近记忆条数上限 */
+    maxMemories: number;
+  };
 }
 
 function optional(name: string, fallback = ''): string {
@@ -128,6 +134,10 @@ export function loadConfig(): Config {
     agent: {
       maxSteps: optionalInt('AGENT_MAX_STEPS', 8),
       maxBlocks: optionalInt('AGENT_MAX_BLOCKS', 800),
+    },
+    sqlite: {
+      path: optional('SQLITE_PATH', './data/app.db'),
+      maxMemories: optionalInt('MEMORY_MAX_INJECT', 8),
     },
   };
 

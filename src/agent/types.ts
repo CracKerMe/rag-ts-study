@@ -26,10 +26,16 @@ export interface EditProposal {
   replacement: string;
   /** Agent 给出的修改理由，展示在审阅卡片上 */
   reason: string;
+  /** 同一处改动的其他候选写法（replace 专用），供用户在审阅时切换 */
+  variants?: string[];
 }
 
 /** Agent 执行过程中通过 SSE 推给前端的事件 */
 export type AgentEvent =
+  /** 流的第一条事件：本次对话归属的会话 id（新建或延续自客户端传入的 sessionId） */
+  | { type: 'session'; sessionId: string }
+  /** 复杂任务开工前给出的分步计划（仅展示，不阻塞执行） */
+  | { type: 'plan'; items: string[] }
   /** 进入新一轮推理 */
   | { type: 'step'; index: number }
   /** 中间步骤的自然语言旁白（Agent 的"想法"） */
@@ -67,4 +73,6 @@ export interface AgentRequest {
   history?: AgentTurn[];
   /** 「检索来源」面板里启用的来源；undefined 表示不过滤（全库检索），[] 表示用户关闭了全部来源 */
   enabledSources?: string[];
+  /** 持久化会话 id；缺省时服务端会新建一个并通过 'session' 事件回传 */
+  sessionId?: string;
 }

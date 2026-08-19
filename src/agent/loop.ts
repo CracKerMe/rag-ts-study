@@ -1,6 +1,7 @@
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { streamChatWithTools, type ChatMessage } from '../services/llm.js';
+import { recentMemories } from '../services/db.js';
 import { executeTool, toolsForMode, type ToolContext } from './tools.js';
 import type { AgentEvent, AgentRequest, DocBlock } from './types.js';
 
@@ -38,6 +39,8 @@ function systemPrompt(req: AgentRequest): string {
       '- 优先用 propose_replace 并带上 find 参数做最小改动；find 必须与原文逐字一致（含标点）。',
       '- 一次任务可以连续提出多处提案（例如"全文润色"就该逐块提出），但同一处只提一次。',
       '- 每个提案都要给出简短、具体的 reason（例如"术语与知识库口径不一致"），不要写"优化表达"这类空话。',
+      '- 涉及多处/全文范围的改动时，先用 set_plan 给出分步计划，再逐步执行。',
+      '- 用户明确表达了长期有效的偏好或规则时，用 remember_preference 记住它。',
     );
   } else {
     parts.push('- 当前是「只读问答」模式：你只能阅读文档与检索知识库，不要承诺修改文档；如果用户想改，提示他切换到 Agent 模式。');
@@ -56,6 +59,15 @@ function systemPrompt(req: AgentRequest): string {
     `共 ${req.blocks.length} 块：`,
     outline(req.blocks),
   );
+
+  const memories = recentMemories();
+  if (memories.length > 0) {
+    parts.push(
+      '',
+      '## 已知的用户偏好 / 历史反馈（跨会话记住的，请遵守，无需用户重复说明）',
+      ...memories.map((m) => `- ${m.content}`),
+    );
+  }
 
   if (req.selection && req.selection.text.trim()) {
     const sel = req.selection;

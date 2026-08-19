@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -9,10 +10,27 @@ import { ingestText } from './ingest.js';
 import { answerQuestion, improveText, searchSources } from './rag.js';
 import { completeInline } from './complete.js';
 import { runAgent } from './agent/loop.js';
-import type { AgentMode, AgentRequest, AgentTurn, DocBlock } from './agent/types.js';
+import type { AgentEvent, AgentMode, AgentRequest, AgentTurn, DocBlock, EditProposal } from './agent/types.js';
 import { config } from './config.js';
 import { deleteBySource, ensureSchema, listChunksBySource, listSources, waitForReady } from './services/weaviate.js';
 import { isSupported, parseDocument } from './services/document.js';
+import {
+  addMemory,
+  appendMessage,
+  createSession,
+  decideProposal,
+  deleteDocument,
+  deleteMemory,
+  deleteSession,
+  getSession,
+  initDb,
+  listAllMemories,
+  listDocuments,
+  listMessages,
+  listSessions,
+  maybeRenameSession,
+  saveProposal,
+} from './services/db.js';
 
 const app = express();
 app.use(express.json({ limit: '8mb' })); // Agent 请求会带上整篇文档的块列表
@@ -117,7 +135,12 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
 app.get('/sources', async (_req, res) => {
   try {
     const sources = await listSources();
-    res.json({ ok: true, sources });
+    const versions = new Map(listDocuments().map((d) => [d.source, d]));
+    const enriched = sources.map((s) => {
+      const doc = versions.get(s.source);
+      return { ...s, version: doc?.version ?? 1, updatedAt: doc ? new Date(doc.updatedAt).toISOString() : s.createdAt };
+    });
+    res.json({ ok: true, sources: enriched });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -164,10 +187,65 @@ app.delete('/sources/:source', async (req, res) => {
   try {
     logger.info(`[sources] 删除来源: ${source}`);
     await deleteBySource(source);
+    deleteDocument(source);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// ---------- 会话持久化（历史 / 多会话切换） ----------
+
+app.get('/sessions', (_req, res) => {
+  res.json({ ok: true, sessions: listSessions() });
+});
+
+app.post('/sessions', (_req, res) => {
+  const session = createSession(randomUUID());
+  res.json({ ok: true, session });
+});
+
+app.get('/sessions/:id', (req, res) => {
+  const session = getSession(req.params.id);
+  if (!session) {
+    res.status(404).json({ error: '会话不存在' });
+    return;
+  }
+  res.json({ ok: true, session, messages: listMessages(session.id) });
+});
+
+app.delete('/sessions/:id', (req, res) => {
+  deleteSession(req.params.id);
+  res.json({ ok: true });
+});
+
+// 用户在审阅层 Accept/Reject 一处提案后回调：Reject 附带的理由会作为长期记忆注入后续对话，
+// 让 Agent 下次别再犯同样的问题，而不是每次都要用户重新解释一遍。
+app.post('/proposals/:id/decision', (req, res) => {
+  const id = req.params.id;
+  const status = req.body?.status === 'accepted' ? 'accepted' : 'rejected';
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+  decideProposal(id, status, reason || undefined);
+  if (status === 'rejected' && reason) {
+    addMemory('reject_feedback', `用户拒绝过一处修改，理由："${reason}"——下次同类改动请避免同样的问题。`);
+  }
+  res.json({ ok: true });
+});
+
+// 长期记忆的透明化管理：用户应该能看到 Agent 记住了什么、并能删掉记错/过期的条目，
+// 而不是一个只增不减的黑盒。
+app.get('/memories', (_req, res) => {
+  res.json({ ok: true, memories: listAllMemories() });
+});
+
+app.delete('/memories/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ error: 'id 必须是整数' });
+    return;
+  }
+  deleteMemory(id);
+  res.json({ ok: true });
 });
 
 /** 配置 SSE 响应头并返回 send 函数 */
@@ -329,14 +407,36 @@ app.post('/agent', async (req, res) => {
     enabledSources: normalizeEnabledSources(req.body?.enabledSources),
   };
 
+  const requestedSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+  const session = (requestedSessionId && getSession(requestedSessionId)) || createSession(requestedSessionId || randomUUID());
+  const turnId = randomUUID();
+  appendMessage(session.id, 'user', payload.message, turnId);
+  maybeRenameSession(session.id, payload.message);
+
   // 注意必须监听 res 而不是 req：body 被 express.json() 读完后 req 立刻触发 close，
   // 挂在 req 上会在推理刚开始时就把自己 abort 掉。
   const controller = new AbortController();
   res.on('close', () => controller.abort());
 
   const send = setupSSE(res);
+  send({ type: 'session', sessionId: session.id } satisfies AgentEvent);
+  const edits: EditProposal[] = [];
   try {
-    await runAgent(payload, (event) => send(event), controller.signal);
+    const result = await runAgent(
+      payload,
+      (event) => {
+        if (event.type === 'edit') {
+          edits.push(event.edit);
+          saveProposal(session.id, turnId, event.edit);
+        }
+        send(event);
+      },
+      controller.signal,
+    );
+    if (result.answer.trim() || edits.length > 0) {
+      const summary = result.answer.trim() || `提出了 ${edits.length} 处修改建议。`;
+      appendMessage(session.id, 'assistant', summary, turnId);
+    }
   } catch (err) {
     if (!controller.signal.aborted) {
       send({ type: 'error', message: err instanceof Error ? err.message : String(err) });
@@ -379,6 +479,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 });
 
 async function bootstrap(): Promise<void> {
+  initDb();
   logger.info('等待 Weaviate 就绪...');
   await waitForReady();
   await ensureSchema();

@@ -44,6 +44,7 @@ export function TopBar({
   onAddSource,
   onExportMd,
   onExportHtml,
+  onScanDocument,
   theme,
   onCycleTheme,
 }: {
@@ -55,6 +56,7 @@ export function TopBar({
   onAddSource: () => void;
   onExportMd: () => void;
   onExportHtml: () => void;
+  onScanDocument: () => void;
   theme: ThemePref;
   onCycleTheme: () => void;
 }) {
@@ -105,6 +107,7 @@ export function TopBar({
           items={[
             { key: 'upload', content: '导入文档…', onSelect: () => fileInputRef.current?.click() },
             { key: 'add-source', content: '添加知识库来源…', onSelect: onAddSource },
+            { key: 'scan', content: 'AI 审阅全文…', onSelect: onScanDocument },
             { key: 'export-md', content: '导出为 Markdown', onSelect: onExportMd },
             { key: 'export-html', content: '导出为 HTML', onSelect: onExportHtml },
           ]}

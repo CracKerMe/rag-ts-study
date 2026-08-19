@@ -20,6 +20,10 @@ export interface Suggestion {
   reason?: string;
   /** 来源标签，如 'agent' / 'quick:polish' */
   origin?: string;
+  /** 候选写法的 HTML（含当前正在展示的这个），供 cycleSuggestionVariant 循环切换 */
+  variantsHtml?: string[];
+  /** variantsHtml 中当前展示的下标 */
+  variantIndex?: number;
 }
 
 export interface AiSuggestionStorage {
@@ -67,6 +71,8 @@ export interface ProposeEditParams {
   reason?: string;
   origin?: string;
   id?: string;
+  /** 该处改动的其他候选写法（HTML），不含当前这个 */
+  extraVariantsHtml?: string[];
 }
 
 /**
@@ -156,6 +162,11 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
             replacement,
             reason: params.reason,
             origin: params.origin,
+            variantsHtml:
+              params.extraVariantsHtml && params.extraVariantsHtml.length > 0
+                ? [params.html ?? '', ...params.extraVariantsHtml]
+                : undefined,
+            variantIndex: 0,
           };
           if (dispatch) dispatch(tr.setMeta(aiSuggestionPluginKey, { kind: 'add', item }));
           return true;
@@ -184,6 +195,28 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
             tr.delete(item.newFrom, item.newTo);
           }
           if (dispatch) dispatch(tr.setMeta(aiSuggestionPluginKey, { kind: 'remove', id }));
+          return true;
+        },
+
+      /** 切到下一个候选写法：删掉当前新文，插入下一个候选的渲染结果，更新建议记录 */
+      cycleSuggestionVariant:
+        (id: string) =>
+        ({ tr, state, dispatch }) => {
+          const item = getItems(state).find((s) => s.id === id);
+          if (!item || !item.variantsHtml || item.variantsHtml.length < 2) return false;
+          const nextIndex = ((item.variantIndex ?? 0) + 1) % item.variantsHtml.length;
+          const html = item.variantsHtml[nextIndex];
+          const fragment = buildFragment(state.schema, html, false);
+          if (item.newTo > item.newFrom && item.newTo <= state.doc.content.size) tr.delete(item.newFrom, item.newTo);
+          if (fragment.size > 0) tr.insert(item.newFrom, fragment);
+          const newTo = item.newFrom + fragment.size;
+          const updated: Suggestion = {
+            ...item,
+            newTo,
+            replacement: tr.doc.textBetween(item.newFrom, newTo, '\n'),
+            variantIndex: nextIndex,
+          };
+          if (dispatch) dispatch(tr.setMeta(aiSuggestionPluginKey, { kind: 'update', id, item: updated }));
           return true;
         },
 
@@ -226,10 +259,14 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
             const meta = tr.getMeta(aiSuggestionPluginKey) as
               | { kind: 'add'; item: Suggestion }
               | { kind: 'remove'; id: string }
+              | { kind: 'update'; id: string; item: Suggestion }
               | { kind: 'clear' }
               | undefined;
             if (meta?.kind === 'add') items = [...items, meta.item];
             else if (meta?.kind === 'remove') items = items.filter((s) => s.id !== meta.id);
+            // 'update' 的 item 已经是基于本次事务后的文档位置直接算出来的，不能再用 mapItems 二次映射
+            // （上面 mapItems 对它算出的是"删旧插新"之前的旧位置），直接整条替换掉。
+            else if (meta?.kind === 'update') items = items.map((s) => (s.id === meta.id ? meta.item : s));
             else if (meta?.kind === 'clear') items = [];
             // storage 是给外部（UI 层）读的只读镜像
             ext.storage.items = items;
@@ -289,6 +326,7 @@ declare module '@tiptap/core' {
       proposeEdit: (params: ProposeEditParams) => ReturnType;
       acceptSuggestion: (id: string) => ReturnType;
       rejectSuggestion: (id: string) => ReturnType;
+      cycleSuggestionVariant: (id: string) => ReturnType;
       acceptAllSuggestions: () => ReturnType;
       rejectAllSuggestions: () => ReturnType;
     };

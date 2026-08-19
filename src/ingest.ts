@@ -6,6 +6,7 @@ import { embedder } from './services/embedder.js';
 import { batchInsert, ensureSchema } from './services/weaviate.js';
 import { chunkMarkdown } from './chunker.js';
 import { isSupported, parseDocument } from './services/document.js';
+import { initDb, touchDocument } from './services/db.js';
 
 export interface IngestResult {
   source: string;
@@ -46,6 +47,8 @@ export async function ingestText(text: string, source: string): Promise<IngestRe
 
   await batchInsert(records);
   logger.info(`[ingest] 写入 Weaviate 完成: ${records.length} 条 (${basename(source)})`);
+  initDb();
+  touchDocument(source);
   return { source, chunks: records.length };
 }
 

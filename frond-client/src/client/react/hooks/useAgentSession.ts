@@ -29,6 +29,8 @@ export interface TurnData {
   answer: string;
   edits: TurnEditItem[];
   sources: SourceChunk[];
+  /** Agent 在开工前给出的分步计划（仅展示，不阻塞执行） */
+  plan: string[];
 }
 
 export interface ChatMessage {
@@ -73,6 +75,7 @@ function newTurn(id: string): TurnData {
     answer: '',
     edits: [],
     sources: [],
+    plan: [],
   };
 }
 
@@ -168,6 +171,11 @@ export function useAgentSession() {
     [updateTurn],
   );
 
+  const dispatchPlan = useCallback(
+    (turnId: string, items: string[]) => updateTurn(turnId, (t) => ({ ...t, plan: items })),
+    [updateTurn],
+  );
+
   const dispatchSources = useCallback(
     (turnId: string, sources: SourceChunk[]) => {
       if (sources.length === 0) return;
@@ -241,6 +249,32 @@ export function useAgentSession() {
     callStarted.current.clear();
   }, []);
 
+  /**
+   * 用服务端存下的历史消息重建会话（刷新页面 / 切换会话后调用）。
+   * 只恢复对话文本，不恢复执行轨迹与提案卡片——那些是运行期产物，随编辑器内容一起
+   * 在本次会话结束时就已经不可复现（文档本身也没有持久化），恢复成纯文本回答已经
+   * 足以让用户接上上次的话题。
+   */
+  const restore = useCallback((rows: Array<{ role: 'user' | 'assistant'; content: string; turnId: string | null }>) => {
+    const nextMessages: ChatMessage[] = [];
+    const nextTurns: Record<string, TurnData> = {};
+    const nextHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    for (const row of rows) {
+      const mid = `m${++seq.current}`;
+      if (row.role === 'user') {
+        nextMessages.push({ id: mid, role: 'user', text: row.content });
+      } else {
+        const turnId = row.turnId ?? `restored-${mid}`;
+        nextTurns[turnId] = { ...newTurn(turnId), statusKind: 'done', statusText: '完成', answer: row.content, traceOpen: false };
+        nextMessages.push({ id: mid, role: 'turn', turnId });
+      }
+      nextHistory.push({ role: row.role, content: row.content });
+    }
+    setMessages(nextMessages);
+    setTurns(nextTurns);
+    setHistory(nextHistory);
+  }, []);
+
   return {
     messages,
     turns,
@@ -253,6 +287,7 @@ export function useAgentSession() {
     dispatchToolResult,
     dispatchAnswerDelta,
     dispatchSources,
+    dispatchPlan,
     dispatchError,
     addEdit,
     setEditState,
@@ -261,6 +296,7 @@ export function useAgentSession() {
     lockTrace,
     setTraceOpen,
     clear,
+    restore,
   };
 }
 

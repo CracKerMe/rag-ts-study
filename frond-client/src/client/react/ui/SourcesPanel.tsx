@@ -268,6 +268,11 @@ export const SourcesPanel = forwardRef<SourcesPanelHandle, { onChange: () => voi
                   </div>
                   <div className="mt-0.5 text-[11px] tabular-nums text-ed-text-faint">
                     {doc.chunks} 块 · {formatDate(doc.createdAt)}
+                    {doc.version > 1 && (
+                      <span className="ml-1.5 rounded-full bg-ed-warn-bg px-1.5 py-px font-bold text-ed-warn" title={`已重新入库 ${doc.version} 次，最近一次：${formatDate(doc.updatedAt)}`}>
+                        v{doc.version}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <button

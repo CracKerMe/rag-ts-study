@@ -157,7 +157,7 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
-  /* 全局页面色板：route-error 与 playground.css 共用，避免同一批色值散落在多个文件里 */
+  /* 全局页面色板：route-error 专用，避免色值散落在多个文件里 */
   --page-bg: #f6f7f9;
   --page-text: #1a1d24;
   --page-accent: #4c6fff;

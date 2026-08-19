@@ -2,6 +2,7 @@ import { config } from '../config.js';
 import { embedder } from '../services/embedder.js';
 import type { ToolDefinition } from '../services/llm.js';
 import { hybridSearch, nearVectorSearch } from '../services/weaviate.js';
+import { addMemory, getDocumentVersion } from '../services/db.js';
 import type { RetrievedChunk } from '../types.js';
 import type { AgentEvent, AgentMode, DocBlock, EditProposal } from './types.js';
 
@@ -230,7 +231,8 @@ const searchKnowledge: Tool = {
 
     for (const c of chunks) {
       const dup = ctx.sources.some((s) => s.source === c.source && s.chunkIndex === c.chunkIndex);
-      if (!dup) ctx.sources.push(c);
+      // version > 1 说明该来源被重新入库过至少一次，提示用户这段引用可能来自已更新的文档
+      if (!dup) ctx.sources.push({ ...c, stale: getDocumentVersion(c.source) > 1 });
     }
 
     if (chunks.length === 0) {
@@ -251,13 +253,19 @@ const proposeReplace: Tool = {
       name: 'propose_replace',
       description:
         '对某一块提出替换建议。给出 find 时只替换块内该片段（精确字符串匹配，推荐，改动最小）；不给 find 时替换整块正文。' +
-        '这是提案，会在编辑器里以 diff 呈现，由用户 Accept 后才真正生效。一次回复可连续提出多处。',
+        '这是提案，会在编辑器里以 diff 呈现，由用户 Accept 后才真正生效。一次回复可连续提出多处。' +
+        '如果这处改动有明显不同的写法（如更正式 vs 更简洁），可在 variants 里额外给出 1-2 个候选，供用户切换挑选。',
       parameters: {
         type: 'object',
         properties: {
           block_id: { type: 'integer', description: '目标块序号' },
           find: { type: 'string', description: '块内要被替换的原文片段，必须与原文逐字一致；省略则替换整块' },
-          replace: { type: 'string', description: '替换后的新文本（纯文本或 Markdown 行内语法）' },
+          replace: { type: 'string', description: '替换后的新文本（纯文本或 Markdown 行内语法），作为默认候选' },
+          variants: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选，额外的候选写法（最多 2 个），与 replace 风格/长度明显不同，而不是同义改写',
+          },
           reason: { type: 'string', description: '一句话说明为什么这样改，会展示给用户' },
         },
         required: ['block_id', 'replace', 'reason'],
@@ -281,6 +289,10 @@ const proposeReplace: Tool = {
     const original = find ?? block.text;
     if (original === replacement) return fail('新旧内容完全相同，无需修改');
 
+    const variants = Array.isArray(args.variants)
+      ? args.variants.map((v) => asString(v)).filter((v) => v.trim() && v !== replacement).slice(0, 2)
+      : undefined;
+
     const edit: EditProposal = {
       id: nextEditId(ctx),
       kind: 'replace',
@@ -289,6 +301,7 @@ const proposeReplace: Tool = {
       find,
       replacement,
       reason: asString(args.reason, '优化表达'),
+      variants: variants && variants.length > 0 ? variants : undefined,
     };
     ctx.edits.push(edit);
     ctx.emit({ type: 'edit', edit });
@@ -383,7 +396,73 @@ const proposeDelete: Tool = {
   },
 };
 
-const ALL_TOOLS: Tool[] = [readBlocks, findInDocument, searchKnowledge, proposeReplace, proposeInsert, proposeDelete];
+const setPlan: Tool = {
+  mutating: false,
+  definition: {
+    type: 'function',
+    function: {
+      name: 'set_plan',
+      description:
+        '当用户的指令涉及多处/全文范围的改动时（如"全文润色""重写第二到第五章"），先调用本工具给出一份分步计划' +
+        '（3-8 条，每条一句话，覆盖你打算依次处理的范围），再开始逐处 propose_*。简单的单点修改不需要调用。' +
+        '一次任务只在开头调用一次。',
+      parameters: {
+        type: 'object',
+        properties: {
+          items: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '计划步骤列表，按执行顺序排列',
+          },
+        },
+        required: ['items'],
+      },
+    },
+  },
+  handler: (args, ctx) => {
+    const items = Array.isArray(args.items) ? args.items.map((v) => asString(v).trim()).filter(Boolean).slice(0, 12) : [];
+    if (items.length === 0) return fail('items 不能为空');
+    ctx.emit({ type: 'plan', items });
+    return { ok: true, summary: `给出 ${items.length} 步计划`, content: '计划已展示给用户，继续按计划执行。' };
+  },
+};
+
+const rememberPreference: Tool = {
+  mutating: false,
+  definition: {
+    type: 'function',
+    function: {
+      name: 'remember_preference',
+      description:
+        '当用户明确表达了一条会长期适用的偏好或规则时（例如写作风格、术语选用、格式要求），调用本工具记住它。' +
+        '之后每次对话都会把已记住的偏好提醒给你，不必用户重复说明。只记真正长期有效的规则，不要记一次性的指令。',
+      parameters: {
+        type: 'object',
+        properties: {
+          content: { type: 'string', description: '要记住的偏好，用一句陈述句概括（如"术语统一用『用户』而非『客户』"）' },
+        },
+        required: ['content'],
+      },
+    },
+  },
+  handler: (args) => {
+    const content = asString(args.content).trim();
+    if (!content) return fail('content 不能为空');
+    addMemory('agent_note', content);
+    return { ok: true, summary: '已记住偏好', content: '已记住，后续对话会自动带上这条偏好。' };
+  },
+};
+
+const ALL_TOOLS: Tool[] = [
+  readBlocks,
+  findInDocument,
+  searchKnowledge,
+  setPlan,
+  rememberPreference,
+  proposeReplace,
+  proposeInsert,
+  proposeDelete,
+];
 
 /** 按模式暴露工具：ask 模式只读，agent 模式可提出编辑 */
 export function toolsForMode(mode: AgentMode): ToolDefinition[] {

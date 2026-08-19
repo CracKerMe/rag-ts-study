@@ -18,6 +18,8 @@ export interface RetrievedChunk {
   distance?: number;
   /** 混合检索的融合得分，越大越相关（hybrid 检索时返回） */
   score?: number;
+  /** 该来源自本条被首次引用后是否已被重新入库（新版本内容可能已不同） */
+  stale?: boolean;
 }
 
 export interface PdfParseResult {

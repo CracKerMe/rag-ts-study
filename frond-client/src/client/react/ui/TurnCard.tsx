@@ -139,6 +139,17 @@ export function TurnCard({
     <div className="msg agent flex flex-col gap-[9px] animate-[rise_0.26s_cubic-bezier(0.2,0.8,0.3,1)_both]">
       <StatusLine turn={turn} now={now} />
 
+      {turn.plan.length > 0 && (
+        <ol className="plan-list flex flex-col gap-1 rounded-[9px] border border-ed-border bg-ed-panel-soft px-3 py-2 text-[12px] text-ed-text-secondary">
+          {turn.plan.map((item, i) => (
+            <li key={i} className="flex gap-1.5">
+              <span className="flex-none font-bold text-ed-text-faint">{i + 1}.</span>
+              <span>{item}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+
       {hasTrace && (
         <details open={turn.traceOpen} className="trace-box overflow-hidden rounded-[9px] border border-ed-border bg-ed-panel-soft">
           <summary
@@ -180,6 +191,7 @@ export function TurnCard({
               <div key={i} className="mt-1.5 rounded-lg border border-ed-border bg-ed-panel-soft px-[9px] py-[7px]">
                 <div className="mb-[3px] text-[10.5px] text-ed-text-faint">
                   [{i + 1}] {s.source} · 块 {s.chunkIndex} · {metric}
+                  {s.stale && <span className="ml-1.5 rounded-full bg-ed-warn-bg px-1.5 py-px font-bold text-ed-warn">来源已更新</span>}
                 </div>
                 <div className="break-words leading-[1.55]">{clip(s.text, 160)}</div>
               </div>

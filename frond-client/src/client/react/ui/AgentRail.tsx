@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import type { AgentMode } from '../../agent/protocol.js';
 import type { AgentSession } from '../hooks/useAgentSession.js';
+import { MemoryPanel } from './MemoryPanel.js';
 import { SourcesPanel, type SourcesPanelHandle } from './SourcesPanel.js';
 import { TurnCard } from './TurnCard.js';
 
@@ -37,7 +38,7 @@ export const AgentRail = forwardRef<
   { session, now, busy, mode, onModeChange, contextChips, onSubmit, onStop, onBeforeClear, onEditAction, onEditHover, onSourcesChange, onPreviewSource, inputRef },
   sourcesRef,
 ) {
-  const [tab, setTab] = useState<'chat' | 'sources'>('chat');
+  const [tab, setTab] = useState<'chat' | 'sources' | 'memory'>('chat');
   const [text, setText] = useState('');
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -74,7 +75,7 @@ export const AgentRail = forwardRef<
           清空
         </button>
         <div role="tablist" className="inline-flex gap-0.5">
-          {(['chat', 'sources'] as const).map((t) => (
+          {(['chat', 'sources', 'memory'] as const).map((t) => (
             <button
               key={t}
               role="tab"
@@ -85,7 +86,7 @@ export const AgentRail = forwardRef<
                 if (t === 'sources') onSourcesChange();
               }}
             >
-              {t === 'chat' ? '对话' : '来源'}
+              {t === 'chat' ? '对话' : t === 'sources' ? '来源' : '记忆'}
             </button>
           ))}
         </div>
@@ -110,6 +111,8 @@ export const AgentRail = forwardRef<
       <div className={tab === 'sources' ? 'flex flex-1 flex-col overflow-hidden' : 'hidden'}>
         <SourcesPanel ref={sourcesRef} onChange={onSourcesChange} onPreview={onPreviewSource} />
       </div>
+
+      {tab === 'memory' && <MemoryPanel />}
 
       {tab === 'chat' && (
         <>

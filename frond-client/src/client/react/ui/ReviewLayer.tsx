@@ -2,7 +2,7 @@ import type { Editor } from '@tiptap/core';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { listSuggestions, suggestionAt, type Suggestion } from '../../editor/ai-suggestion.js';
 import { MOD, esc } from '../../lib/dom.js';
-import { confirmDialog } from './ConfirmHost.js';
+import { confirmDialog, promptDialog } from './ConfirmHost.js';
 import { toast } from './ToastHost.js';
 
 const KIND_LABEL: Record<Suggestion['kind'], string> = { replace: '修改', insert: '新增', delete: '删除' };
@@ -35,7 +35,7 @@ export const ReviewLayer = forwardRef<
     revision: number;
     bounds: () => DOMRect;
     onItemsChange: (items: Suggestion[]) => void;
-    onDecision: (suggestionId: string, state: 'accepted' | 'rejected') => void;
+    onDecision: (suggestionId: string, state: 'accepted' | 'rejected', reason?: string) => void;
   }
 >(function ReviewLayer({ editor, revision, bounds, onItemsChange, onDecision }, ref) {
   const [cursor, setCursor] = useState(0);
@@ -133,13 +133,28 @@ export const ReviewLayer = forwardRef<
     toast(remaining('已采纳', itemsRef.current.length - 1), 'ok');
   }
 
-  function reject(): void {
+  async function reject(): Promise<void> {
     if (!activeId) return;
     const id = activeId;
+    // 拒绝理由是可选的纠偏信号：填了会被记成长期偏好，喂给 Agent 下一轮对话，
+    // 避免用户每次都要重新解释同一个问题；留空不影响正常拒绝流程。
+    const reason = await promptDialog({
+      title: '拒绝这处修改',
+      body: '可以留下一句原因，帮 Agent 下次改进（留空则直接拒绝）。',
+      placeholder: '例如：这个术语不对 / 太啰嗦了',
+      okLabel: '确认拒绝',
+      allowEmpty: true,
+    });
+    if (reason === null) return; // 用户取消了整个操作
     editor.commands.rejectSuggestion(id);
-    onDecision(id, 'rejected');
+    onDecision(id, 'rejected', reason.trim() || undefined);
     hide();
     toast(remaining('已拒绝，原文保留', itemsRef.current.length - 1), 'ok');
+  }
+
+  function cycleVariant(): void {
+    if (!activeId) return;
+    editor.commands.cycleSuggestionVariant(activeId);
   }
 
   async function acceptAll(): Promise<void> {
@@ -200,8 +215,9 @@ export const ReviewLayer = forwardRef<
       },
       rejectFocusedOrJump: () => {
         if (!activeId) return focusIndex(cursor);
-        reject();
-        if (itemsRef.current.length > 1) focusIndex(cursor);
+        void reject().then(() => {
+          if (itemsRef.current.length > 1) focusIndex(cursor);
+        });
       },
       rejectAll,
     }),
@@ -269,8 +285,18 @@ export const ReviewLayer = forwardRef<
                     : `${esc(String(active.original.length))} → ${esc(String(active.replacement.length))} 字`,
             }}
           />
+          {active.variantsHtml && active.variantsHtml.length > 1 && (
+            <button
+              type="button"
+              className="flex-none rounded-lg px-[9px] py-1.5 text-[12.5px] font-bold text-ed-text-secondary transition-colors hover:bg-ed-panel-sunk hover:text-ed-text"
+              title={`换一种写法（${(active.variantIndex ?? 0) + 1}/${active.variantsHtml.length}）`}
+              onClick={cycleVariant}
+            >
+              ⟲ 换一种
+            </button>
+          )}
           <span className="mx-[3px] h-4 w-px flex-none bg-ed-border" />
-          <button type="button" className="rounded-lg px-[11px] py-1.5 text-[12.5px] font-bold text-ed-text transition-colors hover:bg-ed-danger-bg hover:text-ed-danger" title="拒绝（恢复原文）" onClick={reject}>
+          <button type="button" className="rounded-lg px-[11px] py-1.5 text-[12.5px] font-bold text-ed-text transition-colors hover:bg-ed-danger-bg hover:text-ed-danger" title="拒绝（恢复原文）" onClick={() => void reject()}>
             ✕ 拒绝
           </button>
           <button type="button" className="rounded-lg bg-ed-success px-[11px] py-1.5 text-[12.5px] font-bold text-white transition-colors hover:bg-[#12805d]" title="采纳（采用新文）" onClick={accept}>

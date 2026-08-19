@@ -1,2 +1,4 @@
 packages:
   - frond-client
+allowBuilds:
+  better-sqlite3: false
