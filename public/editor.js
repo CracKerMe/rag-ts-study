@@ -30739,15 +30739,20 @@ img.ProseMirror-separator {
   var rawRefreshToolbar = bindToolbar(
     $("#toolbar"),
     editor,
-    buildCommandMap(editor, { setLink: () => void setLink(editor), insertImage: () => void insertImage(editor) })
+    buildCommandMap(editor, {
+      setLink: () => void setLink(editor),
+      insertImage: () => void insertImage(editor)
+    })
   );
   function refreshToolbar() {
     rawRefreshToolbar();
     refreshDropdowns($("#toolbar"));
     const inTable = editor.isActive("table");
-    $$('#toolbar-table, [data-sep="table"]', $("#toolbar")).forEach((el2) => {
-      el2.hidden = !inTable;
-    });
+    $$('#toolbar-table, [data-sep="table"]', $("#toolbar")).forEach(
+      (el2) => {
+        el2.hidden = !inTable;
+      }
+    );
   }
   initDropdowns($("#toolbar"));
   var review = new ReviewLayer(editor, editorBounds);
@@ -30776,17 +30781,24 @@ img.ProseMirror-separator {
     } catch {
     }
   }
-  completeToggle.addEventListener("click", () => setAutocomplete(!completion.isEnabled));
+  completeToggle.addEventListener(
+    "click",
+    () => setAutocomplete(!completion.isEnabled)
+  );
   var proposalToSuggestion = /* @__PURE__ */ new Map();
   var suggestionToProposal = /* @__PURE__ */ new Map();
   function setDocHighlight(suggestionId, on2) {
-    editorEl.querySelectorAll(`[data-suggestion-id="${CSS.escape(suggestionId)}"]`).forEach((node) => {
+    editorEl.querySelectorAll(
+      `[data-suggestion-id="${CSS.escape(suggestionId)}"]`
+    ).forEach((node) => {
       node.classList.toggle("linked", on2);
     });
   }
   var hoveredSuggestionId = null;
   editorEl.addEventListener("mouseover", (e) => {
-    const target = e.target.closest?.("[data-suggestion-id]");
+    const target = e.target.closest?.(
+      "[data-suggestion-id]"
+    );
     const id = target?.dataset.suggestionId ?? null;
     if (id === hoveredSuggestionId) return;
     if (hoveredSuggestionId) {
@@ -30837,7 +30849,10 @@ img.ProseMirror-separator {
       }
       if (action === "accept") editor.commands.acceptSuggestion(suggestionId);
       else editor.commands.rejectSuggestion(suggestionId);
-      panel.setEditState(proposalId, action === "accept" ? "accepted" : "rejected");
+      panel.setEditState(
+        proposalId,
+        action === "accept" ? "accepted" : "rejected"
+      );
       review.refresh();
     }
   });
@@ -30850,7 +30865,14 @@ img.ProseMirror-separator {
   var addSourceModal = new AddSourceModal({
     onAdd: (sources) => sourcesPanel.addSources(sources)
   });
-  $("#sources-add").addEventListener("click", () => addSourceModal.show(sourcesPanel.enabledSourceNames()));
+  $("#sources-add").addEventListener(
+    "click",
+    () => addSourceModal.show(sourcesPanel.enabledSourceNames())
+  );
+  $("#sources-add-top").addEventListener(
+    "click",
+    () => addSourceModal.show(sourcesPanel.enabledSourceNames())
+  );
   var railSubhead = $("#rail-subhead");
   var sourcesSection = $("#sources-panel");
   var agentThread = $("#agent-thread");
@@ -30869,7 +30891,10 @@ img.ProseMirror-separator {
     if (!showChat) void sourcesPanel.refresh();
   }
   document.querySelectorAll("#rail-tabs button[data-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => setRailTab(btn.dataset.tab));
+    btn.addEventListener(
+      "click",
+      () => setRailTab(btn.dataset.tab)
+    );
   });
   var agentRunning = false;
   var abortCurrent = null;
@@ -30898,14 +30923,27 @@ img.ProseMirror-separator {
     bubble.hide();
     completion.cancel();
     editor.commands.clearCompletion();
-    panel.addUserMessage(message, selection ? `\u9009\u533A \xB7 ${selection.text.trim().length} \u5B57` : `\u6574\u7BC7\u6587\u6863 \xB7 ${blocks.length} \u5757`);
+    panel.addUserMessage(
+      message,
+      selection ? `\u9009\u533A \xB7 ${selection.text.trim().length} \u5B57` : `\u6574\u7BC7\u6587\u6863 \xB7 ${blocks.length} \u5757`
+    );
     const turn = panel.startTurn();
     agentRunning = true;
     panel.setBusy(true);
-    setStatus("running", mode === "ask" ? "Agent \u6B63\u5728\u9605\u8BFB\u6587\u6863" : "Agent \u6B63\u5728\u5904\u7406");
+    setStatus(
+      "running",
+      mode === "ask" ? "Agent \u6B63\u5728\u9605\u8BFB\u6587\u6863" : "Agent \u6B63\u5728\u5904\u7406"
+    );
     let appliedEdits = 0;
     const { done, abort } = streamAgent(
-      { message, mode, blocks, selection, history: panel.history.slice(-6), enabledSources: sourcesPanel.getEnabledSources() },
+      {
+        message,
+        mode,
+        blocks,
+        selection,
+        history: panel.history.slice(-6),
+        enabledSources: sourcesPanel.getEnabledSources()
+      },
       { onEvent: (event) => handleEvent(event, turn, () => appliedEdits += 1) }
     );
     abortCurrent = abort;
@@ -31000,12 +31038,18 @@ img.ProseMirror-separator {
   function syncContextChips() {
     const sel = selectionInfo(editor);
     const pending = listSuggestions(editor).length;
-    const chips = [{ label: sel ? `\u9009\u533A ${sel.text.trim().length} \u5B57` : `\u6574\u7BC7\u6587\u6863 ${editor.state.doc.childCount} \u5757` }];
+    const chips = [
+      {
+        label: sel ? `\u9009\u533A ${sel.text.trim().length} \u5B57` : `\u6574\u7BC7\u6587\u6863 ${editor.state.doc.childCount} \u5757`
+      }
+    ];
     if (pending > 0) chips.push({ label: `${pending} \u5904\u5F85\u5BA1\u9605` });
     const sources = sourcesPanel.summary();
     if (!sources) chips.push({ label: "\u26A0 \u77E5\u8BC6\u5E93\u4E3A\u7A7A", warn: true });
-    else if (sources.enabled === 0) chips.push({ label: "\u26A0 \u65E0\u5DF2\u542F\u7528\u6765\u6E90", warn: true });
-    else if (sources.enabled < sources.total) chips.push({ label: `${sources.enabled}/${sources.total} \u6765\u6E90\u5DF2\u542F\u7528` });
+    else if (sources.enabled === 0)
+      chips.push({ label: "\u26A0 \u65E0\u5DF2\u542F\u7528\u6765\u6E90", warn: true });
+    else if (sources.enabled < sources.total)
+      chips.push({ label: `${sources.enabled}/${sources.total} \u6765\u6E90\u5DF2\u542F\u7528` });
     panel.setContext(chips);
   }
   async function confirmDiscardSuggestions() {
@@ -31101,7 +31145,8 @@ img.ProseMirror-separator {
     if (e.key !== "/") return;
     const { $from, empty: empty2 } = editor.state.selection;
     if (!empty2) return;
-    if ($from.parent.type.name !== "paragraph" || $from.parent.textContent.length > 0) return;
+    if ($from.parent.type.name !== "paragraph" || $from.parent.textContent.length > 0)
+      return;
     e.preventDefault();
     openPalette();
   });
