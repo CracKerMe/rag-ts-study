@@ -12,6 +12,14 @@ import { toast } from '@/components/overlays/ToastHost';
 export interface AgentRunnerHooks {
   /** 这一轮要带上哪些知识库来源；undefined 表示不过滤 */
   enabledSources: () => string[] | undefined;
+  /** 这一轮使用的 Agent 预设 id；undefined 表示用项目默认预设 */
+  presetId?: () => string | undefined;
+  /**
+   * 是否把服务端返回的 session id 存进 localStorage 并在刷新后拉历史接回对话。
+   * 沙盒预览模式必须关闭——否则会跟正式会话共用同一个 projectId 命名空间，互相覆盖。
+   * 缺省 true（正式编辑器的行为不变）。
+   */
+  persistSession?: boolean;
   /** 开跑前的清场：收起选区浮窗、取消未采纳的续写 */
   onBeforeRun: () => void;
   /** 一轮结束（成功、失败、中断都算）后刷新派生 UI */
@@ -25,7 +33,7 @@ export interface AgentRunner {
   now: number;
   /** 同步可读的「正在跑」标记，供事件回调与快捷键判断（state 在闭包里会过期） */
   runningRef: React.RefObject<boolean>;
-  run: (message: string, mode: AgentMode) => void;
+  run: (message: string, mode: AgentMode, opts?: { sandbox?: boolean }) => void;
   stop: () => void;
 }
 
@@ -64,6 +72,7 @@ export function useAgentRunner(
 
   // 刷新页面后接回上一次的对话：本地只存了会话 id，正文历史在服务端 sqlite 里
   useEffect(() => {
+    if (hooksRef.current.persistSession === false) return;
     const stored = loadSessionId(projectId);
     if (!stored) return;
     sessionIdRef.current = stored;
@@ -83,8 +92,14 @@ export function useAgentRunner(
         case 'session':
           if (sessionIdRef.current !== event.sessionId) {
             sessionIdRef.current = event.sessionId;
-            saveSessionId(projectId, event.sessionId);
+            if (hooksRef.current.persistSession !== false) saveSessionId(projectId, event.sessionId);
           }
+          break;
+        case 'meta':
+          s.dispatchMeta(turnId, event.presetName, event.model);
+          break;
+        case 'usage':
+          s.dispatchUsage(turnId, event.promptTokens, event.completionTokens, event.totalTokens);
           break;
         case 'plan':
           s.dispatchPlan(turnId, event.items);
@@ -99,7 +114,7 @@ export function useAgentRunner(
           s.dispatchToolCall(turnId, event.id, event.name, event.args);
           break;
         case 'tool_result':
-          s.dispatchToolResult(turnId, event.id, event.name, event.ok, event.summary);
+          s.dispatchToolResult(turnId, event.id, event.name, event.ok, event.summary, event.content, event.durationMs);
           break;
         case 'delta':
           s.dispatchAnswerDelta(turnId, event.content);
@@ -125,7 +140,7 @@ export function useAgentRunner(
   );
 
   const run = useCallback(
-    (message: string, mode: AgentMode): void => {
+    (message: string, mode: AgentMode, opts?: { sandbox?: boolean }): void => {
       if (!editor) return;
       if (runningRef.current) {
         toast('Agent 正在执行，请先等待或点击停止', 'err');
@@ -160,6 +175,8 @@ export function useAgentRunner(
           history: s.history.slice(-6),
           enabledSources: hooksRef.current.enabledSources(),
           sessionId: sessionIdRef.current ?? undefined,
+          presetId: hooksRef.current.presetId?.(),
+          sandbox: opts?.sandbox,
         },
         { onEvent: (event) => handleEvent(event, turnId, () => (appliedEdits += 1)) },
       );

@@ -257,7 +257,7 @@ export function AddSourceModal({
                     return (
                       <label
                         key={hit.source}
-                        className={`hit-row flex cursor-pointer items-start gap-2.5 rounded-[10px] border border-ed-border px-[11px] py-2.5 transition-colors hover:border-ed-border-strong ${already ? "bg-ed-panel-soft" : "bg-ed-panel"}`}
+                        className={`hit-row flex cursor-pointer items-start gap-2.5 rounded-[9px] border border-ed-border px-[11px] py-2.5 transition-colors hover:border-ed-border-strong ${already ? "bg-ed-panel-soft" : "bg-ed-panel"}`}
                       >
                         <Checkbox
                           className="mt-0.5"
@@ -354,7 +354,7 @@ export function AddSourceModal({
                   return (
                     <div
                       key={item.key}
-                      className={`file-row flex items-center gap-2.5 rounded-[10px] border bg-ed-panel px-2.5 py-[9px] ${item.state === "error" ? "border-ed-danger" : "border-ed-border"}`}
+                      className={`file-row flex items-center gap-2.5 rounded-[9px] border bg-ed-panel px-2.5 py-[9px] ${item.state === "error" ? "border-ed-danger" : "border-ed-border"}`}
                     >
                       <Checkbox
                         checked={item.checked}

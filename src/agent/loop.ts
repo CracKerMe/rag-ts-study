@@ -1,9 +1,9 @@
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { streamChatWithTools, type ChatMessage } from '../services/llm.js';
-import { recentMemories } from '../services/db.js';
-import { executeTool, toolsForMode, type ToolContext } from './tools.js';
-import type { AgentEvent, AgentRequest, DocBlock } from './types.js';
+import { getAgentPreset, getDefaultAgentPreset, recentMemories } from '../services/db.js';
+import { executeTool, toolsForRequest, type ToolContext } from './tools.js';
+import type { AgentEvent, AgentPreset, AgentRequest, DocBlock } from './types.js';
 
 /** 大纲里每块最多展示的字符数——大纲只负责"让 Agent 知道去哪儿读"，正文靠 read_blocks 拉取 */
 const OUTLINE_PREVIEW = 90;
@@ -22,8 +22,24 @@ function outline(blocks: DocBlock[]): string {
   return lines.join('\n');
 }
 
-function systemPrompt(req: AgentRequest): string {
+/**
+ * 人设/规则文本：预设自定义了 systemPrompt 时整段替换为预设内容，否则用内置默认文案。
+ * 仍按 mode 区分只读/可编辑的措辞——预设只负责"风格/侧重"，不负责"能不能改文档"这条硬规则。
+ */
+function personaAndRules(req: AgentRequest, preset: AgentPreset): string {
   const editable = req.mode === 'agent';
+
+  if (preset.systemPrompt) {
+    const parts = [preset.systemPrompt];
+    parts.push(
+      '',
+      editable
+        ? '（提醒：修改文档只能通过 propose_* 工具产出待 Accept 的提案，不能直接改文档。）'
+        : '（提醒：当前是只读问答模式，不要承诺修改文档；如果用户想改，提示他切换到 Agent 模式。）',
+    );
+    return parts.join('\n');
+  }
+
   const parts: string[] = [
     '你是 Agent Editor —— 一个直接在用户富文本编辑器里工作的文档协作 Agent。',
     '',
@@ -54,11 +70,14 @@ function systemPrompt(req: AgentRequest): string {
       ? '- 最后一条消息用 2–5 句话总结你提了哪些改动、依据是什么，不要重复贴出全文。'
       : '- 最后给出结论，并标注引用了哪些资料。',
     '- 不要输出块序号之外的坐标（如行号、字符偏移）。',
-    '',
-    '## 当前文档大纲',
-    `共 ${req.blocks.length} 块：`,
-    outline(req.blocks),
   );
+
+  return parts.join('\n');
+}
+
+/** 结构化上下文（大纲/记忆/选区）：机制性依赖，恒定拼接，不受预设自定义提示词影响 */
+function structuralContext(req: AgentRequest): string {
+  const parts: string[] = ['## 当前文档大纲', `共 ${req.blocks.length} 块：`, outline(req.blocks)];
 
   const memories = recentMemories();
   if (memories.length > 0) {
@@ -84,6 +103,34 @@ function systemPrompt(req: AgentRequest): string {
   return parts.join('\n');
 }
 
+function systemPrompt(req: AgentRequest, preset: AgentPreset): string {
+  return [personaAndRules(req, preset), '', structuralContext(req)].join('\n');
+}
+
+/** 解析本次请求实际使用的预设：显式指定 -> 项目默认 -> 内置硬编码兜底（预设查询失败/项目无预设时不应中断 Agent） */
+function resolvePreset(req: AgentRequest): AgentPreset {
+  try {
+    const explicit = req.presetId ? getAgentPreset(req.presetId) : undefined;
+    if (explicit && explicit.projectId === req.projectId) return explicit;
+    return getDefaultAgentPreset(req.projectId);
+  } catch (err) {
+    logger.error(`[agent] 预设解析失败，回退到内置默认行为: ${err instanceof Error ? err.message : String(err)}`);
+    return {
+      id: 'builtin',
+      projectId: req.projectId,
+      name: '默认',
+      systemPrompt: null,
+      tools: null,
+      model: null,
+      temperature: null,
+      maxTokens: null,
+      isDefault: true,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+  }
+}
+
 export interface AgentRunResult {
   steps: number;
   edits: number;
@@ -102,9 +149,11 @@ export async function runAgent(
   signal?: AbortSignal,
 ): Promise<AgentRunResult> {
   const { maxSteps } = config.agent;
-  const tools = toolsForMode(req.mode);
+  const preset = resolvePreset(req);
+  const tools = toolsForRequest(req.mode, preset.tools);
+  emit({ type: 'meta', presetId: preset.id, presetName: preset.name, model: preset.model || config.llm.model });
 
-  const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(req) }];
+  const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(req, preset) }];
   for (const turn of (req.history ?? []).slice(-6)) {
     if (turn.content.trim()) messages.push({ role: turn.role, content: turn.content });
   }
@@ -122,6 +171,7 @@ export async function runAgent(
 
   let answer = '';
   let step = 0;
+  let totalTokens = 0;
 
   while (step < maxSteps) {
     if (signal?.aborted) break;
@@ -134,12 +184,19 @@ export async function runAgent(
     let buffered = '';
     const result = await streamChatWithTools(messages, tools, {
       signal,
+      model: preset.model,
+      temperature: preset.temperature,
+      maxTokens: preset.maxTokens,
       onReasoning: (t) => emit({ type: 'thinking', content: t }),
       onToken: (t) => {
         buffered += t;
         emit({ type: 'thinking', content: t });
       },
     });
+    if (result.usage) {
+      totalTokens += result.usage.totalTokens;
+      emit({ type: 'usage', step, promptTokens: result.usage.promptTokens, completionTokens: result.usage.completionTokens, totalTokens: result.usage.totalTokens });
+    }
 
     if (result.toolCalls.length === 0) {
       answer = result.content || buffered;
@@ -167,8 +224,17 @@ export async function runAgent(
       }
       emit({ type: 'tool_call', id: call.id, name: call.name, args });
 
-      const outcome = await executeTool(call.name, call.arguments, ctx);
-      emit({ type: 'tool_result', id: call.id, name: call.name, ok: outcome.ok, summary: outcome.summary });
+      const startedAt = Date.now();
+      const outcome = await executeTool(call.name, call.arguments, ctx, req.mode, preset.tools);
+      emit({
+        type: 'tool_result',
+        id: call.id,
+        name: call.name,
+        ok: outcome.ok,
+        summary: outcome.summary,
+        content: outcome.content.slice(0, 20000),
+        durationMs: Date.now() - startedAt,
+      });
 
       messages.push({
         role: 'tool',
@@ -185,8 +251,8 @@ export async function runAgent(
   }
 
   if (ctx.sources.length > 0) emit({ type: 'sources', sources: ctx.sources });
-  logger.info(`[agent] mode=${req.mode} steps=${step} edits=${ctx.edits.length} sources=${ctx.sources.length}`);
-  emit({ type: 'done', steps: step, edits: ctx.edits.length });
+  logger.info(`[agent] mode=${req.mode} preset=${preset.name} steps=${step} edits=${ctx.edits.length} sources=${ctx.sources.length} tokens=${totalTokens}`);
+  emit({ type: 'done', steps: step, edits: ctx.edits.length, totalTokens: totalTokens || undefined });
 
   return { steps: step, edits: ctx.edits.length, answer };
 }

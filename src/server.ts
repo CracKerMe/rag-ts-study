@@ -10,6 +10,7 @@ import { ingestText } from './ingest.js';
 import { answerQuestion, improveText, searchSources } from './rag.js';
 import { completeInline } from './complete.js';
 import { runAgent } from './agent/loop.js';
+import { TOOL_CATALOG } from './agent/tools.js';
 import type { AgentEvent, AgentMode, AgentRequest, AgentTurn, DocBlock, EditProposal } from './agent/types.js';
 import { config } from './config.js';
 import { deleteByProject, deleteBySource, ensureSchema, listChunksBySource, listSources, waitForReady } from './services/weaviate.js';
@@ -17,23 +18,37 @@ import { isSupported, parseDocument } from './services/document.js';
 import {
   addMemory,
   appendMessage,
+  createAgentPreset,
+  createCustomAction,
   createProject,
   createSession,
   decideProposal,
+  deleteAgentPreset,
+  deleteCustomAction,
   deleteDocument,
   deleteMemory,
   deleteProject,
   deleteSession,
+  getAgentPreset,
   getProject,
+  getProposalStats,
+  getProposalStatsByDay,
+  getProposalStatsByPreset,
   getSession,
   initDb,
+  listAgentPresets,
   listAllMemories,
+  listCustomActions,
   listDocuments,
   listMessages,
   listProjects,
+  listProposals,
+  listRejectReasons,
   listSessions,
   maybeRenameSession,
   saveProposal,
+  updateAgentPreset,
+  updateCustomAction,
 } from './services/db.js';
 
 const app = express();
@@ -307,6 +322,156 @@ app.delete('/api/projects/:projectId/sessions/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Agent 预设：按项目定制系统提示词 / 工具开关 / 模型参数 ----------
+
+app.get('/api/agent-tools/catalog', (_req, res) => {
+  res.json({ ok: true, tools: TOOL_CATALOG });
+});
+
+app.get('/api/projects/:projectId/agent-presets', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  res.json({ ok: true, presets: listAgentPresets(projectId) });
+});
+
+app.post('/api/projects/:projectId/agent-presets', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const name = String(req.body?.name ?? '').trim();
+  if (!name) {
+    res.status(400).json({ error: '缺少 name 字段' });
+    return;
+  }
+  const preset = createAgentPreset(randomUUID(), projectId, {
+    name,
+    systemPrompt: typeof req.body?.systemPrompt === 'string' ? req.body.systemPrompt : null,
+    tools: Array.isArray(req.body?.tools) ? req.body.tools.map(String) : null,
+    model: typeof req.body?.model === 'string' ? req.body.model : null,
+    temperature: typeof req.body?.temperature === 'number' ? req.body.temperature : null,
+    maxTokens: typeof req.body?.maxTokens === 'number' ? req.body.maxTokens : null,
+  });
+  res.json({ ok: true, preset });
+});
+
+app.patch('/api/projects/:projectId/agent-presets/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const existing = getAgentPreset(req.params.id);
+  if (!existing || existing.projectId !== projectId) {
+    res.status(404).json({ error: '预设不存在' });
+    return;
+  }
+  const patch: Parameters<typeof updateAgentPreset>[1] = {};
+  if (typeof req.body?.name === 'string') patch.name = req.body.name;
+  if ('systemPrompt' in (req.body ?? {})) patch.systemPrompt = typeof req.body.systemPrompt === 'string' ? req.body.systemPrompt : null;
+  if ('tools' in (req.body ?? {})) patch.tools = Array.isArray(req.body.tools) ? req.body.tools.map(String) : null;
+  if ('model' in (req.body ?? {})) patch.model = typeof req.body.model === 'string' ? req.body.model : null;
+  if ('temperature' in (req.body ?? {})) patch.temperature = typeof req.body.temperature === 'number' ? req.body.temperature : null;
+  if ('maxTokens' in (req.body ?? {})) patch.maxTokens = typeof req.body.maxTokens === 'number' ? req.body.maxTokens : null;
+  const preset = updateAgentPreset(req.params.id, patch);
+  res.json({ ok: true, preset });
+});
+
+app.delete('/api/projects/:projectId/agent-presets/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const existing = getAgentPreset(req.params.id);
+  if (!existing || existing.projectId !== projectId) {
+    res.status(404).json({ error: '预设不存在' });
+    return;
+  }
+  const result = deleteAgentPreset(req.params.id);
+  if (!result.ok) {
+    res.status(409).json({ error: result.error });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+// ---------- 项目级自定义选区快捷指令 ----------
+
+app.get('/api/projects/:projectId/custom-actions', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  res.json({ ok: true, actions: listCustomActions(projectId) });
+});
+
+app.post('/api/projects/:projectId/custom-actions', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const label = String(req.body?.label ?? '').trim();
+  const prompt = String(req.body?.prompt ?? '').trim();
+  if (!label || !prompt) {
+    res.status(400).json({ error: '缺少 label 或 prompt 字段' });
+    return;
+  }
+  const action = createCustomAction(randomUUID(), projectId, {
+    label,
+    prompt,
+    needsSelection: req.body?.needsSelection !== false,
+    sortOrder: typeof req.body?.sortOrder === 'number' ? req.body.sortOrder : 0,
+  });
+  res.json({ ok: true, action });
+});
+
+app.patch('/api/projects/:projectId/custom-actions/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const existing = listCustomActions(projectId).find((a) => a.id === req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: '自定义指令不存在' });
+    return;
+  }
+  updateCustomAction(req.params.id, {
+    label: typeof req.body?.label === 'string' ? req.body.label : undefined,
+    prompt: typeof req.body?.prompt === 'string' ? req.body.prompt : undefined,
+    needsSelection: typeof req.body?.needsSelection === 'boolean' ? req.body.needsSelection : undefined,
+    sortOrder: typeof req.body?.sortOrder === 'number' ? req.body.sortOrder : undefined,
+  });
+  res.json({ ok: true });
+});
+
+app.delete('/api/projects/:projectId/custom-actions/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const existing = listCustomActions(projectId).find((a) => a.id === req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: '自定义指令不存在' });
+    return;
+  }
+  deleteCustomAction(req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- Accept/Reject 统计 与 编辑历史（均只统计正式会话，排除沙盒预览） ----------
+
+function parseSince(raw: unknown): number | undefined {
+  const s = String(raw ?? '').trim();
+  const match = /^(\d+)d$/.exec(s);
+  if (!match) return undefined;
+  return Date.now() - Number(match[1]) * 24 * 60 * 60 * 1000;
+}
+
+app.get('/api/projects/:projectId/stats/proposals', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const sinceMs = parseSince(req.query.since);
+  res.json({
+    ok: true,
+    overall: getProposalStats(projectId, sinceMs),
+    byPreset: getProposalStatsByPreset(projectId, sinceMs),
+    byDay: getProposalStatsByDay(projectId, sinceMs),
+    rejectReasons: listRejectReasons(projectId, 30),
+  });
+});
+
+app.get('/api/projects/:projectId/proposals', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+  res.json({ ok: true, proposals: listProposals(projectId, limit) });
+});
+
 // 用户在审阅层 Accept/Reject 一处提案后回调：Reject 附带的理由会作为长期记忆注入后续对话，
 // 让 Agent 下次别再犯同样的问题，而不是每次都要用户重新解释一遍。
 app.post('/proposals/:id/decision', (req, res) => {
@@ -498,13 +663,17 @@ app.post('/api/projects/:projectId/agent', async (req, res) => {
         : null,
     history: normalizeHistory(req.body?.history),
     enabledSources: normalizeEnabledSources(req.body?.enabledSources),
+    presetId: typeof req.body?.presetId === 'string' && req.body.presetId.trim() ? req.body.presetId.trim() : undefined,
+    sandbox: req.body?.sandbox === true,
   };
 
   const requestedSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
   const existing = requestedSessionId ? getSession(requestedSessionId) : undefined;
   // 请求的 session id 若已存在但属于别的项目（例如前端命名空间失效），绝不能复用它的 id 建新会话，否则会与已有主键冲突
   const session =
-    existing && existing.projectId === projectId ? existing : createSession(existing ? randomUUID() : requestedSessionId || randomUUID(), projectId);
+    existing && existing.projectId === projectId
+      ? existing
+      : createSession(existing ? randomUUID() : requestedSessionId || randomUUID(), projectId, undefined, payload.sandbox);
   const turnId = randomUUID();
   appendMessage(session.id, 'user', payload.message, turnId);
   maybeRenameSession(session.id, payload.message);
@@ -517,13 +686,15 @@ app.post('/api/projects/:projectId/agent', async (req, res) => {
   const send = setupSSE(res);
   send({ type: 'session', sessionId: session.id } satisfies AgentEvent);
   const edits: EditProposal[] = [];
+  let presetId: string | undefined;
   try {
     const result = await runAgent(
       payload,
       (event) => {
+        if (event.type === 'meta') presetId = event.presetId;
         if (event.type === 'edit') {
           edits.push(event.edit);
-          saveProposal(session.id, turnId, event.edit);
+          saveProposal(session.id, turnId, event.edit, presetId);
         }
         send(event);
       },

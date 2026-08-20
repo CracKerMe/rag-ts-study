@@ -37,12 +37,23 @@ export interface StreamOptions {
    */
   onReasoning?: (token: string) => void;
   signal?: AbortSignal;
+  /** 覆盖 config.llm.* 里的对应字段；缺省沿用全局配置。供 Agent 预设按项目定制模型/参数使用 */
+  model?: string | null;
+  temperature?: number | null;
+  maxTokens?: number | null;
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
 }
 
 export interface ToolStreamResult {
   content: string;
   toolCalls: ToolCall[];
   finishReason: string;
+  usage?: TokenUsage;
 }
 
 function endpoint(): { url: string; headers: Record<string, string> } {
@@ -110,13 +121,16 @@ export async function streamChatWithTools(
   opts: StreamOptions = {},
 ): Promise<ToolStreamResult> {
   const { url, headers } = endpoint();
-  const { model, temperature, maxTokens } = config.llm;
+  const model = opts.model || config.llm.model;
+  const temperature = opts.temperature ?? config.llm.temperature;
+  const maxTokens = opts.maxTokens ?? config.llm.maxTokens;
   const body: Record<string, unknown> = {
     model,
     messages,
     stream: true,
     temperature,
     max_tokens: maxTokens,
+    stream_options: { include_usage: true },
   };
   if (tools.length > 0) {
     body.tools = tools;
@@ -128,14 +142,26 @@ export async function streamChatWithTools(
 
   let content = '';
   let finishReason = '';
+  let usage: TokenUsage | undefined;
   const partials = new Map<number, { id: string; name: string; args: string }>();
 
   for await (const data of readSSE(res)) {
-    let json: { choices?: Array<{ delta?: DeltaPayload; finish_reason?: string | null }> };
+    let json: {
+      choices?: Array<{ delta?: DeltaPayload; finish_reason?: string | null }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
     try {
       json = JSON.parse(data);
     } catch {
       continue;
+    }
+    // 带 usage 的最后一条 chunk 通常 choices 为空数组，需单独接住
+    if (json?.usage) {
+      usage = {
+        promptTokens: json.usage.prompt_tokens ?? 0,
+        completionTokens: json.usage.completion_tokens ?? 0,
+        totalTokens: json.usage.total_tokens ?? 0,
+      };
     }
     const choice = json?.choices?.[0];
     if (!choice) continue;
@@ -169,7 +195,7 @@ export async function streamChatWithTools(
     }))
     .filter((c) => c.name);
 
-  return { content, toolCalls, finishReason };
+  return { content, toolCalls, finishReason, usage };
 }
 
 /** 非流式对话：一次性返回完整回答 */

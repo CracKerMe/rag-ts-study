@@ -36,15 +36,17 @@ export interface SourceChunk {
 
 export type AgentEvent =
   | { type: 'session'; sessionId: string }
+  | { type: 'meta'; presetId: string; presetName: string; model: string }
   | { type: 'plan'; items: string[] }
   | { type: 'step'; index: number }
   | { type: 'thinking'; content: string }
   | { type: 'tool_call'; id: string; name: string; args: Record<string, unknown> }
-  | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string }
+  | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string; content: string; durationMs: number }
   | { type: 'delta'; content: string }
   | { type: 'edit'; edit: EditProposal }
   | { type: 'sources'; sources: SourceChunk[] }
-  | { type: 'done'; steps: number; edits: number }
+  | { type: 'usage'; step: number; promptTokens: number; completionTokens: number; totalTokens: number }
+  | { type: 'done'; steps: number; edits: number; totalTokens?: number }
   | { type: 'error'; message: string };
 
 export type AgentMode = 'ask' | 'agent';
@@ -59,13 +61,91 @@ export interface AgentPayload {
   enabledSources?: string[];
   /** 持久化会话 id；缺省时服务端会新建一个并通过 'session' 事件回传 */
   sessionId?: string;
+  /** 使用的 Agent 预设 id；缺省回退到项目默认预设 */
+  presetId?: string;
+  /** 沙盒/预览模式：不出现在正式会话列表与统计中 */
+  sandbox?: boolean;
 }
 
 export interface SessionSummary {
   id: string;
   title: string;
+  isSandbox?: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+/** 按项目配置的 Agent 预设：字段为空表示回退到内置默认行为 */
+export interface AgentPreset {
+  id: string;
+  projectId: string;
+  name: string;
+  systemPrompt: string | null;
+  tools: string[] | null;
+  model: string | null;
+  temperature: number | null;
+  maxTokens: number | null;
+  isDefault: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AgentToolMeta {
+  name: string;
+  label: string;
+  description: string;
+  mutating: boolean;
+}
+
+export interface CustomQuickAction {
+  id: string;
+  projectId: string;
+  label: string;
+  prompt: string;
+  needsSelection: boolean;
+  sortOrder: number;
+  createdAt: number;
+}
+
+export interface ProposalStats {
+  total: number;
+  accepted: number;
+  rejected: number;
+  pending: number;
+  acceptanceRate: number;
+}
+
+export interface PresetStats extends ProposalStats {
+  presetId: string | null;
+  presetName: string;
+}
+
+export interface DayStats extends ProposalStats {
+  day: string;
+}
+
+export interface RejectReason {
+  reason: string;
+  createdAt: number;
+}
+
+export interface ProposalStatsResponse {
+  overall: ProposalStats;
+  byPreset: PresetStats[];
+  byDay: DayStats[];
+  rejectReasons: RejectReason[];
+}
+
+export interface ProposalHistoryItem {
+  id: string;
+  sessionId: string;
+  turnId: string | null;
+  edit: EditProposal;
+  status: 'pending' | 'accepted' | 'rejected';
+  rejectReason: string | null;
+  presetId: string | null;
+  createdAt: number;
+  decidedAt: number | null;
 }
 
 /** 与 src/services/weaviate.ts SourceSummary（+ sqlite 版本号）保持一致 */

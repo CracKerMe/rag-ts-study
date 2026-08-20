@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { config } from '../config.js';
@@ -61,8 +62,43 @@ export function initDb(): Database.Database {
       content TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS agent_presets (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      system_prompt TEXT,
+      tools_json TEXT,
+      model TEXT,
+      temperature REAL,
+      max_tokens INTEGER,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_presets_project ON agent_presets(project_id);
+  `);
+  addColumnIfMissing('proposals', 'preset_id', 'TEXT');
+  addColumnIfMissing('sessions', 'is_sandbox', 'INTEGER NOT NULL DEFAULT 0');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS custom_quick_actions (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      needs_selection INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_custom_actions_project ON custom_quick_actions(project_id);
   `);
   return db;
+}
+
+/** SQLite 的 `ALTER TABLE ADD COLUMN` 没有 `IF NOT EXISTS`，这里先查 `PRAGMA table_info` 再决定是否加列，保证幂等 */
+function addColumnIfMissing(table: string, column: string, ddl: string): void {
+  if (!db) return;
+  const exists = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column);
+  if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
 }
 
 function d(): Database.Database {
@@ -108,6 +144,8 @@ export function deleteProject(id: string): void {
     }
     database.prepare('DELETE FROM sessions WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM documents WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM agent_presets WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM custom_quick_actions WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
   });
   tx(id);
@@ -119,35 +157,44 @@ export interface SessionRow {
   id: string;
   projectId: string;
   title: string;
+  isSandbox: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
-export function createSession(id: string, projectId: string, title = '未命名会话'): SessionRow {
+type SessionRawRow = Omit<SessionRow, 'isSandbox'> & { isSandbox: number };
+
+function mapSessionRow(row: SessionRawRow): SessionRow {
+  return { ...row, isSandbox: row.isSandbox === 1 };
+}
+
+export function createSession(id: string, projectId: string, title = '未命名会话', isSandbox = false): SessionRow {
   const now = Date.now();
   d()
-    .prepare('INSERT INTO sessions (id, project_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-    .run(id, projectId, title, now, now);
-  return { id, projectId, title, createdAt: now, updatedAt: now };
+    .prepare('INSERT INTO sessions (id, project_id, title, is_sandbox, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, projectId, title, isSandbox ? 1 : 0, now, now);
+  return { id, projectId, title, isSandbox, createdAt: now, updatedAt: now };
 }
 
 export function touchSession(id: string): void {
   d().prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(Date.now(), id);
 }
 
+const SESSION_COLUMNS =
+  'id, project_id as projectId, title, is_sandbox as isSandbox, created_at as createdAt, updated_at as updatedAt';
+
 export function getSession(id: string): SessionRow | undefined {
-  const row = d()
-    .prepare('SELECT id, project_id as projectId, title, created_at as createdAt, updated_at as updatedAt FROM sessions WHERE id = ?')
-    .get(id) as SessionRow | undefined;
-  return row;
+  const row = d().prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`).get(id) as SessionRawRow | undefined;
+  return row ? mapSessionRow(row) : undefined;
 }
 
+/** 会话切换器/历史列表：默认排除沙盒会话（预览模式产生的临时会话不应出现在正式会话列表里） */
 export function listSessions(projectId: string, limit = 50): SessionRow[] {
-  return d()
-    .prepare(
-      'SELECT id, project_id as projectId, title, created_at as createdAt, updated_at as updatedAt FROM sessions WHERE project_id = ? ORDER BY updated_at DESC LIMIT ?',
-    )
-    .all(projectId, limit) as SessionRow[];
+  return (
+    d()
+      .prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE project_id = ? AND is_sandbox = 0 ORDER BY updated_at DESC LIMIT ?`)
+      .all(projectId, limit) as SessionRawRow[]
+  ).map(mapSessionRow);
 }
 
 export function deleteSession(id: string): void {
@@ -201,10 +248,10 @@ export function listMessages(sessionId: string, limit = 200): MessageRow[] {
 
 // ---------- proposals (审阅决策，用于 reject 理由回灌) ----------
 
-export function saveProposal(sessionId: string, turnId: string, edit: EditProposal): void {
+export function saveProposal(sessionId: string, turnId: string, edit: EditProposal, presetId?: string): void {
   d()
-    .prepare('INSERT OR REPLACE INTO proposals (id, session_id, turn_id, edit_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(edit.id, sessionId, turnId, JSON.stringify(edit), 'pending', Date.now());
+    .prepare('INSERT OR REPLACE INTO proposals (id, session_id, turn_id, edit_json, status, preset_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(edit.id, sessionId, turnId, JSON.stringify(edit), 'pending', presetId ?? null, Date.now());
 }
 
 export function decideProposal(proposalId: string, status: 'accepted' | 'rejected', rejectReason?: string): void {
@@ -219,6 +266,125 @@ export function getProposal(proposalId: string): { sessionId: string; edit: Edit
     | undefined;
   if (!row) return undefined;
   return { sessionId: row.sessionId, edit: JSON.parse(row.editJson) as EditProposal };
+}
+
+export interface ProposalHistoryRow {
+  id: string;
+  sessionId: string;
+  turnId: string | null;
+  edit: EditProposal;
+  status: 'pending' | 'accepted' | 'rejected';
+  rejectReason: string | null;
+  presetId: string | null;
+  createdAt: number;
+  decidedAt: number | null;
+}
+
+/** 「编辑历史」列表：按项目取最近提案（含 pending），正式会话，不含沙盒 */
+export function listProposals(projectId: string, limit = 50): ProposalHistoryRow[] {
+  const rows = d()
+    .prepare(
+      `SELECT p.id, p.session_id as sessionId, p.turn_id as turnId, p.edit_json as editJson, p.status, p.reject_reason as rejectReason,
+              p.preset_id as presetId, p.created_at as createdAt, p.decided_at as decidedAt
+       FROM proposals p JOIN sessions s ON p.session_id = s.id
+       WHERE s.project_id = ? AND s.is_sandbox = 0
+       ORDER BY p.created_at DESC LIMIT ?`,
+    )
+    .all(projectId, limit) as Array<Omit<ProposalHistoryRow, 'edit'> & { editJson: string }>;
+  return rows.map((r) => ({ ...r, edit: JSON.parse(r.editJson) as EditProposal }));
+}
+
+export interface ProposalStats {
+  total: number;
+  accepted: number;
+  rejected: number;
+  pending: number;
+  acceptanceRate: number;
+}
+
+function toStats(row: { total: number; accepted: number; rejected: number; pending: number }): ProposalStats {
+  const decided = row.accepted + row.rejected;
+  return { ...row, acceptanceRate: decided > 0 ? row.accepted / decided : 0 };
+}
+
+/** Accept/Reject 统计：只统计正式会话（沙盒预览不计入，避免污染真实采纳率） */
+export function getProposalStats(projectId: string, sinceMs?: number): ProposalStats {
+  const row = d()
+    .prepare(
+      `SELECT
+         COUNT(*) as total,
+         SUM(CASE WHEN p.status = 'accepted' THEN 1 ELSE 0 END) as accepted,
+         SUM(CASE WHEN p.status = 'rejected' THEN 1 ELSE 0 END) as rejected,
+         SUM(CASE WHEN p.status = 'pending' THEN 1 ELSE 0 END) as pending
+       FROM proposals p JOIN sessions s ON p.session_id = s.id
+       WHERE s.project_id = ? AND s.is_sandbox = 0 AND p.created_at >= ?`,
+    )
+    .get(projectId, sinceMs ?? 0) as { total: number; accepted: number; rejected: number; pending: number };
+  return toStats(row);
+}
+
+export interface PresetStatsRow extends ProposalStats {
+  presetId: string | null;
+  presetName: string;
+}
+
+export function getProposalStatsByPreset(projectId: string, sinceMs?: number): PresetStatsRow[] {
+  const rows = d()
+    .prepare(
+      `SELECT
+         p.preset_id as presetId,
+         COALESCE(ap.name, CASE WHEN p.preset_id IS NULL THEN '（未记录预设）' ELSE '已删除的预设' END) as presetName,
+         COUNT(*) as total,
+         SUM(CASE WHEN p.status = 'accepted' THEN 1 ELSE 0 END) as accepted,
+         SUM(CASE WHEN p.status = 'rejected' THEN 1 ELSE 0 END) as rejected,
+         SUM(CASE WHEN p.status = 'pending' THEN 1 ELSE 0 END) as pending
+       FROM proposals p
+       JOIN sessions s ON p.session_id = s.id
+       LEFT JOIN agent_presets ap ON ap.id = p.preset_id
+       WHERE s.project_id = ? AND s.is_sandbox = 0 AND p.created_at >= ?
+       GROUP BY p.preset_id
+       ORDER BY total DESC`,
+    )
+    .all(projectId, sinceMs ?? 0) as Array<{ presetId: string | null; presetName: string; total: number; accepted: number; rejected: number; pending: number }>;
+  return rows.map((r) => ({ ...toStats(r), presetId: r.presetId, presetName: r.presetName }));
+}
+
+export interface DayStatsRow extends ProposalStats {
+  day: string;
+}
+
+export function getProposalStatsByDay(projectId: string, sinceMs?: number): DayStatsRow[] {
+  const rows = d()
+    .prepare(
+      `SELECT
+         date(p.created_at / 1000, 'unixepoch') as day,
+         COUNT(*) as total,
+         SUM(CASE WHEN p.status = 'accepted' THEN 1 ELSE 0 END) as accepted,
+         SUM(CASE WHEN p.status = 'rejected' THEN 1 ELSE 0 END) as rejected,
+         SUM(CASE WHEN p.status = 'pending' THEN 1 ELSE 0 END) as pending
+       FROM proposals p JOIN sessions s ON p.session_id = s.id
+       WHERE s.project_id = ? AND s.is_sandbox = 0 AND p.created_at >= ?
+       GROUP BY day
+       ORDER BY day ASC`,
+    )
+    .all(projectId, sinceMs ?? 0) as Array<{ day: string; total: number; accepted: number; rejected: number; pending: number }>;
+  return rows.map((r) => ({ ...toStats(r), day: r.day }));
+}
+
+export interface RejectReasonRow {
+  reason: string;
+  createdAt: number;
+}
+
+export function listRejectReasons(projectId: string, limit = 30): RejectReasonRow[] {
+  return d()
+    .prepare(
+      `SELECT p.reject_reason as reason, p.created_at as createdAt
+       FROM proposals p JOIN sessions s ON p.session_id = s.id
+       WHERE s.project_id = ? AND s.is_sandbox = 0 AND p.status = 'rejected' AND p.reject_reason IS NOT NULL
+       ORDER BY p.created_at DESC LIMIT ?`,
+    )
+    .all(projectId, limit) as RejectReasonRow[];
 }
 
 // ---------- documents（版本号用于给引用来源打「已更新」标记） ----------
@@ -289,4 +455,209 @@ export function listAllMemories(): MemoryRow[] {
 
 export function deleteMemory(id: number): void {
   d().prepare('DELETE FROM memories WHERE id = ?').run(id);
+}
+
+// ---------- agent_presets（按项目配置的 Agent 预设：提示词 / 工具开关 / 模型参数） ----------
+
+export interface AgentPresetRow {
+  id: string;
+  projectId: string;
+  name: string;
+  systemPrompt: string | null;
+  /** null = 不限制（受 mode 门槛约束的全部工具） */
+  tools: string[] | null;
+  model: string | null;
+  temperature: number | null;
+  maxTokens: number | null;
+  isDefault: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+type AgentPresetRawRow = Omit<AgentPresetRow, 'tools' | 'isDefault'> & { toolsJson: string | null; isDefault: number };
+
+function mapPresetRow(row: AgentPresetRawRow): AgentPresetRow {
+  const { toolsJson, isDefault, ...rest } = row;
+  return { ...rest, tools: toolsJson ? (JSON.parse(toolsJson) as string[]) : null, isDefault: isDefault === 1 };
+}
+
+const PRESET_COLUMNS =
+  'id, project_id as projectId, name, system_prompt as systemPrompt, tools_json as toolsJson, model, temperature, ' +
+  'max_tokens as maxTokens, is_default as isDefault, created_at as createdAt, updated_at as updatedAt';
+
+export interface AgentPresetInput {
+  name: string;
+  systemPrompt?: string | null;
+  tools?: string[] | null;
+  model?: string | null;
+  temperature?: number | null;
+  maxTokens?: number | null;
+}
+
+export function createAgentPreset(id: string, projectId: string, input: AgentPresetInput, isDefault = false): AgentPresetRow {
+  const now = Date.now();
+  d()
+    .prepare(
+      `INSERT INTO agent_presets (id, project_id, name, system_prompt, tools_json, model, temperature, max_tokens, is_default, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      id,
+      projectId,
+      input.name.trim().slice(0, 100) || '未命名预设',
+      input.systemPrompt?.trim() || null,
+      input.tools ? JSON.stringify(input.tools) : null,
+      input.model?.trim() || null,
+      input.temperature ?? null,
+      input.maxTokens ?? null,
+      isDefault ? 1 : 0,
+      now,
+      now,
+    );
+  return {
+    id,
+    projectId,
+    name: input.name.trim().slice(0, 100) || '未命名预设',
+    systemPrompt: input.systemPrompt?.trim() || null,
+    tools: input.tools ?? null,
+    model: input.model?.trim() || null,
+    temperature: input.temperature ?? null,
+    maxTokens: input.maxTokens ?? null,
+    isDefault,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** 某项目首次使用预设功能时惰性创建一条全字段为 NULL 的默认预设——语义上等价于改造前的硬编码行为，存量项目无需迁移 */
+export function listAgentPresets(projectId: string): AgentPresetRow[] {
+  const rows = d().prepare(`SELECT ${PRESET_COLUMNS} FROM agent_presets WHERE project_id = ? ORDER BY created_at ASC`).all(projectId) as AgentPresetRawRow[];
+  if (rows.length === 0) {
+    const seeded = createAgentPreset(randomUUID(), projectId, { name: '默认' }, true);
+    return [seeded];
+  }
+  return rows.map(mapPresetRow);
+}
+
+export function getAgentPreset(id: string): AgentPresetRow | undefined {
+  const row = d().prepare(`SELECT ${PRESET_COLUMNS} FROM agent_presets WHERE id = ?`).get(id) as AgentPresetRawRow | undefined;
+  return row ? mapPresetRow(row) : undefined;
+}
+
+export function getDefaultAgentPreset(projectId: string): AgentPresetRow {
+  const presets = listAgentPresets(projectId);
+  return presets.find((p) => p.isDefault) ?? presets[0];
+}
+
+export function updateAgentPreset(id: string, patch: Partial<AgentPresetInput>): AgentPresetRow | undefined {
+  const existing = getAgentPreset(id);
+  if (!existing) return undefined;
+  const merged: AgentPresetRow = {
+    ...existing,
+    name: patch.name !== undefined ? patch.name.trim().slice(0, 100) || existing.name : existing.name,
+    systemPrompt: patch.systemPrompt !== undefined ? (patch.systemPrompt?.trim() || null) : existing.systemPrompt,
+    tools: patch.tools !== undefined ? patch.tools : existing.tools,
+    model: patch.model !== undefined ? (patch.model?.trim() || null) : existing.model,
+    temperature: patch.temperature !== undefined ? patch.temperature : existing.temperature,
+    maxTokens: patch.maxTokens !== undefined ? patch.maxTokens : existing.maxTokens,
+    updatedAt: Date.now(),
+  };
+  d()
+    .prepare(
+      `UPDATE agent_presets SET name = ?, system_prompt = ?, tools_json = ?, model = ?, temperature = ?, max_tokens = ?, updated_at = ? WHERE id = ?`,
+    )
+    .run(
+      merged.name,
+      merged.systemPrompt,
+      merged.tools ? JSON.stringify(merged.tools) : null,
+      merged.model,
+      merged.temperature,
+      merged.maxTokens,
+      merged.updatedAt,
+      id,
+    );
+  return merged;
+}
+
+/** 禁止删除项目仅剩的一个预设，保证任何项目至少有一条可用配置 */
+export function deleteAgentPreset(id: string): { ok: true } | { ok: false; error: string } {
+  const preset = getAgentPreset(id);
+  if (!preset) return { ok: false, error: '预设不存在' };
+  const siblings = d().prepare('SELECT COUNT(*) as n FROM agent_presets WHERE project_id = ?').get(preset.projectId) as { n: number };
+  if (siblings.n <= 1) return { ok: false, error: '不能删除项目仅剩的最后一个预设' };
+  const database = d();
+  const tx = database.transaction((presetId: string, projectId: string, wasDefault: boolean) => {
+    database.prepare('DELETE FROM agent_presets WHERE id = ?').run(presetId);
+    database.prepare('UPDATE proposals SET preset_id = NULL WHERE preset_id = ?').run(presetId);
+    if (wasDefault) {
+      const next = database.prepare('SELECT id FROM agent_presets WHERE project_id = ? ORDER BY created_at ASC LIMIT 1').get(projectId) as
+        | { id: string }
+        | undefined;
+      if (next) database.prepare('UPDATE agent_presets SET is_default = 1 WHERE id = ?').run(next.id);
+    }
+  });
+  tx(id, preset.projectId, preset.isDefault);
+  return { ok: true };
+}
+
+// ---------- custom_quick_actions（项目级自定义选区快捷指令） ----------
+
+export interface CustomActionRow {
+  id: string;
+  projectId: string;
+  label: string;
+  prompt: string;
+  needsSelection: boolean;
+  sortOrder: number;
+  createdAt: number;
+}
+
+type CustomActionRawRow = Omit<CustomActionRow, 'needsSelection'> & { needsSelection: number };
+
+function mapCustomActionRow(row: CustomActionRawRow): CustomActionRow {
+  return { ...row, needsSelection: row.needsSelection === 1 };
+}
+
+const CUSTOM_ACTION_COLUMNS =
+  'id, project_id as projectId, label, prompt, needs_selection as needsSelection, sort_order as sortOrder, created_at as createdAt';
+
+export function listCustomActions(projectId: string): CustomActionRow[] {
+  return (
+    d()
+      .prepare(`SELECT ${CUSTOM_ACTION_COLUMNS} FROM custom_quick_actions WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC`)
+      .all(projectId) as CustomActionRawRow[]
+  ).map(mapCustomActionRow);
+}
+
+export function createCustomAction(
+  id: string,
+  projectId: string,
+  input: { label: string; prompt: string; needsSelection?: boolean; sortOrder?: number },
+): CustomActionRow {
+  const now = Date.now();
+  const needsSelection = input.needsSelection ?? true;
+  const sortOrder = input.sortOrder ?? 0;
+  d()
+    .prepare('INSERT INTO custom_quick_actions (id, project_id, label, prompt, needs_selection, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, projectId, input.label.trim().slice(0, 40), input.prompt.trim().slice(0, 2000), needsSelection ? 1 : 0, sortOrder, now);
+  return { id, projectId, label: input.label.trim().slice(0, 40), prompt: input.prompt.trim().slice(0, 2000), needsSelection, sortOrder, createdAt: now };
+}
+
+export function updateCustomAction(
+  id: string,
+  patch: Partial<{ label: string; prompt: string; needsSelection: boolean; sortOrder: number }>,
+): void {
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  if (patch.label !== undefined) { fields.push('label = ?'); values.push(patch.label.trim().slice(0, 40)); }
+  if (patch.prompt !== undefined) { fields.push('prompt = ?'); values.push(patch.prompt.trim().slice(0, 2000)); }
+  if (patch.needsSelection !== undefined) { fields.push('needs_selection = ?'); values.push(patch.needsSelection ? 1 : 0); }
+  if (patch.sortOrder !== undefined) { fields.push('sort_order = ?'); values.push(patch.sortOrder); }
+  if (fields.length === 0) return;
+  values.push(id);
+  d().prepare(`UPDATE custom_quick_actions SET ${fields.join(', ')} WHERE id = ?`).run(...(values as []));
+}
+
+export function deleteCustomAction(id: string): void {
+  d().prepare('DELETE FROM custom_quick_actions WHERE id = ?').run(id);
 }

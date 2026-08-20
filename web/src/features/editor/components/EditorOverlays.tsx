@@ -1,5 +1,5 @@
 import type { AgentMode } from "@/types/agent";
-import type { SelectionContext } from "@/features/editor/lib/selection-actions";
+import type { SelectionAction, SelectionContext } from "@/features/editor/lib/selection-actions";
 import { AddSourceModal } from "@/features/sources/components/AddSourceModal";
 import { CommandPalette } from "@/features/editor/components/CommandPalette";
 import { HelpModal } from "@/features/editor/components/HelpModal";
@@ -15,6 +15,8 @@ export interface EditorOverlaysProps {
     selectionCtx: SelectionContext | null;
     onSubmit: (input: { prompt: string; mode: AgentMode }) => void;
     onClose: () => void;
+    customActions?: SelectionAction[];
+    onManageCustomActions?: () => void;
   };
   help: { open: boolean; onClose: () => void };
   addSource: {
@@ -55,6 +57,8 @@ export function EditorOverlays({
         selectionCtx={palette.selectionCtx}
         onSubmit={palette.onSubmit}
         onClose={palette.onClose}
+        customActions={palette.customActions}
+        onManageCustomActions={palette.onManageCustomActions}
       />
       <HelpModal open={help.open} onClose={help.onClose} />
       <AddSourceModal

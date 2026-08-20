@@ -260,6 +260,34 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
           if (dispatch) dispatch(tr.setMeta(aiSuggestionPluginKey, { kind: 'clear' }));
           return true;
         },
+
+      /** 批量采纳指定子集（不是全部）：同 acceptAllSuggestions 的单事务/从后往前删手法，只是先按 id 过滤 */
+      acceptSuggestions:
+        (ids: string[]) =>
+        ({ tr, state, dispatch }) => {
+          const idSet = new Set(ids);
+          const items = getItems(state).filter((s) => idSet.has(s.id));
+          if (items.length === 0) return false;
+          for (const s of [...items].sort((a, b) => b.oldFrom - a.oldFrom)) {
+            if (s.oldTo > s.oldFrom && s.oldTo <= state.doc.content.size) tr.delete(s.oldFrom, s.oldTo);
+          }
+          if (dispatch) dispatch(tr.setMeta(aiSuggestionPluginKey, { kind: 'removeMany', ids: [...idSet] }));
+          return true;
+        },
+
+      /** 批量拒绝指定子集，手法同上但方向相反（保原文、删新文） */
+      rejectSuggestions:
+        (ids: string[]) =>
+        ({ tr, state, dispatch }) => {
+          const idSet = new Set(ids);
+          const items = getItems(state).filter((s) => idSet.has(s.id));
+          if (items.length === 0) return false;
+          for (const s of [...items].sort((a, b) => b.newFrom - a.newFrom)) {
+            if (s.newTo > s.newFrom && s.newTo <= state.doc.content.size) tr.delete(s.newFrom, s.newTo);
+          }
+          if (dispatch) dispatch(tr.setMeta(aiSuggestionPluginKey, { kind: 'removeMany', ids: [...idSet] }));
+          return true;
+        },
     };
   },
 
@@ -275,11 +303,16 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
             const meta = tr.getMeta(aiSuggestionPluginKey) as
               | { kind: 'add'; item: Suggestion }
               | { kind: 'remove'; id: string }
+              | { kind: 'removeMany'; ids: string[] }
               | { kind: 'update'; id: string; item: Suggestion }
               | { kind: 'clear' }
               | undefined;
             if (meta?.kind === 'add') items = [...items, meta.item];
             else if (meta?.kind === 'remove') items = items.filter((s) => s.id !== meta.id);
+            else if (meta?.kind === 'removeMany') {
+              const idSet = new Set(meta.ids);
+              items = items.filter((s) => !idSet.has(s.id));
+            }
             // 'update' 的 item 已经是基于本次事务后的文档位置直接算出来的，不能再用 mapItems 二次映射
             // （上面 mapItems 对它算出的是"删旧插新"之前的旧位置），直接整条替换掉。
             else if (meta?.kind === 'update') items = items.map((s) => (s.id === meta.id ? meta.item : s));
@@ -346,6 +379,8 @@ declare module '@tiptap/core' {
       updateSuggestionText: (id: string, text: string) => ReturnType;
       acceptAllSuggestions: () => ReturnType;
       rejectAllSuggestions: () => ReturnType;
+      acceptSuggestions: (ids: string[]) => ReturnType;
+      rejectSuggestions: (ids: string[]) => ReturnType;
     };
   }
 }

@@ -13,6 +13,8 @@ export interface ProposalBridge {
   onDecision: (suggestionId: string, state: 'accepted' | 'rejected', reason?: string) => void;
   /** 卡片上的「定位 / 采纳 / 拒绝」按钮 */
   onEditAction: (proposalId: string, action: 'focus' | 'accept' | 'reject') => void;
+  /** 批量采纳/拒绝一批提案，单事务落地（对齐 acceptAllSuggestions 的单步撤销粒度） */
+  onEditActionMany: (proposalIds: string[], action: 'accept' | 'reject') => void;
   /** 鼠标划过卡片时点亮正文里对应的 diff 片段 */
   onEditHover: (proposalId: string, hovering: boolean) => void;
   /** 换文档时清空映射：旧提案在新正文里没有意义 */
@@ -128,6 +130,27 @@ export function useProposalBridge(
     [editor],
   );
 
+  const onEditActionMany = useCallback(
+    (proposalIds: string[], action: 'accept' | 'reject'): void => {
+      const suggestionIds = proposalIds
+        .map((id) => proposalToSuggestion.current.get(id))
+        .filter((id): id is string => !!id);
+      if (suggestionIds.length === 0) {
+        toast('这些改动已不在文档中', 'err');
+        return;
+      }
+      const ok = action === 'accept' ? editor?.commands.acceptSuggestions(suggestionIds) : editor?.commands.rejectSuggestions(suggestionIds);
+      if (!ok) return;
+      const state = action === 'accept' ? 'accepted' : 'rejected';
+      for (const proposalId of proposalIds) {
+        if (!proposalToSuggestion.current.get(proposalId)) continue;
+        sessionRef.current.setEditState(proposalId, state);
+        postDecision(proposalId, state);
+      }
+    },
+    [editor],
+  );
+
   const onEditHover = useCallback(
     (proposalId: string, hovering: boolean): void => {
       const suggestionId = proposalToSuggestion.current.get(proposalId);
@@ -141,5 +164,5 @@ export function useProposalBridge(
     suggestionToProposal.current.clear();
   }, []);
 
-  return { apply, onDecision, onEditAction, onEditHover, reset };
+  return { apply, onDecision, onEditAction, onEditActionMany, onEditHover, reset };
 }

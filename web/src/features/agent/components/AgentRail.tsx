@@ -1,8 +1,10 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
-import { Send } from 'lucide-react';
-import type { AgentMode } from '@/types/agent';
+import { FlaskConical, Send } from 'lucide-react';
+import type { AgentMode, AgentPreset } from '@/types/agent';
 import type { AgentSession } from '@/features/agent/hooks/useAgentSession';
+import { PresetPicker } from '@/features/agent-presets/components/PresetPicker';
 import { MemoryPanel } from '@/features/memory/components/MemoryPanel';
+import { StatsPanel } from '@/features/agent-stats/components/StatsPanel';
 import { SourcesPanel, type SourcesPanelHandle } from '@/features/sources/components/SourcesPanel';
 import { TurnCard } from '@/features/agent/components/TurnCard';
 import { Button } from '@/components/ui/button';
@@ -38,12 +40,42 @@ export const AgentRail = forwardRef<
     onSourcesChange: () => void;
     onPreviewSource: (source: string) => void;
     inputRef: React.RefObject<HTMLTextAreaElement | null>;
+    presets: AgentPreset[];
+    activePresetId: string | null;
+    onPresetChange: (id: string) => void;
+    onOpenPresetSettings: () => void;
+    onOpenSandbox: () => void;
+    onEditActionMany?: (proposalIds: string[], action: 'accept' | 'reject') => void;
+    onRegenerate?: (turnId: string) => void;
   }
 >(function AgentRail(
-  { projectId, session, now, busy, mode, onModeChange, contextChips, onSubmit, onStop, onBeforeClear, onEditAction, onEditHover, onSourcesChange, onPreviewSource, inputRef },
+  {
+    projectId,
+    session,
+    now,
+    busy,
+    mode,
+    onModeChange,
+    contextChips,
+    onSubmit,
+    onStop,
+    onBeforeClear,
+    onEditAction,
+    onEditHover,
+    onSourcesChange,
+    onPreviewSource,
+    inputRef,
+    presets,
+    activePresetId,
+    onPresetChange,
+    onOpenPresetSettings,
+    onOpenSandbox,
+    onEditActionMany,
+    onRegenerate,
+  },
   sourcesRef,
 ) {
-  const [tab, setTab] = useState<'chat' | 'sources' | 'memory'>('chat');
+  const [tab, setTab] = useState<'chat' | 'sources' | 'memory' | 'stats'>('chat');
   const [text, setText] = useState('');
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -67,7 +99,19 @@ export const AgentRail = forwardRef<
         <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
           <span className="text-ed-accent">✦</span> Agent
         </div>
+        <PresetPicker presets={presets} activeId={activePresetId} onChange={onPresetChange} onOpenSettings={onOpenPresetSettings} />
         <div className="flex-1" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="text-ed-text-secondary hover:bg-ed-primary-tint hover:text-ed-text-secondary"
+          title="独立预览模式（不影响正式文档）"
+          aria-label="独立预览模式"
+          onClick={onOpenSandbox}
+        >
+          <FlaskConical className="h-4 w-4" />
+        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -82,7 +126,7 @@ export const AgentRail = forwardRef<
           清空
         </Button>
         <div role="tablist" className="inline-flex gap-0.5">
-          {(['chat', 'sources', 'memory'] as const).map((t) => (
+          {(['chat', 'sources', 'memory', 'stats'] as const).map((t) => (
             <Button
               key={t}
               type="button"
@@ -101,7 +145,7 @@ export const AgentRail = forwardRef<
                 if (t === 'sources') onSourcesChange();
               }}
             >
-              {t === 'chat' ? '对话' : t === 'sources' ? '来源' : '记忆'}
+              {t === 'chat' ? '对话' : t === 'sources' ? '来源' : t === 'memory' ? '记忆' : '统计'}
             </Button>
           ))}
         </div>
@@ -137,6 +181,8 @@ export const AgentRail = forwardRef<
 
       {tab === 'memory' && <MemoryPanel />}
 
+      {tab === 'stats' && <StatsPanel projectId={projectId} />}
+
       {tab === 'chat' && (
         <>
           <div ref={threadRef} className="rail-thread ed-scroll flex flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
@@ -159,7 +205,7 @@ export const AgentRail = forwardRef<
                       <Button
                         type="button"
                         variant="outline"
-                        className="ex group h-auto flex-1 items-center justify-start gap-2 rounded-[10px] border-ed-border bg-ed-panel-soft px-[11px] py-[9px] text-left text-[12.5px] font-normal leading-[1.55] text-ed-text-secondary transition-[background,border-color,transform] hover:border-[rgba(91,91,214,0.3)] hover:bg-ed-primary-soft hover:text-ed-text active:translate-y-px"
+                        className="ex group h-auto flex-1 items-center justify-start gap-2 rounded-[9px] border-ed-border bg-ed-panel-soft px-[11px] py-[9px] text-left text-[12.5px] font-normal leading-[1.55] text-ed-text-secondary transition-[background,border-color,transform] hover:border-[rgba(91,91,214,0.3)] hover:bg-ed-primary-soft hover:text-ed-text active:translate-y-px"
                         onClick={() => {
                           if (busy) return;
                           onModeChange('agent');
@@ -181,9 +227,10 @@ export const AgentRail = forwardRef<
                 </div>
               </div>
             ) : (
-              session.messages.map((m) => {
+              session.messages.map((m, i) => {
                 const turnId = m.turnId;
                 const turn = turnId ? session.turns[turnId] : undefined;
+                const isLatest = i === session.messages.length - 1;
                 return m.role === 'user' ? (
                   <div key={m.id} className="msg user max-w-[92%] self-end rounded-tl-xl rounded-tr-xl rounded-bl-xl rounded-br-[4px] bg-ed-primary px-3 py-[9px] text-[13px] leading-[1.6] text-white">
                     {m.contextLabel && <div className="mb-[3px] text-[11px] opacity-75">{m.contextLabel}</div>}
@@ -196,14 +243,17 @@ export const AgentRail = forwardRef<
                     now={now}
                     onEditAction={onEditAction}
                     onEditHover={onEditHover}
+                    onEditActionMany={onEditActionMany}
                     onToggleTrace={(open) => session.setTraceOpen(turnId, open)}
+                    isLatest={isLatest}
+                    onRegenerate={onRegenerate ? () => onRegenerate(turnId) : undefined}
                   />
                 ) : null;
               })
             )}
           </div>
 
-          <div className="composer flex-none border-t border-ed-border bg-ed-panel-soft px-3 pb-3 pt-2.5">
+          <div className="composer flex-none border-t border-ed-border bg-ed-panel-soft px-3.5 pb-3 pt-2.5">
             <div className="ctx mb-[7px] flex min-h-5 flex-wrap gap-1.5">
               {contextChips.map((c, i) => (
                 <span key={i} className={`chip max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-full border px-[9px] py-0.5 text-[11px] font-semibold ${c.warn ? 'border-[rgba(183,121,31,0.3)] bg-ed-warn-bg text-ed-warn' : 'border-ed-border bg-ed-panel-sunk text-ed-text-secondary'}`}>
@@ -248,7 +298,7 @@ export const AgentRail = forwardRef<
                   aria-label="发送"
                   onClick={submit}
                 >
-                  <Send className="h-[15px] w-[15px]" strokeWidth={2} aria-hidden="true" />
+                  <Send className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                 </Button>
               )}
             </div>

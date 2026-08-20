@@ -6,7 +6,20 @@ export type EditCardState = 'pending' | 'accepted' | 'rejected' | 'unresolved';
 
 export type TraceRow =
   | { key: string; type: 'divider'; step: number }
-  | { key: string; type: 'tool'; id: string; name: string; args: string; state: 'running' | 'ok' | 'fail'; result: string; startedAt: number }
+  | {
+      key: string;
+      type: 'tool';
+      id: string;
+      name: string;
+      args: string;
+      state: 'running' | 'ok' | 'fail';
+      result: string;
+      startedAt: number;
+      /** 完整入参/出参/耗时——供详细 trace 展开查看，一行摘要（args/result）之外的补充信息 */
+      fullArgs: Record<string, unknown>;
+      fullResult: string;
+      durationMs: number;
+    }
   | { key: string; type: 'aggregate'; okCount: number };
 
 export interface TurnEditItem {
@@ -32,6 +45,10 @@ export interface TurnData {
   sources: SourceChunk[];
   /** Agent 在开工前给出的分步计划（仅展示，不阻塞执行） */
   plan: string[];
+  /** 本轮实际使用的预设/模型（来自 meta 事件），用于 trace 展示 */
+  meta?: { presetName: string; model: string };
+  /** 累计 token 用量（来自 usage 事件） */
+  tokens?: { prompt: number; completion: number; total: number };
 }
 
 export interface ChatMessage {
@@ -136,7 +153,19 @@ export function useAgentSession() {
           return { ...t, toolCalls: t.toolCalls + 1, thinkingText: '', statusKind: 'running', statusText: '正在提出修改…' };
         }
         callStarted.current.set(id, Date.now());
-        const row: TraceRow = { key: `c${id}`, type: 'tool', id, name, args: summarizeArgs(name, args), state: 'running', result: '', startedAt: Date.now() };
+        const row: TraceRow = {
+          key: `c${id}`,
+          type: 'tool',
+          id,
+          name,
+          args: summarizeArgs(name, args),
+          state: 'running',
+          result: '',
+          startedAt: Date.now(),
+          fullArgs: args,
+          fullResult: '',
+          durationMs: 0,
+        };
         return { ...t, toolCalls: t.toolCalls + 1, thinkingText: '', traceRows: [...t.traceRows, row], statusKind: 'running', statusText: `${TOOL_LABELS[name] ?? name}…` };
       });
     },
@@ -144,7 +173,7 @@ export function useAgentSession() {
   );
 
   const dispatchToolResult = useCallback(
-    (turnId: string, id: string, name: string, ok: boolean, summary: string) => {
+    (turnId: string, id: string, name: string, ok: boolean, summary: string, content = '', durationMs = 0) => {
       updateTurn(turnId, (t) => {
         if (PROPOSE_TOOLS.has(name)) {
           if (ok) {
@@ -154,16 +183,44 @@ export function useAgentSession() {
               : [...t.traceRows, { key: 'aggregate', type: 'aggregate' as const, okCount: 1 }];
             return { ...t, traceRows: rows };
           }
-          const row: TraceRow = { key: `f${id}`, type: 'tool', id, name, args: '', state: 'fail', result: summary, startedAt: 0 };
+          const row: TraceRow = {
+            key: `f${id}`,
+            type: 'tool',
+            id,
+            name,
+            args: '',
+            state: 'fail',
+            result: summary,
+            startedAt: 0,
+            fullArgs: {},
+            fullResult: content,
+            durationMs,
+          };
           return { ...t, toolFails: t.toolFails + 1, traceRows: [...t.traceRows, row] };
         }
         const started = callStarted.current.get(id);
         const duration = started != null ? ` · ${formatDuration(Date.now() - started)}` : '';
         const nextState: 'ok' | 'fail' = ok ? 'ok' : 'fail';
-        const rows = t.traceRows.map((r) => (r.type === 'tool' && r.id === id ? { ...r, state: nextState, result: `${summary}${duration}` } : r));
+        const rows = t.traceRows.map((r) =>
+          r.type === 'tool' && r.id === id ? { ...r, state: nextState, result: `${summary}${duration}`, fullResult: content, durationMs } : r,
+        );
         return { ...t, toolFails: t.toolFails + (ok ? 0 : 1), traceRows: rows };
       });
     },
+    [updateTurn],
+  );
+
+  const dispatchMeta = useCallback(
+    (turnId: string, presetName: string, model: string) => updateTurn(turnId, (t) => ({ ...t, meta: { presetName, model } })),
+    [updateTurn],
+  );
+
+  const dispatchUsage = useCallback(
+    (turnId: string, promptTokens: number, completionTokens: number, totalTokens: number) =>
+      updateTurn(turnId, (t) => {
+        const prev = t.tokens ?? { prompt: 0, completion: 0, total: 0 };
+        return { ...t, tokens: { prompt: prev.prompt + promptTokens, completion: prev.completion + completionTokens, total: prev.total + totalTokens } };
+      }),
     [updateTurn],
   );
 
@@ -242,6 +299,41 @@ export function useAgentSession() {
     [updateTurn],
   );
 
+  /**
+   * 「重新生成」：把最后一轮（用户消息 + Agent 回复）从会话里摘掉，返回原始指令供调用方重新 run()。
+   * 只支持摘最后一轮——history/messages 是按追加顺序维护的，从末尾弹出天然对齐，不用为了支持
+   * 摘中间某一轮去反向重建整个 history 数组（那样还要精确复原「finishTurn 时 answer 是否为空」
+   * 这类分支，收益不成比例）。调用方（TurnCard）也只在最后一条 assistant 卡片上给这个按钮。
+   */
+  const regenerateFrom = useCallback(
+    (turnId: string): { text: string; contextLabel?: string } | null => {
+      const msgs = messages;
+      const turnIdx = msgs.findIndex((m) => m.role === 'turn' && m.turnId === turnId);
+      if (turnIdx === -1 || turnIdx !== msgs.length - 1) return null;
+      let userIdx = turnIdx - 1;
+      while (userIdx >= 0 && msgs[userIdx]?.role !== 'user') userIdx--;
+      const userMsg = userIdx >= 0 ? msgs[userIdx] : undefined;
+      if (!userMsg) return null;
+      const removedTurn = turns[turnId];
+
+      setMessages((prev) => prev.slice(0, userIdx));
+      setTurns((prev) => {
+        const next = { ...prev };
+        delete next[turnId];
+        return next;
+      });
+      setHistory((prev) => {
+        let next = prev;
+        if (removedTurn?.answer.trim() && next[next.length - 1]?.role === 'assistant') next = next.slice(0, -1);
+        if (next[next.length - 1]?.role === 'user') next = next.slice(0, -1);
+        return next;
+      });
+
+      return { text: userMsg.text ?? '', contextLabel: userMsg.contextLabel };
+    },
+    [messages, turns],
+  );
+
   const clear = useCallback(() => {
     setMessages([]);
     setTurns({});
@@ -286,6 +378,8 @@ export function useAgentSession() {
     dispatchThinking,
     dispatchToolCall,
     dispatchToolResult,
+    dispatchMeta,
+    dispatchUsage,
     dispatchAnswerDelta,
     dispatchSources,
     dispatchPlan,
@@ -296,6 +390,7 @@ export function useAgentSession() {
     finishTurn,
     lockTrace,
     setTraceOpen,
+    regenerateFrom,
     clear,
     restore,
   };

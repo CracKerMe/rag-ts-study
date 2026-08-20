@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import type { CompletionPhase } from "@/features/editor/extensions/inline-completion";
+import type { SelectionAction } from "@/features/editor/lib/selection-actions";
 import { ReviewLayer, type ReviewLayerHandle } from "@/features/editor/components/ReviewLayer";
 import { SelectionBubble, type SelectionBubbleHandle } from "@/features/editor/components/SelectionBubble";
 import { Toolbar } from "@/features/editor/components/Toolbar";
@@ -20,6 +21,7 @@ export interface EditorPaneProps {
   onQuickAction: (prompt: string) => void;
   onReviewItemsChange: () => void;
   onDecision: (suggestionId: string, state: "accepted" | "rejected", reason?: string) => void;
+  customActions?: SelectionAction[];
 }
 
 /**
@@ -42,6 +44,7 @@ export function EditorPane({
   onQuickAction,
   onReviewItemsChange,
   onDecision,
+  customActions,
 }: EditorPaneProps) {
   const bounds = (): DOMRect => paneRef.current!.getBoundingClientRect();
 
@@ -81,6 +84,7 @@ export function EditorPane({
           bounds={bounds}
           onAsk={onAskAI}
           onQuickAction={onQuickAction}
+          customActions={customActions}
         />
       )}
 

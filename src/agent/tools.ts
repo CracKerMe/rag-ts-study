@@ -4,7 +4,7 @@ import type { ToolDefinition } from '../services/llm.js';
 import { hybridSearch, nearVectorSearch } from '../services/weaviate.js';
 import { addMemory, getDocumentVersion } from '../services/db.js';
 import type { RetrievedChunk } from '../types.js';
-import type { AgentEvent, AgentMode, DocBlock, EditProposal } from './types.js';
+import type { AgentEvent, AgentMode, AgentToolMeta, DocBlock, EditProposal } from './types.js';
 
 /** 工具执行期间共享的会话上下文 */
 export interface ToolContext {
@@ -465,15 +465,58 @@ const ALL_TOOLS: Tool[] = [
   proposeDelete,
 ];
 
-/** 按模式暴露工具：ask 模式只读，agent 模式可提出编辑 */
-export function toolsForMode(mode: AgentMode): ToolDefinition[] {
-  return ALL_TOOLS.filter((t) => mode === 'agent' || !t.mutating).map((t) => t.definition);
+/** 工具的中文标签/说明——前端「工具开关」UI 与 trace 展示的唯一来源，避免前后端各写一份 */
+const TOOL_LABELS: Record<string, { label: string; description: string }> = {
+  read_blocks: { label: '读取文档', description: '读取文档中连续若干块的完整正文' },
+  find_in_document: { label: '定位内容', description: '按关键词在文档中检索定位' },
+  search_knowledge: { label: '检索知识库', description: '在向量知识库中检索相关资料' },
+  set_plan: { label: '制定计划', description: '给出分步执行计划' },
+  remember_preference: { label: '记住偏好', description: '记住用户长期有效的偏好/规则' },
+  propose_replace: { label: '提出修改', description: '对某一块提出替换建议' },
+  propose_insert: { label: '提出新增', description: '在某一块之后插入新内容' },
+  propose_delete: { label: '提出删除', description: '建议删除整块内容' },
+};
+
+/** 供前端渲染工具目录/开关 UI；也是判断某个工具名是否合法的权威来源 */
+export const TOOL_CATALOG: AgentToolMeta[] = ALL_TOOLS.map((t) => {
+  const name = t.definition.function.name;
+  const meta = TOOL_LABELS[name];
+  return { name, label: meta?.label ?? name, description: meta?.description ?? t.definition.function.description, mutating: t.mutating };
+});
+
+/**
+ * 按 mode + 预设工具开关暴露工具。mode 的 mutating 门槛是硬底线：
+ * ask 模式下无论预设怎么配置都不会拿到 propose_* 工具；enabledToolNames 只能在这个底线之上做子集过滤，
+ * 不能反向放开。enabledToolNames 为 undefined 表示预设未设置工具开关（即"全部允许"）。
+ */
+export function toolsForRequest(mode: AgentMode, enabledToolNames?: string[] | null): ToolDefinition[] {
+  return ALL_TOOLS.filter((t) => mode === 'agent' || !t.mutating)
+    .filter((t) => !enabledToolNames || enabledToolNames.includes(t.definition.function.name))
+    .map((t) => t.definition);
 }
 
-/** 执行一次工具调用；参数解析失败会作为工具错误回填给模型，让它自行纠正而不是中断整个会话 */
-export async function executeTool(name: string, rawArgs: string, ctx: ToolContext): Promise<ToolOutcome> {
+/** @deprecated 用 toolsForRequest(mode) 替代；保留仅为兼容旧调用点 */
+export function toolsForMode(mode: AgentMode): ToolDefinition[] {
+  return toolsForRequest(mode);
+}
+
+/**
+ * 执行一次工具调用；参数解析失败会作为工具错误回填给模型，让它自行纠正而不是中断整个会话。
+ *
+ * mode/enabledToolNames 在这里必须再校验一次——`toolsForRequest` 只是决定"暴露给模型哪些工具定义"，
+ * 模型仍可能在响应里编造一个未暴露的工具名；不在执行入口兜底的话，mode 门槛和预设的工具开关都形同虚设。
+ */
+export async function executeTool(
+  name: string,
+  rawArgs: string,
+  ctx: ToolContext,
+  mode: AgentMode = 'agent',
+  enabledToolNames?: string[] | null,
+): Promise<ToolOutcome> {
   const tool = ALL_TOOLS.find((t) => t.definition.function.name === name);
   if (!tool) return fail(`未知工具 ${name}`, `可用工具：${ALL_TOOLS.map((t) => t.definition.function.name).join(', ')}`);
+  if (tool.mutating && mode !== 'agent') return fail(`工具 ${name} 仅在 agent 模式下可用`);
+  if (enabledToolNames && !enabledToolNames.includes(name)) return fail(`工具 ${name} 未在当前预设中启用`);
 
   let args: Record<string, unknown>;
   try {

@@ -217,7 +217,7 @@ export const SourcesPanel = forwardRef<
           className="text-ed-text-secondary hover:bg-ed-primary-tint"
           onClick={() => fileInputRef.current?.click()}
         >
-          <Plus data-icon="inline-start" />
+          <Plus data-icon="inline-start" className="h-4 w-4" />
           添加来源
         </Button>
         <span className="flex-1" />
@@ -230,7 +230,7 @@ export const SourcesPanel = forwardRef<
       <p className="flex items-center gap-1.5 text-[11.5px] leading-normal text-ed-text-faint">勾选的来源参与 Agent 检索，未勾选会被排除</p>
 
       {docs.length > 0 && (
-        <label className="select-all flex cursor-pointer items-center gap-[9px] rounded-[10px] border border-dashed border-ed-border-strong bg-ed-panel-soft px-2.5 py-2 transition-colors hover:border-[rgba(91,91,214,0.45)] hover:bg-[#f6f6fd] select-none">
+        <label className="select-all flex cursor-pointer items-center gap-[9px] rounded-[9px] border border-dashed border-ed-border-strong bg-ed-panel-soft px-2.5 py-2 transition-colors hover:border-[rgba(91,91,214,0.45)] hover:bg-[#f6f6fd] select-none">
           <Checkbox
             checked={enabledCount === docs.length}
             indeterminate={enabledCount > 0 && enabledCount < docs.length}
@@ -243,16 +243,16 @@ export const SourcesPanel = forwardRef<
 
       <div className="flex flex-col gap-1.5">
         {loading && docs.length === 0 ? (
-          <div className="rounded-[10px] border border-dashed border-ed-border bg-ed-panel-soft px-4.5 py-6.5 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">正在加载来源列表…</div>
+          <div className="rounded-[9px] border border-dashed border-ed-border bg-ed-panel-soft px-4.5 py-6.5 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">正在加载来源列表…</div>
         ) : docs.length === 0 ? (
-          <div className="rounded-[10px] border border-dashed border-ed-border bg-ed-panel-soft px-4.5 py-6.5 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">还没有已入库的文档，点击上方「添加来源」导入。</div>
+          <div className="rounded-[9px] border border-dashed border-ed-border bg-ed-panel-soft px-4.5 py-6.5 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">还没有已入库的文档，点击上方「添加来源」导入。</div>
         ) : (
           docs.map((doc) => {
             const on = !disabled.has(doc.source);
             return (
               <div
                 key={doc.source}
-                className={`source-row flex cursor-pointer items-center gap-2.5 rounded-[10px] border border-ed-border px-2.5 py-[9px] transition-[border-color,box-shadow] hover:border-ed-border-strong hover:shadow-[0_1px_4px_rgba(24,30,60,0.05)] ${on ? 'bg-ed-panel' : 'bg-ed-panel-soft'}`}
+                className={`source-row flex cursor-pointer items-center gap-2.5 rounded-[9px] border border-ed-border px-2.5 py-[9px] transition-[border-color,box-shadow] hover:border-ed-border-strong hover:shadow-[0_1px_4px_rgba(24,30,60,0.05)] ${on ? 'bg-ed-panel' : 'bg-ed-panel-soft'}`}
                 onClick={() => onPreview(doc.source)}
               >
                 <span onClick={(e) => e.stopPropagation()}>

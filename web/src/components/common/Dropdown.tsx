@@ -56,7 +56,7 @@ export function Dropdown({
       <div className={cn('relative flex-none', className)}>
         <DropdownMenuTrigger
           className={cn(
-            'inline-flex h-[30px] items-center gap-1 rounded-lg border border-transparent px-3 text-[12.5px] font-semibold text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
+            'inline-flex h-8 items-center gap-1 rounded-lg border border-transparent px-3 text-[12.5px] font-semibold text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
             hit && '!bg-ed-primary !text-white shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
             triggerClassName,
           )}
@@ -68,14 +68,14 @@ export function Dropdown({
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align={align === 'right' ? 'end' : 'start'}
-          className={cn('min-w-[172px] rounded-[11px] border border-ed-border bg-ed-panel p-[5px] shadow-ed-lg', menuClassName)}
+          className={cn('min-w-[172px] rounded-lg border border-ed-border bg-ed-panel p-[5px] shadow-ed-lg', menuClassName)}
         >
           {items.map((it) => (
             <DropdownMenuItem
               key={it.key}
               variant={it.danger ? 'destructive' : 'default'}
               className={cn(
-                'w-full rounded-[7px] px-[9px] py-1.5 text-[12.5px] font-medium text-ed-text',
+                'w-full rounded-md px-[9px] py-1.5 text-[12.5px] font-medium text-ed-text',
                 it.active && 'bg-ed-primary-soft font-bold text-ed-primary',
               )}
               onSelect={() => it.onSelect()}

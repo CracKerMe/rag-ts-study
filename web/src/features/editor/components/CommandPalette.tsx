@@ -20,12 +20,16 @@ export function CommandPalette({
   selectionCtx,
   onSubmit,
   onClose,
+  customActions = [],
+  onManageCustomActions,
 }: {
   open: boolean;
   selectionText: string;
   selectionCtx: SelectionContext | null;
   onSubmit: (result: PaletteResult) => void;
   onClose: () => void;
+  customActions?: PaletteCommand[];
+  onManageCustomActions?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -44,12 +48,13 @@ export function CommandPalette({
   const rows: Row[] = useMemo(() => {
     const q = query.trim();
     const lower = q.toLowerCase();
-    const matched = actionsFor('palette', selectionCtx).filter((c) => {
+    const pool = [...actionsFor('palette', selectionCtx), ...customActions.filter((a) => !a.needsSelection || selectionCtx)];
+    const matched = pool.filter((c) => {
       if (!lower) return true;
       return c.label.toLowerCase().includes(lower) || c.hint.toLowerCase().includes(lower) || c.id.includes(lower);
     });
     return [...(q ? [{ kind: 'custom' as const, text: q }] : []), ...matched.map((cmd) => ({ kind: 'cmd' as const, cmd }))];
-  }, [query, selectionCtx]);
+  }, [query, selectionCtx, customActions]);
 
   const clampedActive = rows.length === 0 ? 0 : Math.min(active, rows.length - 1);
 
@@ -99,10 +104,10 @@ export function CommandPalette({
       <DialogContent
         showCloseButton={false}
         aria-label="Agent 指令面板"
-        className="palette top-[14vh] w-[min(620px,92vw)] max-w-[min(620px,92vw)] translate-y-0 gap-0 overflow-hidden rounded-2xl border border-ed-border bg-ed-panel p-0 shadow-ed-lg"
+        className="palette top-[14vh] w-[min(620px,92vw)] max-w-[min(620px,92vw)] translate-y-0 gap-0 overflow-hidden rounded-xl border border-ed-border bg-ed-panel p-0 shadow-ed-lg"
       >
         <div className="flex items-center gap-2.5 border-b border-ed-border px-4 py-3.5">
-          <div className="grid h-[26px] w-[26px] flex-none place-items-center rounded-lg bg-[image:var(--ed-grad)] text-[13px] text-white">✦</div>
+          <div className="grid h-6 w-6 flex-none place-items-center rounded-lg bg-[image:var(--ed-grad)] text-[13px] text-white">✦</div>
           <Input
             ref={inputRef}
             className="h-auto flex-1 border-none bg-transparent px-0 py-0 text-[15px] text-ed-text shadow-none outline-none focus-visible:ring-0 placeholder:text-ed-text-faint"
@@ -183,6 +188,19 @@ export function CommandPalette({
             })
           )}
         </div>
+        {onManageCustomActions && (
+          <button
+            type="button"
+            className="w-full border-t border-ed-border px-4 py-2 text-left text-[11.5px] font-semibold text-ed-text-faint hover:bg-ed-panel-soft hover:text-ed-text-secondary"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              onClose();
+              onManageCustomActions();
+            }}
+          >
+            ⚙ 管理自定义指令
+          </button>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -34,6 +34,8 @@ export interface EditProposal {
 export type AgentEvent =
   /** 流的第一条事件：本次对话归属的会话 id（新建或延续自客户端传入的 sessionId） */
   | { type: 'session'; sessionId: string }
+  /** 紧随 session 之后：本轮实际使用的预设与模型，供 trace/审计展示 */
+  | { type: 'meta'; presetId: string; presetName: string; model: string }
   /** 复杂任务开工前给出的分步计划（仅展示，不阻塞执行） */
   | { type: 'plan'; items: string[] }
   /** 进入新一轮推理 */
@@ -42,18 +44,42 @@ export type AgentEvent =
   | { type: 'thinking'; content: string }
   /** 准备调用工具 */
   | { type: 'tool_call'; id: string; name: string; args: Record<string, unknown> }
-  /** 工具返回 */
-  | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string }
+  /** 工具返回；content 为完整结果（供详细 trace 展开查看），summary 是一行摘要 */
+  | { type: 'tool_result'; id: string; name: string; ok: boolean; summary: string; content: string; durationMs: number }
   /** 最终回答的流式片段 */
   | { type: 'delta'; content: string }
   /** 一处编辑提案 */
   | { type: 'edit'; edit: EditProposal }
   /** 本轮累计引用到的知识库来源 */
   | { type: 'sources'; sources: RetrievedChunk[] }
-  | { type: 'done'; steps: number; edits: number }
+  /** 一次 LLM 往返的 token 用量（若上游返回了 usage） */
+  | { type: 'usage'; step: number; promptTokens: number; completionTokens: number; totalTokens: number }
+  | { type: 'done'; steps: number; edits: number; totalTokens?: number }
   | { type: 'error'; message: string };
 
 export type AgentMode = 'ask' | 'agent';
+
+/** 按项目配置的 Agent 预设：为空字段一律回退到内置默认行为（硬编码人设/全部工具/全局模型参数） */
+export interface AgentPreset {
+  id: string;
+  projectId: string;
+  name: string;
+  systemPrompt: string | null;
+  tools: string[] | null;
+  model: string | null;
+  temperature: number | null;
+  maxTokens: number | null;
+  isDefault: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AgentToolMeta {
+  name: string;
+  label: string;
+  description: string;
+  mutating: boolean;
+}
 
 export interface AgentTurn {
   role: 'user' | 'assistant';
@@ -77,4 +103,8 @@ export interface AgentRequest {
   enabledSources?: string[];
   /** 持久化会话 id；缺省时服务端会新建一个并通过 'session' 事件回传 */
   sessionId?: string;
+  /** 使用的 Agent 预设 id；缺省回退到项目默认预设，再退到内置硬编码行为 */
+  presetId?: string;
+  /** 沙盒/预览模式：提案仍会写入 proposals 表（支持沙盒内 Accept/Reject），但所属会话不计入正式会话列表与统计 */
+  sandbox?: boolean;
 }

@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 
-import type { AgentMode } from "@/types/agent";
+import type { AgentMode, AgentPreset } from "@/types/agent";
 
+import { fetchPresets } from "@/features/agent-presets/api/presets";
+import { PresetSettingsDialog } from "@/features/agent-presets/components/PresetSettingsDialog";
+import { loadPresetId, savePresetId } from "@/features/agent-presets/lib/preset-storage";
+import { SandboxPanel } from "@/features/agent-sandbox/components/SandboxPanel";
 import { AgentRail } from "@/features/agent/components/AgentRail";
+import { fetchCustomActions } from "@/features/custom-actions/api/custom-actions";
+import { CustomActionsDialog } from "@/features/custom-actions/components/CustomActionsDialog";
+import { toSelectionAction } from "@/features/custom-actions/lib/to-selection-action";
+import type { CustomQuickAction } from "@/types/agent";
 import { useAgentRail } from "@/features/agent/hooks/useAgentRail";
 import { useAgentRunner } from "@/features/agent/hooks/useAgentRunner";
 import { useAgentSession } from "@/features/agent/hooks/useAgentSession";
@@ -60,6 +68,43 @@ export function EditorPage() {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [previewSource, setPreviewSource] = useState<string | null>(null);
   const [mode, setMode] = useState<AgentMode>("agent");
+  const [presets, setPresets] = useState<AgentPreset[]>([]);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [presetSettingsOpen, setPresetSettingsOpen] = useState(false);
+  const [sandboxOpen, setSandboxOpen] = useState(false);
+  const [customActions, setCustomActions] = useState<CustomQuickAction[]>([]);
+  const [customActionsOpen, setCustomActionsOpen] = useState(false);
+
+  function reloadCustomActions(): void {
+    void fetchCustomActions(projectId).then(setCustomActions);
+  }
+
+  useEffect(() => {
+    reloadCustomActions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  function reloadPresets(): void {
+    void fetchPresets(projectId).then((list) => {
+      setPresets(list);
+      setActivePresetId((prev) => {
+        if (prev && list.some((p) => p.id === prev)) return prev;
+        const stored = loadPresetId(projectId);
+        if (stored && list.some((p) => p.id === stored)) return stored;
+        return list.find((p) => p.isDefault)?.id ?? list[0]?.id ?? null;
+      });
+    });
+  }
+
+  useEffect(() => {
+    reloadPresets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  function selectPreset(id: string): void {
+    setActivePresetId(id);
+    savePresetId(projectId, id);
+  }
 
   const { editorRef, editor, revision } = useEditorInstance({
     onSelectionUpdate: () => {
@@ -108,6 +153,7 @@ export function EditorPage() {
 
   const agent = useAgentRunner(editor, projectId, session, proposals, {
     enabledSources: () => sourcesPanelRef.current?.getEnabledSources(),
+    presetId: () => activePresetId ?? undefined,
     onBeforeRun: () => {
       bubbleRef.current?.hide();
       completion.cancel();
@@ -218,6 +264,7 @@ export function EditorPage() {
           onQuickAction={(prompt) => agent.run(prompt, "agent")}
           onReviewItemsChange={chips.sync}
           onDecision={proposals.onDecision}
+          customActions={customActions.map(toSelectionAction)}
         />
 
         {rail.open && <AgentRailResizer handleRef={rail.handleRef} />}
@@ -236,12 +283,38 @@ export function EditorPage() {
             onBeforeClear={beforeClearSession}
             onEditAction={proposals.onEditAction}
             onEditHover={proposals.onEditHover}
+            onEditActionMany={proposals.onEditActionMany}
+            onRegenerate={(turnId) => {
+              const removed = session.regenerateFrom(turnId);
+              if (removed) agent.run(removed.text, mode);
+            }}
             onSourcesChange={chips.sync}
             onPreviewSource={setPreviewSource}
             inputRef={agentInputRef}
+            presets={presets}
+            activePresetId={activePresetId}
+            onPresetChange={selectPreset}
+            onOpenPresetSettings={() => setPresetSettingsOpen(true)}
+            onOpenSandbox={() => setSandboxOpen(true)}
           />
         )}
       </div>
+
+      <PresetSettingsDialog
+        open={presetSettingsOpen}
+        projectId={projectId}
+        presets={presets}
+        onClose={() => setPresetSettingsOpen(false)}
+        onChanged={reloadPresets}
+      />
+      <SandboxPanel open={sandboxOpen} onClose={() => setSandboxOpen(false)} editor={editor} projectId={projectId} presets={presets} />
+      <CustomActionsDialog
+        open={customActionsOpen}
+        projectId={projectId}
+        actions={customActions}
+        onClose={() => setCustomActionsOpen(false)}
+        onChanged={reloadCustomActions}
+      />
 
       <EditorOverlays
         projectId={projectId}
@@ -254,6 +327,8 @@ export function EditorPage() {
             agent.run(prompt, m);
           },
           onClose: palette.hide,
+          customActions: customActions.map(toSelectionAction),
+          onManageCustomActions: () => setCustomActionsOpen(true),
         }}
         help={{ open: helpOpen, onClose: () => setHelpOpen(false) }}
         addSource={{

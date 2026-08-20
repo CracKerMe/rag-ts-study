@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { InlineTextEditor } from '@/features/editor/components/InlineTextEditor';
-import { actionsFor, getSelectionContext } from '@/features/editor/lib/selection-actions';
+import { actionsFor, getSelectionContext, type SelectionAction } from '@/features/editor/lib/selection-actions';
 import { Button } from '@/components/ui/button';
 
 export interface SelectionBubbleHandle {
@@ -14,8 +14,8 @@ export interface SelectionBubbleHandle {
 /** 选区浮动条：以 Ask AI 为主入口，快捷动作按选区上下文动态展开，另提供直接编辑选区文字的入口。 */
 export const SelectionBubble = forwardRef<
   SelectionBubbleHandle,
-  { editor: Editor; revision: number; bounds: () => DOMRect; onAsk: () => void; onQuickAction: (prompt: string) => void }
->(function SelectionBubble({ editor, bounds, onAsk, onQuickAction }, ref) {
+  { editor: Editor; revision: number; bounds: () => DOMRect; onAsk: () => void; onQuickAction: (prompt: string) => void; customActions?: SelectionAction[] }
+>(function SelectionBubble({ editor, bounds, onAsk, onQuickAction, customActions = [] }, ref) {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [editing, setEditing] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -84,12 +84,12 @@ export const SelectionBubble = forwardRef<
   if (!pos) return null;
 
   const ctx = getSelectionContext(editor);
-  const actions = actionsFor('bubble', ctx);
+  const actions = [...actionsFor('bubble', ctx), ...customActions.filter((a) => !a.needsSelection || ctx)];
 
   return (
     <div
       ref={rootRef}
-      className="bubble fixed z-[100] flex -translate-x-1/2 items-center gap-[3px] rounded-[11px] bg-[#1e2230] p-1.5 shadow-ed-lg"
+      className="bubble fixed z-[100] flex -translate-x-1/2 items-center gap-[3px] rounded-xl bg-[#1e2230] p-1.5 shadow-ed-lg"
       style={{ left: pos.left, top: pos.top }}
       onMouseDown={(e) => e.preventDefault()}
     >
@@ -112,7 +112,7 @@ export const SelectionBubble = forwardRef<
           >
             ✦ Ask AI <span className="rounded bg-white/20 px-1 text-[10.5px] opacity-80">⌘K</span>
           </Button>
-          <span className="mx-[3px] h-[17px] w-px bg-white/18" />
+          <span className="mx-[3px] h-4 w-px bg-white/18" />
           {ctx?.isSingleBlock && (
             <Button
               type="button"

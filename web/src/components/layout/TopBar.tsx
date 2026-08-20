@@ -85,7 +85,7 @@ export function TopBar({
       <div className="relative flex min-w-0 max-w-[160px] flex-1 items-center gap-2 rounded-full border border-ed-border bg-ed-panel-sunk py-1.5 pr-3 pl-[30px] text-[12.5px] text-ed-text-secondary sm:max-w-[320px] sm:flex-none">
         <FileText
           className={cn(
-            'absolute left-[11px] top-1/2 h-[15px] w-[15px] -translate-y-1/2',
+            'absolute left-[11px] top-1/2 h-4 w-4 -translate-y-1/2',
             doc.loaded ? 'text-ed-primary' : 'text-ed-text-faint',
           )}
           strokeWidth={2}
@@ -97,7 +97,7 @@ export function TopBar({
         <span
           role="status"
           aria-live="polite"
-          className="hidden items-center gap-[7px] rounded-full border border-[rgba(91,84,214,0.14)] bg-ed-primary-tint px-3 py-[5px] text-[12.5px] font-semibold text-ed-primary md:inline-flex"
+          className="hidden items-center gap-[7px] rounded-full border border-[rgba(91,84,214,0.14)] bg-ed-primary-tint px-3 py-1.5 text-[12.5px] font-semibold text-ed-primary md:inline-flex"
         >
           {doc.running && <span className="h-[7px] w-[7px] animate-[pulse_1.1s_ease-in-out_infinite] rounded-full bg-ed-primary" />}
           {doc.statusText}
@@ -111,7 +111,7 @@ export function TopBar({
           tooltip="导入 / 导出文档"
           label={<span>文档</span>}
           align="right"
-          triggerClassName="h-8 rounded-lg border border-ed-border bg-ed-panel px-[10px_10px_10px_14px] hover:border-ed-border-strong hover:bg-ed-panel-sunk"
+          triggerClassName="h-8 rounded-lg border border-ed-border bg-ed-panel pl-[14px] pr-2.5 hover:border-ed-border-strong hover:bg-ed-panel-sunk"
           items={[
             { key: 'upload', content: '导入文档…', onSelect: () => fileInputRef.current?.click() },
             { key: 'add-source', content: '添加知识库来源…', onSelect: onAddSource },
@@ -149,7 +149,7 @@ export function TopBar({
         type="button"
         variant="outline"
         className={cn(
-          'flex-none gap-1.5 border-ed-border px-2.5 text-ed-text hover:border-ed-border-strong hover:bg-ed-panel-sunk sm:px-3',
+          'flex-none gap-1.5 border-ed-border px-2.5 text-[12.5px] font-semibold text-ed-text hover:border-ed-border-strong hover:bg-ed-panel-sunk sm:px-3',
           agentRailOpen ? 'bg-ed-primary-soft text-ed-primary' : 'bg-ed-panel',
         )}
         aria-pressed={agentRailOpen}

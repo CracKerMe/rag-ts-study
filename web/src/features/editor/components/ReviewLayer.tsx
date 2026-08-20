@@ -19,6 +19,9 @@ export interface ReviewLayerHandle {
   acceptFocusedOrJump: () => void;
   rejectFocusedOrJump: () => void;
   rejectAll: (silent?: boolean) => Promise<void>;
+  /** 批量采纳/拒绝指定子集（来自 Agent 卡片的「采纳所选/拒绝所选」），单事务、单条撤销 */
+  acceptMany: (ids: string[]) => void;
+  rejectMany: (ids: string[]) => void;
 }
 
 function remaining(prefix: string, left: number): string {
@@ -211,6 +214,22 @@ export const ReviewLayer = forwardRef<
     if (!silent) toast(`已拒绝 ${n} 处改动`, 'ok');
   }
 
+  function acceptMany(ids: string[]): void {
+    if (ids.length === 0) return;
+    if (!editor.commands.acceptSuggestions(ids)) return;
+    ids.forEach((id) => onDecision(id, 'accepted'));
+    hide();
+    toast(`已采纳 ${ids.length} 处改动`, 'ok');
+  }
+
+  function rejectMany(ids: string[]): void {
+    if (ids.length === 0) return;
+    if (!editor.commands.rejectSuggestions(ids)) return;
+    ids.forEach((id) => onDecision(id, 'rejected'));
+    hide();
+    toast(`已拒绝 ${ids.length} 处改动`, 'ok');
+  }
+
   useImperativeHandle(
     ref,
     () => ({
@@ -239,6 +258,8 @@ export const ReviewLayer = forwardRef<
         });
       },
       rejectAll,
+      acceptMany,
+      rejectMany,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeId, cursor],
@@ -252,7 +273,7 @@ export const ReviewLayer = forwardRef<
         <div
           role="toolbar"
           aria-label="AI 改动审阅"
-          className="review-bar absolute bottom-[52px] left-1/2 z-40 flex max-w-[calc(100vw-32px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 whitespace-nowrap rounded-2xl bg-[rgba(30,34,48,0.94)] px-2 py-1.5 pl-3.5 text-[12.5px] font-semibold text-white shadow-ed-lg backdrop-blur-[10px]"
+          className="review-bar absolute bottom-[52px] left-1/2 z-40 flex max-w-[calc(100vw-32px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[rgba(30,34,48,0.94)] px-2 py-1.5 pl-3.5 text-[12.5px] font-semibold text-white shadow-ed-lg backdrop-blur-[10px]"
         >
           <span>
             <span className="mr-1 rounded-full bg-ed-accent px-2 py-px text-[11px] font-extrabold">{items.length}</span>处 AI 改动待审阅
@@ -260,8 +281,8 @@ export const ReviewLayer = forwardRef<
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
-            className="h-auto w-auto flex-none rounded-full px-[9px] py-[5px] text-white hover:bg-white/20 hover:text-white"
+            size="icon-sm"
+            className="flex-none rounded-full text-white hover:bg-white/20 hover:text-white"
             title="上一处（⇧⌥↑）"
             onClick={() => stepBy(-1)}
           >
@@ -273,8 +294,8 @@ export const ReviewLayer = forwardRef<
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
-            className="h-auto w-auto flex-none rounded-full px-[9px] py-[5px] text-white hover:bg-white/20 hover:text-white"
+            size="icon-sm"
+            className="flex-none rounded-full text-white hover:bg-white/20 hover:text-white"
             title="下一处（⇧⌥↓）"
             onClick={() => stepBy(1)}
           >
@@ -285,7 +306,7 @@ export const ReviewLayer = forwardRef<
             type="button"
             variant="default"
             size="sm"
-            className="h-auto flex-none rounded-full bg-[rgba(23,147,107,0.8)] px-2.5 py-[5px] text-white hover:bg-[rgba(23,147,107,1)]"
+            className="h-7 flex-none rounded-full bg-[rgba(23,147,107,0.8)] px-3 text-white hover:bg-[rgba(23,147,107,1)]"
             onClick={() => void acceptAll()}
           >
             全部采纳
@@ -294,7 +315,7 @@ export const ReviewLayer = forwardRef<
             type="button"
             variant="ghost"
             size="sm"
-            className="h-auto flex-none rounded-full px-2.5 py-[5px] text-white hover:bg-[rgba(229,72,77,0.85)] hover:text-white"
+            className="h-7 flex-none rounded-full px-3 text-white hover:bg-[rgba(229,72,77,0.85)] hover:text-white"
             onClick={() => void rejectAll()}
           >
             全部拒绝
@@ -324,7 +345,7 @@ export const ReviewLayer = forwardRef<
               </span>
               {active.reason && <span className="max-w-[150px] overflow-hidden text-ellipsis whitespace-nowrap px-2 text-[11.5px] text-ed-text-secondary">{active.reason}</span>}
               <span
-                className="flex-none px-1.5 text-[11px] text-ed-text-faint"
+                className="flex-none px-1.5 text-[11.5px] text-ed-text-faint"
                 dangerouslySetInnerHTML={{
                   __html:
                     active.kind === 'insert'
@@ -339,7 +360,7 @@ export const ReviewLayer = forwardRef<
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-auto flex-none rounded-lg px-[9px] py-1.5 text-[12.5px] font-bold text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text"
+                  className="h-auto flex-none rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text"
                   title={`换一种写法（${(active.variantIndex ?? 0) + 1}/${active.variantsHtml.length}）`}
                   onClick={cycleVariant}
                 >
@@ -351,7 +372,7 @@ export const ReviewLayer = forwardRef<
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-auto flex-none rounded-lg px-[9px] py-1.5 text-[12.5px] font-bold text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text"
+                  className="h-auto flex-none rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text"
                   title="编辑候选文本后再采纳"
                   onClick={() => setEditing(true)}
                 >
@@ -363,7 +384,7 @@ export const ReviewLayer = forwardRef<
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-auto rounded-lg px-[11px] py-1.5 text-[12.5px] font-bold text-ed-text hover:bg-ed-danger-bg hover:text-ed-danger"
+                className="h-auto rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold text-ed-text hover:bg-ed-danger-bg hover:text-ed-danger"
                 title="拒绝（恢复原文）"
                 onClick={() => void reject()}
               >
@@ -373,7 +394,7 @@ export const ReviewLayer = forwardRef<
                 type="button"
                 variant="default"
                 size="sm"
-                className="h-auto rounded-lg bg-ed-success px-[11px] py-1.5 text-[12.5px] font-bold text-white hover:bg-[#12805d]"
+                className="h-auto rounded-lg bg-ed-success px-2.5 py-1.5 text-[12.5px] font-bold text-white hover:bg-[#12805d]"
                 title="采纳（采用新文）"
                 onClick={accept}
               >
@@ -383,7 +404,7 @@ export const ReviewLayer = forwardRef<
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-auto rounded-lg px-2 py-1.5 text-[12.5px] font-bold text-ed-text-faint hover:bg-ed-panel-sunk"
+                className="h-auto rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold text-ed-text-faint hover:bg-ed-panel-sunk"
                 title="收起"
                 onClick={hide}
               >
