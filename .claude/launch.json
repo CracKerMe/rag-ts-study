@@ -11,7 +11,7 @@
     {
       "name": "client",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "frond-client", "dev"],
+      "runtimeArgs": ["--filter", "@rag-ts-study/web", "dev"],
       "port": 5173,
       "autoPort": true
     }

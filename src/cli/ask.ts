@@ -5,9 +5,12 @@ import { logger } from '../logger.js';
 import { answerQuestion } from '../rag.js';
 import { waitForReady } from '../services/weaviate.js';
 
+/** CLI 问答不感知 project 概念，统一归到这个固定项目下（与 src/ingest.ts 的 CLI_PROJECT_ID 保持一致） */
+const CLI_PROJECT_ID = 'cli';
+
 async function run(question: string): Promise<void> {
   process.stdout.write('\n助手: ');
-  const { sources } = await answerQuestion(question, (token) => process.stdout.write(token));
+  const { sources } = await answerQuestion(question, CLI_PROJECT_ID, (token) => process.stdout.write(token));
   process.stdout.write('\n\n');
   logger.info(`参考来源（Top ${config.retrieval.topK}）:`);
   sources.forEach((s, i) => {

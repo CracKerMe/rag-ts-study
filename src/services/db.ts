@@ -14,12 +14,20 @@ export function initDb(): Database.Database {
   db = new Database(config.sqlite.path);
   db.pragma('journal_mode = WAL');
   db.exec(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
       title TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id, updated_at);
     CREATE TABLE IF NOT EXISTS messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       session_id TEXT NOT NULL,
@@ -41,9 +49,11 @@ export function initDb(): Database.Database {
       decided_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS documents (
-      source TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      project_id TEXT NOT NULL,
       version INTEGER NOT NULL DEFAULT 1,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (source, project_id)
     );
     CREATE TABLE IF NOT EXISTS memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,19 +70,65 @@ function d(): Database.Database {
   return db;
 }
 
+// ---------- projects ----------
+
+export interface ProjectRow {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function createProject(id: string, name: string): ProjectRow {
+  const now = Date.now();
+  d().prepare('INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, name, now, now);
+  return { id, name, createdAt: now, updatedAt: now };
+}
+
+export function listProjects(): ProjectRow[] {
+  return d()
+    .prepare('SELECT id, name, created_at as createdAt, updated_at as updatedAt FROM projects ORDER BY updated_at DESC')
+    .all() as ProjectRow[];
+}
+
+export function getProject(id: string): ProjectRow | undefined {
+  return d().prepare('SELECT id, name, created_at as createdAt, updated_at as updatedAt FROM projects WHERE id = ?').get(id) as
+    | ProjectRow
+    | undefined;
+}
+
+/** 级联删除该项目下的会话/消息/提案/文档版本记录（不含 Weaviate 里的向量数据，调用方需另行清理） */
+export function deleteProject(id: string): void {
+  const database = d();
+  const tx = database.transaction((projectId: string) => {
+    const sessionIds = database.prepare('SELECT id FROM sessions WHERE project_id = ?').all(projectId) as Array<{ id: string }>;
+    for (const { id: sessionId } of sessionIds) {
+      database.prepare('DELETE FROM messages WHERE session_id = ?').run(sessionId);
+      database.prepare('DELETE FROM proposals WHERE session_id = ?').run(sessionId);
+    }
+    database.prepare('DELETE FROM sessions WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM documents WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
+  });
+  tx(id);
+}
+
 // ---------- sessions ----------
 
 export interface SessionRow {
   id: string;
+  projectId: string;
   title: string;
   createdAt: number;
   updatedAt: number;
 }
 
-export function createSession(id: string, title = '未命名会话'): SessionRow {
+export function createSession(id: string, projectId: string, title = '未命名会话'): SessionRow {
   const now = Date.now();
-  d().prepare('INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, title, now, now);
-  return { id, title, createdAt: now, updatedAt: now };
+  d()
+    .prepare('INSERT INTO sessions (id, project_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, projectId, title, now, now);
+  return { id, projectId, title, createdAt: now, updatedAt: now };
 }
 
 export function touchSession(id: string): void {
@@ -80,16 +136,18 @@ export function touchSession(id: string): void {
 }
 
 export function getSession(id: string): SessionRow | undefined {
-  const row = d().prepare('SELECT id, title, created_at as createdAt, updated_at as updatedAt FROM sessions WHERE id = ?').get(id) as
-    | SessionRow
-    | undefined;
+  const row = d()
+    .prepare('SELECT id, project_id as projectId, title, created_at as createdAt, updated_at as updatedAt FROM sessions WHERE id = ?')
+    .get(id) as SessionRow | undefined;
   return row;
 }
 
-export function listSessions(limit = 50): SessionRow[] {
+export function listSessions(projectId: string, limit = 50): SessionRow[] {
   return d()
-    .prepare('SELECT id, title, created_at as createdAt, updated_at as updatedAt FROM sessions ORDER BY updated_at DESC LIMIT ?')
-    .all(limit) as SessionRow[];
+    .prepare(
+      'SELECT id, project_id as projectId, title, created_at as createdAt, updated_at as updatedAt FROM sessions WHERE project_id = ? ORDER BY updated_at DESC LIMIT ?',
+    )
+    .all(projectId, limit) as SessionRow[];
 }
 
 export function deleteSession(id: string): void {
@@ -167,37 +225,42 @@ export function getProposal(proposalId: string): { sessionId: string; edit: Edit
 
 export interface DocumentRow {
   source: string;
+  projectId: string;
   version: number;
   updatedAt: number;
 }
 
 /** 每次成功入库（新建或重新入库同名来源）调用一次，版本号 +1 */
-export function touchDocument(source: string): DocumentRow {
+export function touchDocument(source: string, projectId: string): DocumentRow {
   const database = d();
-  const existing = database.prepare('SELECT source, version, updated_at as updatedAt FROM documents WHERE source = ?').get(source) as
-    | DocumentRow
-    | undefined;
+  const existing = database
+    .prepare('SELECT source, project_id as projectId, version, updated_at as updatedAt FROM documents WHERE source = ? AND project_id = ?')
+    .get(source, projectId) as DocumentRow | undefined;
   const now = Date.now();
   if (existing) {
     const version = existing.version + 1;
-    database.prepare('UPDATE documents SET version = ?, updated_at = ? WHERE source = ?').run(version, now, source);
-    return { source, version, updatedAt: now };
+    database.prepare('UPDATE documents SET version = ?, updated_at = ? WHERE source = ? AND project_id = ?').run(version, now, source, projectId);
+    return { source, projectId, version, updatedAt: now };
   }
-  database.prepare('INSERT INTO documents (source, version, updated_at) VALUES (?, 1, ?)').run(source, now);
-  return { source, version: 1, updatedAt: now };
+  database.prepare('INSERT INTO documents (source, project_id, version, updated_at) VALUES (?, ?, 1, ?)').run(source, projectId, now);
+  return { source, projectId, version: 1, updatedAt: now };
 }
 
-export function listDocuments(): DocumentRow[] {
-  return d().prepare('SELECT source, version, updated_at as updatedAt FROM documents').all() as DocumentRow[];
+export function listDocuments(projectId: string): DocumentRow[] {
+  return d()
+    .prepare('SELECT source, project_id as projectId, version, updated_at as updatedAt FROM documents WHERE project_id = ?')
+    .all(projectId) as DocumentRow[];
 }
 
-export function getDocumentVersion(source: string): number {
-  const row = d().prepare('SELECT version FROM documents WHERE source = ?').get(source) as { version: number } | undefined;
+export function getDocumentVersion(source: string, projectId: string): number {
+  const row = d().prepare('SELECT version FROM documents WHERE source = ? AND project_id = ?').get(source, projectId) as
+    | { version: number }
+    | undefined;
   return row?.version ?? 1;
 }
 
-export function deleteDocument(source: string): void {
-  d().prepare('DELETE FROM documents WHERE source = ?').run(source);
+export function deleteDocument(source: string, projectId: string): void {
+  d().prepare('DELETE FROM documents WHERE source = ? AND project_id = ?').run(source, projectId);
 }
 
 // ---------- memories（跨会话的长期记忆：用户偏好 / reject 理由） ----------

@@ -111,6 +111,7 @@ export async function runAgent(
   messages.push({ role: 'user', content: req.message });
 
   const ctx: ToolContext = {
+    projectId: req.projectId,
     blocks: req.blocks,
     selection: req.selection ?? null,
     emit,

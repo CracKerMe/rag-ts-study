@@ -33,13 +33,13 @@ g.getSelection = () => null;
 const { Editor } = await import("@tiptap/core");
 const { default: StarterKit } = await import("@tiptap/starter-kit");
 const { AiSuggestion, listSuggestions } = await import(
-  "../frond-client/src/client/editor/ai-suggestion.js"
+  "../web/src/features/editor/extensions/ai-suggestion.js"
 );
 const { scanBlocks, toDocBlocks, selectionInfo, resolveProposal } =
-  await import("../frond-client/src/client/editor/blocks.js");
-const { md } = await import("../frond-client/src/client/lib/markdown.js");
+  await import("../web/src/features/editor/lib/blocks.js");
+const { md } = await import("../web/src/lib/markdown.js");
 type EditProposal =
-  import("../frond-client/src/client/agent/protocol.js").EditProposal;
+  import("../web/src/types/agent.js").EditProposal;
 
 let failures = 0;
 function assert(cond: any, msg: string): void {

@@ -61,6 +61,8 @@ export interface AgentTurn {
 }
 
 export interface AgentRequest {
+  /** 所属项目 id，知识库检索与会话都严格限定在该项目内 */
+  projectId: string;
   /** 用户的自然语言指令 */
   message: string;
   /** ask = 只读（问答/解释）；agent = 可提出文档编辑 */

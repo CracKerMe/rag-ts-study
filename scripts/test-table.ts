@@ -40,7 +40,7 @@ const { default: TableRow } = await import("@tiptap/extension-table-row");
 const { default: TableHeader } = await import("@tiptap/extension-table-header");
 const { default: TableCell } = await import("@tiptap/extension-table-cell");
 const { buildCommandMap } = await import(
-  "../frond-client/src/client/editor/setup.js"
+  "../web/src/features/editor/lib/editor-setup.js"
 );
 
 let failures = 0;

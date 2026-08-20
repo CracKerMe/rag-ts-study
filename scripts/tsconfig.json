@@ -1,0 +1,16 @@
+{
+  "//": "跨包集成测试：在 Node(jsdom) 里同时加载服务端 src/ 与前端 web/src/，因此需要 web 的 @/ 别名",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": "..",
+    "paths": { "@/*": ["web/src/*"] }
+  },
+  "include": ["**/*.ts"]
+}

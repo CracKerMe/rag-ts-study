@@ -39,14 +39,15 @@ const IMPROVE_ACTIONS: Record<string, string> = {
 export async function improveText(
   text: string,
   action: string,
+  projectId: string,
   onToken?: (token: string) => void,
 ): Promise<ImproveResult> {
   const [vector] = await embedder.embed([text]);
   const { topK, searchMode, hybridAlpha } = config.retrieval;
   const sources =
     searchMode === 'hybrid'
-      ? await hybridSearch(text, vector, topK, hybridAlpha)
-      : await nearVectorSearch(vector, topK);
+      ? await hybridSearch(text, vector, topK, hybridAlpha, projectId)
+      : await nearVectorSearch(vector, topK, projectId);
 
   const context = sources
     .map((c, i) => `[资料${i + 1}]（来源: ${c.source}，块 ${c.chunkIndex}）\n${c.text}`)
@@ -80,14 +81,15 @@ export async function improveText(
  */
 export async function answerQuestion(
   question: string,
+  projectId: string,
   onToken?: (token: string) => void,
 ): Promise<RagAnswer> {
   const [vector] = await embedder.embed([question]);
   const { topK, searchMode, hybridAlpha } = config.retrieval;
   const sources =
     searchMode === 'hybrid'
-      ? await hybridSearch(question, vector, topK, hybridAlpha)
-      : await nearVectorSearch(vector, topK);
+      ? await hybridSearch(question, vector, topK, hybridAlpha, projectId)
+      : await nearVectorSearch(vector, topK, projectId);
 
   const context = sources
     .map((c, i) => `[资料${i + 1}]（来源: ${c.source}，块 ${c.chunkIndex}）\n${c.text}`)
@@ -146,13 +148,13 @@ const MIN_SOURCE_RELEVANCE = 0.05;
  * 而是按 source 聚合成候选来源列表——用户要选的是"哪些文档进入检索范围"，
  * 不是"哪几个分块"，所以这里按来源去重并保留其最佳命中作为佐证片段。
  */
-export async function searchSources(query: string, limit = 30): Promise<SourceHit[]> {
+export async function searchSources(query: string, projectId: string, limit = 30): Promise<SourceHit[]> {
   const [vector] = await embedder.embed([query]);
   const { searchMode, hybridAlpha } = config.retrieval;
   const chunks =
     searchMode === 'hybrid'
-      ? await hybridSearch(query, vector, limit, hybridAlpha)
-      : await nearVectorSearch(vector, limit);
+      ? await hybridSearch(query, vector, limit, hybridAlpha, projectId)
+      : await nearVectorSearch(vector, limit, projectId);
 
   const grouped = new Map<string, SourceHit>();
   for (const chunk of chunks) {

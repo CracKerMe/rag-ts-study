@@ -15,6 +15,7 @@ function headers(): Record<string, string> {
 export interface UpsertRecord {
   text: string;
   source: string;
+  projectId: string;
   chunkIndex: number;
   metadata: string;
   vector: number[];
@@ -42,11 +43,16 @@ export async function ensureSchema(): Promise<void> {
 
   const check = await fetch(`${baseUrl()}/v1/schema/${className}`, { headers: headers() });
   if (check.status === 200) {
-    // class 已存在（可能是旧版本 schema），幂等补上 createdAt 属性；已存在时 Weaviate 会返回 422，直接忽略
+    // class 已存在（可能是旧版本 schema），幂等补上新增属性；已存在时 Weaviate 会返回 422，直接忽略
     await fetch(`${baseUrl()}/v1/schema/${className}/properties`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ name: 'createdAt', dataType: ['date'] }),
+    }).catch(() => {});
+    await fetch(`${baseUrl()}/v1/schema/${className}/properties`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ name: 'projectId', dataType: ['text'] }),
     }).catch(() => {});
     return;
   }
@@ -63,6 +69,7 @@ export async function ensureSchema(): Promise<void> {
       // 故换成真正的中文分词（依赖 docker-compose.yml 里的 ENABLE_TOKENIZER_GSE_CH + 词典路径符号链接）
       { name: 'text', dataType: ['text'], tokenization: 'gse_ch' },
       { name: 'source', dataType: ['text'] },
+      { name: 'projectId', dataType: ['text'] },
       { name: 'chunkIndex', dataType: ['int'] },
       { name: 'metadata', dataType: ['text'] },
       { name: 'createdAt', dataType: ['date'] },
@@ -87,7 +94,7 @@ export async function batchInsert(records: UpsertRecord[]): Promise<void> {
 
   const objects = records.map((r) => ({
     class: className,
-    properties: { text: r.text, source: r.source, chunkIndex: r.chunkIndex, metadata: r.metadata, createdAt },
+    properties: { text: r.text, source: r.source, projectId: r.projectId, chunkIndex: r.chunkIndex, metadata: r.metadata, createdAt },
     vector: r.vector,
   }));
 
@@ -111,26 +118,29 @@ export async function batchInsert(records: UpsertRecord[]): Promise<void> {
 }
 
 /**
- * 按来源过滤的 where 子句：
- * - undefined：不过滤（全库检索，向后兼容旧调用方）
- * - []：调用方已在外层拦截（见 nearVectorSearch/hybridSearch），这里不会被调用
- * - 非空数组：单个来源用 Equal，多个用 Or 组合
+ * 组装 where 子句：始终按 projectId 过滤（项目间数据严格隔离），可选再按来源过滤：
+ * - sources 为 undefined：项目内不再按来源过滤（全库检索）
+ * - sources 为 []：调用方已在外层拦截（见 nearVectorSearch/hybridSearch），这里不会被调用
+ * - sources 为非空数组：单个来源用 Equal，多个用 Or 组合，与 projectId 条件 And 在一起
  */
-function sourceWhereClause(sources?: string[]): string {
-  if (!sources || sources.length === 0) return '';
-  if (sources.length === 1) {
-    return `where: { path: ["source"], operator: Equal, valueText: ${JSON.stringify(sources[0])} }`;
+function buildWhere(projectId: string, sources?: string[]): string {
+  const projectClause = `{ path: ["projectId"], operator: Equal, valueText: ${JSON.stringify(projectId)} }`;
+  if (!sources || sources.length === 0) {
+    return `where: ${projectClause}`;
   }
-  const operands = sources.map((s) => `{ path: ["source"], operator: Equal, valueText: ${JSON.stringify(s)} }`).join(', ');
-  return `where: { operator: Or, operands: [${operands}] }`;
+  const sourceClause =
+    sources.length === 1
+      ? `{ path: ["source"], operator: Equal, valueText: ${JSON.stringify(sources[0])} }`
+      : `{ operator: Or, operands: [${sources.map((s) => `{ path: ["source"], operator: Equal, valueText: ${JSON.stringify(s)} }`).join(', ')}] }`;
+  return `where: { operator: And, operands: [${projectClause}, ${sourceClause}] }`;
 }
 
 /** 向量相似度检索 Top-K；传入 sources 时只在这些来源范围内检索，空数组直接返回空结果 */
-export async function nearVectorSearch(vector: number[], limit: number, sources?: string[]): Promise<RetrievedChunk[]> {
+export async function nearVectorSearch(vector: number[], limit: number, projectId: string, sources?: string[]): Promise<RetrievedChunk[]> {
   if (sources && sources.length === 0) return [];
   const { className } = config.weaviate;
-  const where = sourceWhereClause(sources);
-  const query = `{ Get { ${className} (nearVector: { vector: ${JSON.stringify(vector)} } limit: ${limit}${where ? ` ${where}` : ''}) { text source chunkIndex metadata _additional { distance } } } }`;
+  const where = buildWhere(projectId, sources);
+  const query = `{ Get { ${className} (nearVector: { vector: ${JSON.stringify(vector)} } limit: ${limit} ${where}) { text source chunkIndex metadata _additional { distance } } } }`;
 
   const res = await fetch(`${baseUrl()}/v1/graphql`, {
     method: 'POST',
@@ -157,11 +167,11 @@ export async function nearVectorSearch(vector: number[], limit: number, sources?
 }
 
 /** 纯 BM25 关键词检索：仅用于识别"真正命中关键词"的分块，给 hybridSearch 的零命中降权做依据 */
-async function bm25HitKeys(queryText: string, limit: number, sources?: string[]): Promise<Set<string>> {
+async function bm25HitKeys(queryText: string, limit: number, projectId: string, sources?: string[]): Promise<Set<string>> {
   const { className } = config.weaviate;
   const bm25 = { query: queryText, properties: ['text'] };
-  const where = sourceWhereClause(sources);
-  const query = `{ Get { ${className} (bm25: ${toGraphQLArg(bm25)} limit: ${limit}${where ? ` ${where}` : ''}) { source chunkIndex } } }`;
+  const where = buildWhere(projectId, sources);
+  const query = `{ Get { ${className} (bm25: ${toGraphQLArg(bm25)} limit: ${limit} ${where}) { source chunkIndex } } }`;
 
   const res = await fetch(`${baseUrl()}/v1/graphql`, {
     method: 'POST',
@@ -193,6 +203,7 @@ export async function hybridSearch(
   vector: number[],
   limit: number,
   alpha: number,
+  projectId: string,
   sources?: string[],
 ): Promise<RetrievedChunk[]> {
   if (sources && sources.length === 0) return [];
@@ -203,8 +214,8 @@ export async function hybridSearch(
     alpha,
     properties: ['text'],
   };
-  const where = sourceWhereClause(sources);
-  const query = `{ Get { ${className} (hybrid: ${toGraphQLArg(hybrid)} limit: ${limit}${where ? ` ${where}` : ''}) { text source chunkIndex metadata _additional { score } } } }`;
+  const where = buildWhere(projectId, sources);
+  const query = `{ Get { ${className} (hybrid: ${toGraphQLArg(hybrid)} limit: ${limit} ${where}) { text source chunkIndex metadata _additional { score } } } }`;
 
   const [res, hitKeys] = await Promise.all([
     fetch(`${baseUrl()}/v1/graphql`, {
@@ -212,7 +223,7 @@ export async function hybridSearch(
       headers: headers(),
       body: JSON.stringify({ query }),
     }),
-    bm25HitKeys(queryText, Math.max(limit * 3, 30), sources),
+    bm25HitKeys(queryText, Math.max(limit * 3, 30), projectId, sources),
   ]);
   if (!res.ok) {
     throw new Error(`[weaviate] GraphQL 查询失败 (HTTP ${res.status}): ${await res.text().catch(() => '')}`);
@@ -255,9 +266,10 @@ export interface SourceSummary {
 }
 
 /** 按 source 分组列出已入库文档（供「检索来源」面板使用），含历史无 createdAt 的数据 */
-export async function listSources(): Promise<SourceSummary[]> {
+export async function listSources(projectId: string): Promise<SourceSummary[]> {
   const { className } = config.weaviate;
-  const query = `{ Aggregate { ${className} (groupBy: ["source"]) { groupedBy { value } meta { count } createdAt { minimum } } } }`;
+  const where = buildWhere(projectId);
+  const query = `{ Aggregate { ${className} (groupBy: ["source"] ${where}) { groupedBy { value } meta { count } createdAt { minimum } } } }`;
 
   const res = await fetch(`${baseUrl()}/v1/graphql`, {
     method: 'POST',
@@ -283,13 +295,19 @@ export async function listSources(): Promise<SourceSummary[]> {
     .filter((s) => s.source);
 }
 
-/** 删除某个来源在知识库中的全部分块 */
-export async function deleteBySource(source: string): Promise<void> {
+/** 删除某个来源在知识库中的全部分块（限定在该项目内，避免误删同名文件在其他项目下的数据） */
+export async function deleteBySource(source: string, projectId: string): Promise<void> {
   const { className } = config.weaviate;
   const body = {
     match: {
       class: className,
-      where: { path: ['source'], operator: 'Equal', valueText: source },
+      where: {
+        operator: 'And',
+        operands: [
+          { path: ['source'], operator: 'Equal', valueText: source },
+          { path: ['projectId'], operator: 'Equal', valueText: projectId },
+        ],
+      },
     },
   };
   const res = await fetch(`${baseUrl()}/v1/batch/objects`, {
@@ -302,6 +320,25 @@ export async function deleteBySource(source: string): Promise<void> {
   }
 }
 
+/** 删除某个项目在知识库中的全部数据，供删除项目时级联清理 */
+export async function deleteByProject(projectId: string): Promise<void> {
+  const { className } = config.weaviate;
+  const body = {
+    match: {
+      class: className,
+      where: { path: ['projectId'], operator: 'Equal', valueText: projectId },
+    },
+  };
+  const res = await fetch(`${baseUrl()}/v1/batch/objects`, {
+    method: 'DELETE',
+    headers: headers(),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`[weaviate] 删除项目数据失败 (HTTP ${res.status}): ${await res.text().catch(() => '')}`);
+  }
+}
+
 export interface SourceChunkPreview {
   chunkIndex: number;
   /** 该 chunk 所属的 Markdown 标题；无标题时为空串 */
@@ -310,13 +347,10 @@ export interface SourceChunkPreview {
 }
 
 /** 按 chunkIndex 升序列出某个来源的全部分块，供「来源预览」使用 */
-export async function listChunksBySource(source: string): Promise<SourceChunkPreview[]> {
+export async function listChunksBySource(source: string, projectId: string): Promise<SourceChunkPreview[]> {
   const { className } = config.weaviate;
-  const query =
-    `{ Get { ${className} (` +
-    `where: { path: ["source"], operator: Equal, valueText: ${JSON.stringify(source)} } ` +
-    `sort: [{ path: ["chunkIndex"], order: asc }] limit: 500` +
-    `) { text chunkIndex metadata } } }`;
+  const where = buildWhere(projectId, [source]);
+  const query = `{ Get { ${className} (${where} sort: [{ path: ["chunkIndex"], order: asc }] limit: 500) { text chunkIndex metadata } } }`;
 
   const res = await fetch(`${baseUrl()}/v1/graphql`, {
     method: 'POST',

@@ -1,0 +1,244 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* 显式声明类名扫描范围：本文件已不在 src/ 根，别依赖 Tailwind 的自动探测 */
+@source "../../";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI",
+    "Microsoft YaHei", sans-serif;
+
+  /* 画布与面板：纯白卡浮在冷灰画布上，制造层次（editor-shell 设计令牌） */
+  --color-ed-bg: #edeef4;
+  --color-ed-bg-accent: #e7e8f3;
+  --color-ed-panel: #ffffff;
+  --color-ed-panel-soft: #f7f8fc;
+  --color-ed-panel-sunk: #f1f2f7;
+
+  /* 主色：克制的靛紫 */
+  --color-ed-primary: #5b54d6;
+  --color-ed-primary-hover: #4942c6;
+  --color-ed-primary-soft: #ececfc;
+  --color-ed-primary-tint: #f3f2fe;
+
+  /* AI 强调色 */
+  --color-ed-accent: #8b5cff;
+  --color-ed-accent-2: #b06bff;
+
+  /* 文字阶梯 */
+  --color-ed-text: #16181f;
+  --color-ed-text-strong: #0f1117;
+  --color-ed-text-secondary: #5c6271;
+  --color-ed-text-faint: #969cab;
+
+  /* 描边阶梯 */
+  --color-ed-border: #e6e8f1;
+  --color-ed-border-soft: #eef0f6;
+  --color-ed-border-strong: #d6d9e6;
+
+  /* 语义色 */
+  --color-ed-danger: #e5484d;
+  --color-ed-danger-bg: #fdecec;
+  --color-ed-success: #15a06b;
+  --color-ed-success-bg: #e7f7f0;
+  --color-ed-warn: #c0811f;
+  --color-ed-warn-bg: #fbf2e0;
+
+  /* diff 配色：比语义色阶更克制，专用于「行内改动」场景 */
+  --color-ed-diff-add-bg: #e3f3e9;
+  --color-ed-diff-add-text: #1f5c3f;
+  --color-ed-diff-add-line: #4a9b70;
+  --color-ed-diff-del-bg: #f2f3f6;
+  --color-ed-diff-del-text: #8b92a3;
+  --color-ed-diff-del-line: #c3c8d4;
+
+  --radius-ed-lg: 16px;
+  --radius-ed-md: 12px;
+  --radius-ed-sm: 9px;
+
+  --shadow-ed-sm: 0 1px 2px rgba(20, 24, 45, 0.05), 0 1px 3px rgba(20, 24, 45, 0.06);
+  --shadow-ed: 0 6px 20px rgba(20, 24, 45, 0.07), 0 1px 4px rgba(20, 24, 45, 0.05);
+  --shadow-ed-lg: 0 16px 44px rgba(18, 22, 50, 0.18);
+}
+
+/* ---------- 深色模式：由 <html class="dark"> 驱动 ----------
+ * 注意：这里不能再用 @theme（那是一次性生成 utility 的编译期指令），
+ * 直接重新赋值同名自定义属性即可，Tailwind 生成的 utility 引用的就是这些变量。
+ * .dark 类由 useTheme 钩子根据「显式选择 / 跟随系统」计算后写到 <html> 上，
+ * 因此这里不需要再重复 media query 与 [data-theme] 两套分支。
+ */
+.dark {
+  --color-ed-bg: #14151c;
+  --color-ed-bg-accent: #191b24;
+  --color-ed-panel: #1c1e28;
+  --color-ed-panel-soft: #20222d;
+  --color-ed-panel-sunk: #191a23;
+
+  --color-ed-primary: #8b83ff;
+  --color-ed-primary-hover: #a29bff;
+  --color-ed-primary-soft: #2a2a45;
+  --color-ed-primary-tint: #23233a;
+
+  --color-ed-accent: #a48bff;
+  --color-ed-accent-2: #c48bff;
+
+  --color-ed-text: #e7e8ee;
+  --color-ed-text-strong: #f7f7fb;
+  --color-ed-text-secondary: #9ba0b3;
+  --color-ed-text-faint: #6b7080;
+
+  --color-ed-border: #2c2f3d;
+  --color-ed-border-soft: #262835;
+  --color-ed-border-strong: #3a3d4e;
+
+  --color-ed-danger: #f47274;
+  --color-ed-danger-bg: #3a2226;
+  --color-ed-success: #4ac997;
+  --color-ed-success-bg: #1c3329;
+  --color-ed-warn: #e0a94b;
+  --color-ed-warn-bg: #392c17;
+
+  --color-ed-diff-add-bg: #1c3329;
+  --color-ed-diff-add-text: #7fd6ab;
+  --color-ed-diff-add-line: #4ac997;
+  --color-ed-diff-del-bg: #262835;
+  --color-ed-diff-del-text: #80869b;
+  --color-ed-diff-del-line: #454a5e;
+
+  --shadow-ed-sm: 0 1px 2px rgba(0, 0, 0, 0.24), 0 1px 3px rgba(0, 0, 0, 0.22);
+  --shadow-ed: 0 6px 20px rgba(0, 0, 0, 0.32), 0 1px 4px rgba(0, 0, 0, 0.22);
+  --shadow-ed-lg: 0 16px 44px rgba(0, 0, 0, 0.5);
+
+  --page-bg: #14151c;
+  --page-text: #e7e8ee;
+  --page-accent: #8b83ff;
+}
+
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI",
+    "Microsoft YaHei", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+
+  /* 全局页面色板：route-error 专用，避免色值散落在多个文件里 */
+  --page-bg: #f6f7f9;
+  --page-text: #1a1d24;
+  --page-accent: #4c6fff;
+  color-scheme: light dark;
+
+  /* shadcn 语义令牌：直接映射到既有的 ed-* 设计令牌，避免维护两套色板 */
+  --background: var(--color-ed-bg);
+  --foreground: var(--color-ed-text);
+  --card: var(--color-ed-panel);
+  --card-foreground: var(--color-ed-text);
+  --popover: var(--color-ed-panel);
+  --popover-foreground: var(--color-ed-text);
+  --primary: var(--color-ed-primary);
+  --primary-foreground: #ffffff;
+  --secondary: var(--color-ed-panel-soft);
+  --secondary-foreground: var(--color-ed-text);
+  --muted: var(--color-ed-panel-sunk);
+  --muted-foreground: var(--color-ed-text-secondary);
+  --accent: var(--color-ed-primary-soft);
+  --accent-foreground: var(--color-ed-primary);
+  --destructive: var(--color-ed-danger);
+  --destructive-foreground: #ffffff;
+  --border: var(--color-ed-border);
+  --input: var(--color-ed-border);
+  --ring: var(--color-ed-primary);
+  --radius: var(--radius-ed-md);
+  --sidebar: var(--color-ed-panel);
+  --sidebar-foreground: var(--color-ed-text);
+  --sidebar-primary: var(--color-ed-primary);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--color-ed-primary-soft);
+  --sidebar-accent-foreground: var(--color-ed-primary);
+  --sidebar-border: var(--color-ed-border);
+  --sidebar-ring: var(--color-ed-primary);
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+.route-error {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background: var(--page-bg);
+  color: var(--page-text);
+  text-align: center;
+}
+
+.route-error a {
+  color: var(--page-accent);
+  font-weight: 700;
+}
+
+@theme inline {
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  button:not(:disabled), [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  html {
+    @apply font-sans;
+  }
+}

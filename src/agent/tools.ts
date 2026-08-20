@@ -8,6 +8,7 @@ import type { AgentEvent, AgentMode, DocBlock, EditProposal } from './types.js';
 
 /** 工具执行期间共享的会话上下文 */
 export interface ToolContext {
+  projectId: string;
   blocks: DocBlock[];
   selection?: { blockIds: number[]; text: string } | null;
   emit: (event: AgentEvent) => void;
@@ -226,13 +227,13 @@ const searchKnowledge: Tool = {
     const [vector] = await embedder.embed([query]);
     const chunks =
       searchMode === 'hybrid'
-        ? await hybridSearch(query, vector, k, hybridAlpha, ctx.enabledSources)
-        : await nearVectorSearch(vector, k, ctx.enabledSources);
+        ? await hybridSearch(query, vector, k, hybridAlpha, ctx.projectId, ctx.enabledSources)
+        : await nearVectorSearch(vector, k, ctx.projectId, ctx.enabledSources);
 
     for (const c of chunks) {
       const dup = ctx.sources.some((s) => s.source === c.source && s.chunkIndex === c.chunkIndex);
       // version > 1 说明该来源被重新入库过至少一次，提示用户这段引用可能来自已更新的文档
-      if (!dup) ctx.sources.push({ ...c, stale: getDocumentVersion(c.source) > 1 });
+      if (!dup) ctx.sources.push({ ...c, stale: getDocumentVersion(c.source, ctx.projectId) > 1 });
     }
 
     if (chunks.length === 0) {

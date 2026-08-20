@@ -12,21 +12,25 @@ import { completeInline } from './complete.js';
 import { runAgent } from './agent/loop.js';
 import type { AgentEvent, AgentMode, AgentRequest, AgentTurn, DocBlock, EditProposal } from './agent/types.js';
 import { config } from './config.js';
-import { deleteBySource, ensureSchema, listChunksBySource, listSources, waitForReady } from './services/weaviate.js';
+import { deleteByProject, deleteBySource, ensureSchema, listChunksBySource, listSources, waitForReady } from './services/weaviate.js';
 import { isSupported, parseDocument } from './services/document.js';
 import {
   addMemory,
   appendMessage,
+  createProject,
   createSession,
   decideProposal,
   deleteDocument,
   deleteMemory,
+  deleteProject,
   deleteSession,
+  getProject,
   getSession,
   initDb,
   listAllMemories,
   listDocuments,
   listMessages,
+  listProjects,
   listSessions,
   maybeRenameSession,
   saveProposal,
@@ -35,9 +39,12 @@ import {
 const app = express();
 app.use(express.json({ limit: '8mb' })); // Agent 请求会带上整篇文档的块列表
 
+/** 首页旧 Playground（/ingest、/ask）不接入 Project 概念，统一落在这个固定项目桶下，与 Editor 的各 Project 互相隔离 */
+const LEGACY_PROJECT_ID = 'playground';
+
 // TanStack Router 前端生产构建；API 与 SPA 同源部署。
 const here = fileURLToPath(new URL('.', import.meta.url));
-const frontendDist = join(here, '../frond-client/dist');
+const frontendDist = join(here, '../web/dist');
 app.use(express.static(frontendDist));
 
 // 上传：写入系统临时目录并保留原始扩展名，便于 parseDocument 识别
@@ -88,16 +95,60 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
 });
 
+// ---------- 项目管理：Editor 的资料（sources/documents）与会话都严格隔离在各自项目下 ----------
+
+app.get('/api/projects', (_req, res) => {
+  res.json({ ok: true, projects: listProjects() });
+});
+
+app.post('/api/projects', (req, res) => {
+  const name = String(req.body?.name ?? '').trim().slice(0, 100);
+  if (!name) {
+    res.status(400).json({ error: '缺少 name 字段' });
+    return;
+  }
+  const project = createProject(randomUUID(), name);
+  res.json({ ok: true, project });
+});
+
+app.delete('/api/projects/:id', async (req, res) => {
+  const id = req.params.id;
+  if (!getProject(id)) {
+    res.status(404).json({ error: '项目不存在' });
+    return;
+  }
+  try {
+    logger.info(`[projects] 删除项目: ${id}`);
+    await deleteByProject(id);
+    deleteProject(id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+/** 校验路径里的 :projectId 是否存在，供下面所有按项目隔离的路由复用 */
+function requireProject(req: express.Request, res: express.Response): string | null {
+  const projectId = req.params.projectId;
+  if (!getProject(projectId)) {
+    res.status(404).json({ error: '项目不存在' });
+    return null;
+  }
+  return projectId;
+}
+
 // 文件上传：解析 -> 入库 -> 返回文本与 HTML（供 Agent Editor 加载）
-app.post('/upload', upload.single('file'), async (req, res) => {
+app.post('/api/projects/:projectId/upload', upload.single('file'), async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
   if (!req.file) {
     res.status(400).json({ error: '缺少 file 字段（表单字段名须为 file）' });
     return;
   }
   try {
-    logger.info(`[upload] 收到上传: ${req.file.originalname}`);
+    logger.info(`[upload] 收到上传: ${req.file.originalname} (project=${projectId})`);
     const doc = await parseDocument(req.file.path);
-    const chunks = doc.text.trim() ? (await ingestText(doc.text, req.file.originalname)).chunks : 0;
+    const chunks = doc.text.trim() ? (await ingestText(doc.text, req.file.originalname, projectId)).chunks : 0;
     res.json({
       ok: true,
       source: req.file.originalname,
@@ -113,16 +164,36 @@ app.post('/upload', upload.single('file'), async (req, res) => {
   }
 });
 
-// 兼容旧 playground：上传入库（多格式）
+// 「添加来源 · 本地上传」：上传入库（多格式），不替换编辑器正文
+app.post('/api/projects/:projectId/ingest', upload.single('file'), async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  if (!req.file) {
+    res.status(400).json({ error: '缺少 file 字段（表单字段名须为 file）' });
+    return;
+  }
+  try {
+    logger.info(`[ingest] 收到上传: ${req.file.originalname} (project=${projectId})`);
+    const doc = await parseDocument(req.file.path);
+    const result = await ingestText(doc.text, req.file.originalname, projectId);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  } finally {
+    await rm(req.file.path, { force: true }).catch(() => {});
+  }
+});
+
+// 兼容旧 Playground 首页（/）：上传入库（多格式），不接入 Project，落在固定的 LEGACY_PROJECT_ID 桶下
 app.post('/ingest', upload.single('file'), async (req, res) => {
   if (!req.file) {
     res.status(400).json({ error: '缺少 file 字段（表单字段名须为 file）' });
     return;
   }
   try {
-    logger.info(`[ingest] 收到上传: ${req.file.originalname}`);
+    logger.info(`[ingest] 收到上传（旧版 Playground）: ${req.file.originalname}`);
     const doc = await parseDocument(req.file.path);
-    const result = await ingestText(doc.text, req.file.originalname);
+    const result = await ingestText(doc.text, req.file.originalname, LEGACY_PROJECT_ID);
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -132,10 +203,12 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
 });
 
 // 「检索来源」面板：列出已入库文档（按 source 分组）
-app.get('/sources', async (_req, res) => {
+app.get('/api/projects/:projectId/sources', async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
   try {
-    const sources = await listSources();
-    const versions = new Map(listDocuments().map((d) => [d.source, d]));
+    const sources = await listSources(projectId);
+    const versions = new Map(listDocuments(projectId).map((d) => [d.source, d]));
     const enriched = sources.map((s) => {
       const doc = versions.get(s.source);
       return { ...s, version: doc?.version ?? 1, updatedAt: doc ? new Date(doc.updatedAt).toISOString() : s.createdAt };
@@ -147,14 +220,16 @@ app.get('/sources', async (_req, res) => {
 });
 
 // 「检索来源」面板：预览某个来源的全部分块（按标题分组展示，不做无损拼接）
-app.get('/sources/:source/chunks', async (req, res) => {
+app.get('/api/projects/:projectId/sources/:source/chunks', async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
   const source = decodeURIComponent(req.params.source ?? '').trim();
   if (!source) {
     res.status(400).json({ error: '缺少 source 参数' });
     return;
   }
   try {
-    const chunks = await listChunksBySource(source);
+    const chunks = await listChunksBySource(source, projectId);
     res.json({ ok: true, source, chunks });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -162,7 +237,9 @@ app.get('/sources/:source/chunks', async (req, res) => {
 });
 
 // 「添加来源 · 检索召回」：按 query 召回并按来源聚合，供用户勾选后加入检索范围
-app.post('/sources/search', async (req, res) => {
+app.post('/api/projects/:projectId/sources/search', async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
   const query = String(req.body?.query ?? '').trim();
   if (!query) {
     res.status(400).json({ error: '缺少 query 字段' });
@@ -170,7 +247,7 @@ app.post('/sources/search', async (req, res) => {
   }
   try {
     const limit = Math.min(Math.max(Number(req.body?.limit) || config.retrieval.topK * 3, 1), 100);
-    const results = await searchSources(query, limit);
+    const results = await searchSources(query, projectId, limit);
     res.json({ ok: true, results });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -178,44 +255,55 @@ app.post('/sources/search', async (req, res) => {
 });
 
 // 「检索来源」面板：删除某个来源的全部分块
-app.delete('/sources/:source', async (req, res) => {
+app.delete('/api/projects/:projectId/sources/:source', async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
   const source = decodeURIComponent(req.params.source ?? '').trim();
   if (!source) {
     res.status(400).json({ error: '缺少 source 参数' });
     return;
   }
   try {
-    logger.info(`[sources] 删除来源: ${source}`);
-    await deleteBySource(source);
-    deleteDocument(source);
+    logger.info(`[sources] 删除来源: ${source} (project=${projectId})`);
+    await deleteBySource(source, projectId);
+    deleteDocument(source, projectId);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 
-// ---------- 会话持久化（历史 / 多会话切换） ----------
+// ---------- 会话持久化（历史 / 多会话切换，按项目隔离） ----------
 
-app.get('/sessions', (_req, res) => {
-  res.json({ ok: true, sessions: listSessions() });
+app.get('/api/projects/:projectId/sessions', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  res.json({ ok: true, sessions: listSessions(projectId) });
 });
 
-app.post('/sessions', (_req, res) => {
-  const session = createSession(randomUUID());
+app.post('/api/projects/:projectId/sessions', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const session = createSession(randomUUID(), projectId);
   res.json({ ok: true, session });
 });
 
-app.get('/sessions/:id', (req, res) => {
+app.get('/api/projects/:projectId/sessions/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
   const session = getSession(req.params.id);
-  if (!session) {
+  if (!session || session.projectId !== projectId) {
     res.status(404).json({ error: '会话不存在' });
     return;
   }
   res.json({ ok: true, session, messages: listMessages(session.id) });
 });
 
-app.delete('/sessions/:id', (req, res) => {
-  deleteSession(req.params.id);
+app.delete('/api/projects/:projectId/sessions/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const session = getSession(req.params.id);
+  if (session && session.projectId === projectId) deleteSession(req.params.id);
   res.json({ ok: true });
 });
 
@@ -257,7 +345,7 @@ function setupSSE(res: express.Response): (payload: unknown) => void {
   return (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-// 流式问答（SSE）
+// 流式问答（SSE）：旧 Playground 首页专用，不接入 Project，落在固定的 LEGACY_PROJECT_ID 桶下
 app.post('/ask', async (req, res) => {
   const question = String(req.body?.question ?? '').trim();
   if (!question) {
@@ -267,7 +355,7 @@ app.post('/ask', async (req, res) => {
 
   const send = setupSSE(res);
   try {
-    const { sources } = await answerQuestion(question, (token) => send({ type: 'delta', content: token }));
+    const { sources } = await answerQuestion(question, LEGACY_PROJECT_ID, (token) => send({ type: 'delta', content: token }));
     send({ type: 'sources', sources });
     send({ type: 'done' });
   } catch (err) {
@@ -317,7 +405,9 @@ app.post('/complete', async (req, res) => {
   }
 });
 
-app.post('/improve', async (req, res) => {
+app.post('/api/projects/:projectId/improve', async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
   const text = String(req.body?.text ?? '').trim();
   const action = String(req.body?.action ?? 'improve').trim();
   if (!text) {
@@ -327,7 +417,7 @@ app.post('/improve', async (req, res) => {
 
   const send = setupSSE(res);
   try {
-    const { sources } = await improveText(text, action, (token) => send({ type: 'delta', content: token }));
+    const { sources } = await improveText(text, action, projectId, (token) => send({ type: 'delta', content: token }));
     send({ type: 'sources', sources });
     send({ type: 'done' });
   } catch (err) {
@@ -383,7 +473,9 @@ function normalizeHistory(raw: unknown): AgentTurn[] {
  * Agent Editor 主入口（SSE）：自然语言指令 -> Agent 自主读文档 / 检索知识库 / 提出编辑提案。
  * 事件类型见 src/agent/types.ts 的 AgentEvent。客户端断开时通过 AbortSignal 及时终止推理。
  */
-app.post('/agent', async (req, res) => {
+app.post('/api/projects/:projectId/agent', async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
   const message = String(req.body?.message ?? '').trim();
   if (!message) {
     res.status(400).json({ error: '缺少 message 字段（Agent 指令）' });
@@ -393,6 +485,7 @@ app.post('/agent', async (req, res) => {
   const mode: AgentMode = req.body?.mode === 'ask' ? 'ask' : 'agent';
   const selectionRaw = req.body?.selection;
   const payload: AgentRequest = {
+    projectId,
     message: message.slice(0, 8000),
     mode,
     blocks: normalizeBlocks(req.body?.blocks),
@@ -408,7 +501,10 @@ app.post('/agent', async (req, res) => {
   };
 
   const requestedSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
-  const session = (requestedSessionId && getSession(requestedSessionId)) || createSession(requestedSessionId || randomUUID());
+  const existing = requestedSessionId ? getSession(requestedSessionId) : undefined;
+  // 请求的 session id 若已存在但属于别的项目（例如前端命名空间失效），绝不能复用它的 id 建新会话，否则会与已有主键冲突
+  const session =
+    existing && existing.projectId === projectId ? existing : createSession(existing ? randomUUID() : requestedSessionId || randomUUID(), projectId);
   const turnId = randomUUID();
   appendMessage(session.id, 'user', payload.message, turnId);
   maybeRenameSession(session.id, payload.message);
@@ -458,7 +554,7 @@ app.get('*', (req, res, next) => {
   res.sendFile(join(frontendDist, 'index.html'), (err) => {
     if (!err) return;
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      // frond-client/dist 未构建（忘了先跑 pnpm build / pnpm build:client）：
+      // web/dist 未构建（忘了先跑 pnpm build / pnpm build:client）：
       // 明确回 404 并给出提示，而不是掉进下面的通用错误处理把文件系统报错当成 400 抛回去。
       res.status(404).send('前端构建产物不存在：请先执行 `pnpm build`（或仅前端 `pnpm build:client`）。');
       return;

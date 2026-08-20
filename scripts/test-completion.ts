@@ -35,10 +35,10 @@ g.getSelection = () => null;
 const { Editor } = await import("@tiptap/core");
 const { default: StarterKit } = await import("@tiptap/starter-kit");
 const { AiCompletion, currentCompletion } = await import(
-  "../frond-client/src/client/editor/ai-completion.js"
+  "../web/src/features/editor/extensions/ai-completion.js"
 );
 const { completionContextAt } = await import(
-  "../frond-client/src/client/editor/inline-completion.js"
+  "../web/src/features/editor/extensions/inline-completion.js"
 );
 const { sanitizeCompletion } = await import("../src/complete.js");
 

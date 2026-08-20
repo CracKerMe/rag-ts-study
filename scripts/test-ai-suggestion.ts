@@ -36,7 +36,7 @@ g.getSelection = () => null;
 const { Editor } = await import("@tiptap/core");
 const { default: StarterKit } = await import("@tiptap/starter-kit");
 const { AiSuggestion, listSuggestions, suggestionAt } = await import(
-  "../frond-client/src/client/editor/ai-suggestion.js"
+  "../web/src/features/editor/extensions/ai-suggestion.js"
 );
 
 let failures = 0;

@@ -13,6 +13,9 @@ export interface IngestResult {
   chunks: number;
 }
 
+/** CLI 批量入库不感知 project 概念，统一归到这个固定项目下 */
+const CLI_PROJECT_ID = 'cli';
+
 async function embedInBatches(texts: string[]): Promise<number[][]> {
   const size = config.retrieval.embedBatchSize;
   const out: number[][] = [];
@@ -25,7 +28,7 @@ async function embedInBatches(texts: string[]): Promise<number[][]> {
 }
 
 /** 将已解析出的纯文本分块、向量化并写入 Weaviate（不含文件读取） */
-export async function ingestText(text: string, source: string): Promise<IngestResult> {
+export async function ingestText(text: string, source: string, projectId: string): Promise<IngestResult> {
   const chunks = chunkMarkdown(
     text,
     { chunkSize: config.retrieval.chunkSize, overlap: config.retrieval.chunkOverlap },
@@ -40,6 +43,7 @@ export async function ingestText(text: string, source: string): Promise<IngestRe
   const records = chunks.map((c, i) => ({
     text: c.text,
     source: c.source,
+    projectId,
     chunkIndex: c.index,
     metadata: c.metadata,
     vector: vectors[i],
@@ -48,7 +52,7 @@ export async function ingestText(text: string, source: string): Promise<IngestRe
   await batchInsert(records);
   logger.info(`[ingest] 写入 Weaviate 完成: ${records.length} 条 (${basename(source)})`);
   initDb();
-  touchDocument(source);
+  touchDocument(source, projectId);
   return { source, chunks: records.length };
 }
 
@@ -59,7 +63,7 @@ export async function ingestFile(filePath: string): Promise<IngestResult> {
     logger.warn(`[ingest] 文件内容为空，跳过: ${filePath}`);
     return { source: filePath, chunks: 0 };
   }
-  return ingestText(text, filePath);
+  return ingestText(text, filePath, CLI_PROJECT_ID);
 }
 
 async function listFiles(dir: string): Promise<string[]> {

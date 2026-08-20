@@ -1,0 +1,198 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Editor } from '@tiptap/core';
+import type { AgentEvent, AgentMode } from '@/types/agent';
+import type { AgentSession } from '@/features/agent/hooks/useAgentSession';
+import type { ProposalBridge } from '@/features/agent/hooks/useProposalBridge';
+import { streamAgent } from '@/features/agent/api/agent-stream';
+import { fetchSessionMessages } from '@/features/agent/api/sessions';
+import { loadSessionId, saveSessionId } from '@/features/agent/lib/session-storage';
+import { scanBlocks, selectionInfo, toDocBlocks } from '@/features/editor/lib/blocks';
+import { toast } from '@/components/overlays/ToastHost';
+
+export interface AgentRunnerHooks {
+  /** 这一轮要带上哪些知识库来源；undefined 表示不过滤 */
+  enabledSources: () => string[] | undefined;
+  /** 开跑前的清场：收起选区浮窗、取消未采纳的续写 */
+  onBeforeRun: () => void;
+  /** 一轮结束（成功、失败、中断都算）后刷新派生 UI */
+  onSettled: () => void;
+  onStatus: (state: 'idle' | 'running', text: string) => void;
+}
+
+export interface AgentRunner {
+  busy: boolean;
+  /** 每秒推进一次的时钟，供轨迹卡片显示耗时；只在跑的时候走 */
+  now: number;
+  /** 同步可读的「正在跑」标记，供事件回调与快捷键判断（state 在闭包里会过期） */
+  runningRef: React.RefObject<boolean>;
+  run: (message: string, mode: AgentMode) => void;
+  stop: () => void;
+}
+
+/**
+ * Agent 一轮对话的全生命周期：拼上下文 -> 起 SSE 流 -> 分发事件 -> 收尾。
+ *
+ * 与服务端的会话 id 在这里闭环：首轮由服务端通过 'session' 事件回传，存进 localStorage；
+ * 下次进同一个项目时先拉历史消息恢复对话。
+ */
+export function useAgentRunner(
+  editor: Editor | null,
+  projectId: string,
+  session: AgentSession,
+  proposals: ProposalBridge,
+  hooks: AgentRunnerHooks,
+): AgentRunner {
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const runningRef = useRef(false);
+  const abortRef = useRef<(() => void) | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+
+  const hooksRef = useRef(hooks);
+  hooksRef.current = hooks;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const proposalsRef = useRef(proposals);
+  proposalsRef.current = proposals;
+
+  // 轨迹卡片上的「已跑 N 秒」——不跑的时候没必要每秒重渲染整棵树
+  useEffect(() => {
+    if (!busy) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [busy]);
+
+  // 刷新页面后接回上一次的对话：本地只存了会话 id，正文历史在服务端 sqlite 里
+  useEffect(() => {
+    const stored = loadSessionId(projectId);
+    if (!stored) return;
+    sessionIdRef.current = stored;
+    let cancelled = false;
+    void fetchSessionMessages(projectId, stored).then((messages) => {
+      if (!cancelled && messages.length > 0) sessionRef.current.restore(messages);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  const handleEvent = useCallback(
+    (event: AgentEvent, turnId: string, onApplied: () => void): void => {
+      const s = sessionRef.current;
+      switch (event.type) {
+        case 'session':
+          if (sessionIdRef.current !== event.sessionId) {
+            sessionIdRef.current = event.sessionId;
+            saveSessionId(projectId, event.sessionId);
+          }
+          break;
+        case 'plan':
+          s.dispatchPlan(turnId, event.items);
+          break;
+        case 'step':
+          s.dispatchStep(turnId, event.index);
+          break;
+        case 'thinking':
+          s.dispatchThinking(turnId, event.content);
+          break;
+        case 'tool_call':
+          s.dispatchToolCall(turnId, event.id, event.name, event.args);
+          break;
+        case 'tool_result':
+          s.dispatchToolResult(turnId, event.id, event.name, event.ok, event.summary);
+          break;
+        case 'delta':
+          s.dispatchAnswerDelta(turnId, event.content);
+          break;
+        case 'edit': {
+          const applied = proposalsRef.current.apply(event.edit);
+          s.addEdit(turnId, event.edit, applied ? 'pending' : 'unresolved');
+          if (applied) onApplied();
+          break;
+        }
+        case 'sources':
+          s.dispatchSources(turnId, event.sources);
+          break;
+        case 'error':
+          s.dispatchError(turnId, event.message);
+          toast(event.message, 'err');
+          break;
+        case 'done':
+          break;
+      }
+    },
+    [projectId],
+  );
+
+  const run = useCallback(
+    (message: string, mode: AgentMode): void => {
+      if (!editor) return;
+      if (runningRef.current) {
+        toast('Agent 正在执行，请先等待或点击停止', 'err');
+        return;
+      }
+      const s = sessionRef.current;
+      const ranges = scanBlocks(editor);
+      const blocks = toDocBlocks(editor, ranges);
+      const selection = selectionInfo(editor, ranges);
+
+      hooksRef.current.onBeforeRun();
+      s.addUserMessage(
+        message,
+        selection
+          ? `选区 · ${selection.text.trim().length} 字`
+          : `整篇文档 · ${blocks.length} 块`,
+      );
+      const turnId = s.startTurn();
+
+      runningRef.current = true;
+      setBusy(true);
+      hooksRef.current.onStatus('running', mode === 'ask' ? 'Agent 正在阅读文档' : 'Agent 正在处理');
+
+      let appliedEdits = 0;
+      const { done, abort } = streamAgent(
+        projectId,
+        {
+          message,
+          mode,
+          blocks,
+          selection,
+          history: s.history.slice(-6),
+          enabledSources: hooksRef.current.enabledSources(),
+          sessionId: sessionIdRef.current ?? undefined,
+        },
+        { onEvent: (event) => handleEvent(event, turnId, () => (appliedEdits += 1)) },
+      );
+      abortRef.current = abort;
+
+      void done
+        .then(({ aborted }) => {
+          const tail = appliedEdits > 0 ? ` · ${appliedEdits} 处改动待审阅` : '';
+          if (aborted) sessionRef.current.finishTurn(turnId, `已停止${tail}`, 'stopped');
+          else sessionRef.current.finishTurn(turnId, `完成${tail}`);
+        })
+        .catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          sessionRef.current.dispatchError(turnId, `执行失败：${msg}`);
+          toast(`Agent 执行失败：${msg}`, 'err');
+        })
+        .finally(() => {
+          runningRef.current = false;
+          abortRef.current = null;
+          setBusy(false);
+          hooksRef.current.onStatus('idle', '');
+          hooksRef.current.onSettled();
+        });
+    },
+    [editor, projectId, handleEvent],
+  );
+
+  const stop = useCallback((): void => {
+    if (!abortRef.current) return;
+    abortRef.current();
+    abortRef.current = null;
+    toast('已中断本轮推理，已产出的改动仍可审阅', 'ok');
+  }, []);
+
+  return { busy, now, runningRef, run, stop };
+}

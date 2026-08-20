@@ -1,0 +1,274 @@
+import { useEffect, useRef, useState } from "react";
+import { useParams } from "@tanstack/react-router";
+
+import type { AgentMode } from "@/types/agent";
+
+import { AgentRail } from "@/features/agent/components/AgentRail";
+import { useAgentRail } from "@/features/agent/hooks/useAgentRail";
+import { useAgentRunner } from "@/features/agent/hooks/useAgentRunner";
+import { useAgentSession } from "@/features/agent/hooks/useAgentSession";
+import { useContextChips } from "@/features/agent/hooks/useContextChips";
+import { useProposalBridge } from "@/features/agent/hooks/useProposalBridge";
+import { AgentRailResizer } from "@/features/editor/components/AgentRailResizer";
+import { EditorOverlays } from "@/features/editor/components/EditorOverlays";
+import { EditorPane } from "@/features/editor/components/EditorPane";
+import type { ReviewLayerHandle } from "@/features/editor/components/ReviewLayer";
+import type { SelectionBubbleHandle } from "@/features/editor/components/SelectionBubble";
+import { listSuggestions } from "@/features/editor/extensions/ai-suggestion";
+import { useCommandPalette } from "@/features/editor/hooks/useCommandPalette";
+import { useDocIo } from "@/features/editor/hooks/useDocIo";
+import { useDocStats } from "@/features/editor/hooks/useDocStats";
+import { useEditorInstance } from "@/features/editor/hooks/useEditorInstance";
+import { useEditorShortcuts } from "@/features/editor/hooks/useEditorShortcuts";
+import { useInlineCompletion } from "@/features/editor/hooks/useInlineCompletion";
+import { useProject } from "@/features/projects/hooks/useProject";
+import type { SourcesPanelHandle } from "@/features/sources/components/SourcesPanel";
+import { TopBar } from "@/components/layout/TopBar";
+import { confirmDialog, confirmOpen } from "@/components/overlays/ConfirmHost";
+import { MOD } from "@/lib/dom";
+import { useTheme } from "@/hooks/useTheme";
+
+import "@/app/styles/editor.css";
+
+const SCAN_PROMPT =
+  "请通读全文，主动找出可能的事实错误、术语口径不一致、引用缺失或表述矛盾之处，最多列出 5 条，逐条给出所在位置与简要说明；没有问题就直说没发现明显问题。";
+
+/**
+ * Agent Editor 的编排层。
+ *
+ * 这里只做三件事：把各领域的 hook 拼起来、把它们之间的回调接上、渲染三段主干布局
+ * （顶栏 / 正文区 / Agent 侧栏）。任何一段具体逻辑都不该长在这个文件里——
+ * 状态机在 hooks/，纯计算在 lib/，网络在 api/，浮层在 EditorOverlays。
+ */
+export function EditorPage() {
+  const { projectId } = useParams({ from: "/editor/$projectId" });
+  const projectName = useProject(projectId);
+
+  useEffect(() => {
+    document.title = "Agent Editor · AI Native 文档工作台";
+  }, []);
+
+  const editorPaneRef = useRef<HTMLElement>(null);
+  const bubbleRef = useRef<SelectionBubbleHandle>(null);
+  const reviewRef = useRef<ReviewLayerHandle>(null);
+  const sourcesPanelRef = useRef<SourcesPanelHandle>(null);
+  const agentInputRef = useRef<HTMLTextAreaElement>(null);
+
+  const [docMeta, setDocMeta] = useState({ name: "未导入文档", loaded: false, format: "", chunks: 0 });
+  const [status, setStatus] = useState({ running: false, text: "" });
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [addSourceOpen, setAddSourceOpen] = useState(false);
+  const [previewSource, setPreviewSource] = useState<string | null>(null);
+  const [mode, setMode] = useState<AgentMode>("agent");
+
+  const { editorRef, editor, revision } = useEditorInstance({
+    onSelectionUpdate: () => {
+      bubbleRef.current?.refresh(agent.runningRef.current);
+      chips.sync();
+      completion.schedule();
+    },
+    onTransaction: () => {},
+    onUpdate: () => {
+      chips.sync();
+      completion.schedule();
+    },
+    onBlur: (event) => {
+      completion.cancel();
+      editor?.commands.clearCompletion();
+      const active = event.relatedTarget as HTMLElement | null;
+      if (active && (bubbleRef.current?.contains(active) || reviewRef.current?.contains(active))) return;
+      bubbleRef.current?.hide();
+      reviewRef.current?.hide();
+    },
+  });
+
+  const stats = useDocStats(editor, revision);
+  const palette = useCommandPalette(editor);
+  const { theme, cycle: cycleTheme } = useTheme();
+  const chips = useContextChips(editor, sourcesPanelRef);
+  const rail = useAgentRail(() => bubbleRef.current?.hide());
+
+  // 正文里同时存在原文和新文时，拿它当续写上下文只会得到胡言乱语，所以有待审阅的 diff 就不续写
+  const completion = useInlineCompletion(
+    editor,
+    () =>
+      !!editor &&
+      editor.isFocused &&
+      !agent.runningRef.current &&
+      !palette.openRef.current &&
+      !confirmOpen() &&
+      !addSourceOpen &&
+      listSuggestions(editor).length === 0,
+  );
+
+  const session = useAgentSession();
+  const proposals = useProposalBridge(editor, editorRef, session, (id) =>
+    reviewRef.current?.focusSuggestion(id),
+  );
+
+  const agent = useAgentRunner(editor, projectId, session, proposals, {
+    enabledSources: () => sourcesPanelRef.current?.getEnabledSources(),
+    onBeforeRun: () => {
+      bubbleRef.current?.hide();
+      completion.cancel();
+      editor?.commands.clearCompletion();
+    },
+    onSettled: () => chips.sync(),
+    onStatus: (state, text) => setStatus({ running: state === "running", text }),
+  });
+
+  // 依赖 chips.sync（已 useCallback 记忆化）而不是 chips 对象本身 ——
+  // 后者每次渲染都是新字面量，会把这个 effect 变成无限循环
+  useEffect(() => {
+    chips.sync();
+  }, [revision, chips.sync]);
+
+  /** 导入新文档 / 清空前的关口：未审阅的改动要么先处理掉，要么明确告知会被全部拒绝 */
+  async function confirmDiscardSuggestions(): Promise<boolean> {
+    if (!editor) return true;
+    const pending = listSuggestions(editor).length;
+    if (pending === 0) return true;
+    const ok = await confirmDialog({
+      title: "还有改动没审阅",
+      body: `文档里还有 <b>${pending}</b> 处 AI 改动等着你点头。继续会先把它们<b>全部拒绝</b>（恢复原文）再执行。`,
+      okLabel: "拒绝并继续",
+      danger: true,
+    });
+    if (!ok) return false;
+    await reviewRef.current?.rejectAll(true);
+    return true;
+  }
+
+  const docIo = useDocIo(editor, projectId, {
+    beforeReplaceContent: confirmDiscardSuggestions,
+    onLoaded: (state) => {
+      proposals.reset();
+      setDocMeta({ name: state.name, loaded: true, format: state.format, chunks: state.chunks });
+      stats.refresh();
+      chips.sync();
+    },
+  });
+
+  /** 清空会话前的确认：diff 会留在正文里，但 Agent 给出的理由会一起消失 */
+  async function beforeClearSession(): Promise<boolean> {
+    const pending = editor ? listSuggestions(editor).length : 0;
+    return confirmDialog({
+      title: "清空这轮会话？",
+      body: `执行轨迹、回答与提案卡片都会被清掉，且无法恢复。${pending > 0 ? `<br />文档里的 <b>${pending}</b> 处 diff 会<b>保留</b>，但你将看不到 Agent 当初给出的理由。` : ""}`,
+      okLabel: "清空",
+      danger: true,
+    });
+  }
+
+  useEditorShortcuts({
+    editor,
+    editorRef,
+    bubbleRef,
+    reviewRef,
+    agentInputRef,
+    modalOpen: () => addSourceOpen || helpOpen,
+    paletteOpen: () => palette.openRef.current,
+    openPalette: palette.show,
+    togglePalette: () => (palette.openRef.current ? palette.hide() : palette.show()),
+    closePalette: palette.hide,
+    toggleAgentRail: rail.toggle,
+    cancelCompletion: completion.cancel,
+    agentRunning: () => agent.runningRef.current,
+    stopAgent: agent.stop,
+  });
+
+  return (
+    <div className="ed-app app flex h-screen flex-col overflow-hidden bg-ed-bg text-ed-text antialiased [font-feature-settings:normal]">
+      <TopBar
+        doc={{ name: docMeta.name, loaded: docMeta.loaded, running: status.running, statusText: status.text }}
+        projectName={projectName}
+        agentRailOpen={rail.open}
+        onToggleAgentRail={rail.toggle}
+        onOpenHelp={() => setHelpOpen(true)}
+        onUploadDoc={(file) => void docIo.upload(file)}
+        onAddSource={() => setAddSourceOpen(true)}
+        onExportMd={() => void docIo.exportMd()}
+        onExportHtml={() => void docIo.exportHtml()}
+        onScanDocument={() => agent.run(SCAN_PROMPT, "ask")}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+      />
+
+      <div className="main flex min-h-0 flex-1 p-4 md:p-6">
+        <EditorPane
+          editor={editor}
+          revision={revision}
+          paneRef={editorPaneRef}
+          editorRef={editorRef}
+          reviewRef={reviewRef}
+          bubbleRef={bubbleRef}
+          stats={{ blocks: stats.blocks, words: stats.words, format: docMeta.format, chunks: docMeta.chunks }}
+          completion={{
+            enabled: completion.enabled,
+            phase: completion.phase,
+            onToggle: () => completion.setEnabled(!completion.enabled),
+          }}
+          onSetLink={() => {
+            if (editor) void docIo.setLink(editor);
+          }}
+          onInsertImage={() => {
+            if (editor) void docIo.insertImage(editor);
+          }}
+          onAskAI={palette.show}
+          onQuickAction={(prompt) => agent.run(prompt, "agent")}
+          onReviewItemsChange={chips.sync}
+          onDecision={proposals.onDecision}
+        />
+
+        {rail.open && <AgentRailResizer handleRef={rail.handleRef} />}
+        {rail.open && (
+          <AgentRail
+            ref={sourcesPanelRef}
+            projectId={projectId}
+            session={session}
+            now={agent.now}
+            busy={agent.busy}
+            mode={mode}
+            onModeChange={setMode}
+            contextChips={chips.chips}
+            onSubmit={(message) => agent.run(message, mode)}
+            onStop={agent.stop}
+            onBeforeClear={beforeClearSession}
+            onEditAction={proposals.onEditAction}
+            onEditHover={proposals.onEditHover}
+            onSourcesChange={chips.sync}
+            onPreviewSource={setPreviewSource}
+            inputRef={agentInputRef}
+          />
+        )}
+      </div>
+
+      <EditorOverlays
+        projectId={projectId}
+        palette={{
+          open: palette.open,
+          selectionText: palette.selectionText,
+          selectionCtx: palette.selectionCtx,
+          onSubmit: ({ prompt, mode: m }) => {
+            palette.hide();
+            agent.run(prompt, m);
+          },
+          onClose: palette.hide,
+        }}
+        help={{ open: helpOpen, onClose: () => setHelpOpen(false) }}
+        addSource={{
+          open: addSourceOpen,
+          enabledSourceNames: () => sourcesPanelRef.current?.enabledSourceNames() ?? [],
+          onClose: () => setAddSourceOpen(false),
+          onAdd: (sources) => sourcesPanelRef.current?.addSources(sources),
+        }}
+        preview={{ source: previewSource, onClose: () => setPreviewSource(null) }}
+        dragActive={docIo.dragActive}
+        imageInputRef={docIo.imageInputRef}
+        onImageFile={docIo.handleImageFile}
+      />
+
+      <span className="hidden" data-mod-hint={MOD} />
+    </div>
+  );
+}
