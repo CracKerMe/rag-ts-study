@@ -1,18 +1,25 @@
-import { useEffect, useRef } from 'react';
-import { MOD } from '../../lib/dom.js';
+import { useEffect, useRef } from "react";
+import { MOD } from "../../lib/dom.js";
+import { useDocumentEvent } from "../hooks/useDocumentEvent.js";
 
 const ROWS: Array<{ label: string; keys: string[] }> = [
-  { label: '指令面板', keys: [MOD, 'K'] },
-  { label: '采纳当前改动', keys: [MOD, '↩'] },
-  { label: '拒绝当前改动', keys: [MOD, '⌫'] },
-  { label: '聚焦 Agent 输入框', keys: [MOD, 'J'] },
-  { label: '采纳自动续写', keys: ['Tab'] },
-  { label: '收起 / 展开 Agent 面板', keys: [MOD, '\\'] },
-  { label: '在改动之间跳转', keys: ['⇧', '⌥', '↑/↓'] },
+  { label: "指令面板", keys: [MOD, "K"] },
+  { label: "采纳当前改动", keys: [MOD, "↩"] },
+  { label: "拒绝当前改动", keys: [MOD, "⌫"] },
+  { label: "聚焦 Agent 输入框", keys: [MOD, "J"] },
+  { label: "采纳自动续写", keys: ["Tab"] },
+  { label: "收起 / 展开 Agent 面板", keys: [MOD, "\\"] },
+  { label: "在改动之间跳转", keys: ["⇧", "⌥", "↑/↓"] },
 ];
 
 /** 顶栏「?」触发的操作说明弹窗：纯展示、无输入。 */
-export function HelpModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function HelpModal({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
 
@@ -20,16 +27,16 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
     if (!open) return;
     returnFocus.current = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
-    // 捕获阶段拦截 Esc，避免冒泡到全局快捷键处理（比如中断正在跑的 Agent）
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
+  }, [open]);
+
+  // 捕获阶段拦截 Esc，避免冒泡到全局快捷键处理（比如中断正在跑的 Agent）
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      onClose();
+    }
+  };
+  useDocumentEvent("keydown", onKey, { capture: true });
 
   useEffect(() => {
     if (!open) returnFocus.current?.focus?.();
@@ -48,7 +55,10 @@ export function HelpModal({ open, onClose }: { open: boolean; onClose: () => voi
       }}
     >
       <div className="w-[min(400px,100%)] animate-[pop_0.2s_cubic-bezier(0.2,0.8,0.3,1)_both] rounded-2xl border border-ed-border bg-ed-panel p-5 shadow-ed-lg">
-        <h2 id="help-modal-title" className="mb-2 text-[15px] font-bold text-ed-text">
+        <h2
+          id="help-modal-title"
+          className="mb-2 text-[15px] font-bold text-ed-text"
+        >
           操作说明
         </h2>
         <div className="flex flex-col gap-0.5">
