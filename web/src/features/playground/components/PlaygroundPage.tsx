@@ -1,9 +1,13 @@
 import { Link } from '@tanstack/react-router'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent, KeyboardEvent } from 'react'
+import { ArrowRightIcon, CheckCircleIcon, FileTextIcon, SparkleIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react'
+import { motion } from 'framer-motion'
 import type { SourceChunk } from '@/types/agent'
 import { askQuestion, ingestPdf } from '@/features/playground/api/playground'
 import { readSSELines } from '@/lib/sse'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 type UploadState = { kind: 'idle' } | { kind: 'loading'; filename: string } | { kind: 'success'; filename: string; chunks: number } | { kind: 'error'; message: string }
 type ChatMessage = { id: number; role: 'ai' | 'user'; text: string; sources?: SourceChunk[]; status?: 'error' | 'streaming' }
@@ -59,7 +63,7 @@ export function PlaygroundPage() {
       updateMessage(assistantId, { sources, status: undefined, text: answer.trim() ? answer : '（未生成回答）' })
     } catch (error) {
       if (frame) cancelAnimationFrame(frame)
-      updateMessage(assistantId, { status: 'error', text: `⚠️ 出错了：${error instanceof Error ? error.message : String(error)}` })
+      updateMessage(assistantId, { status: 'error', text: `出错了：${error instanceof Error ? error.message : String(error)}` })
     }
     finally { setBusy(false) }
   }
@@ -67,26 +71,26 @@ export function PlaygroundPage() {
   function onQuestionKeyDown(event: KeyboardEvent<HTMLInputElement>) { if (event.key === 'Enter' && !busy) void ask(question) }
 
   return (
-    <main className="min-h-screen bg-ed-bg text-ed-text antialiased">
+    <main className="ed-canvas min-h-screen text-ed-text antialiased">
       <div className="mx-auto max-w-[760px] px-5 pb-12 pt-6">
         <header className="flex items-center gap-3 py-2 pb-5">
-          <div className="grid h-9 w-9 flex-none place-items-center rounded-lg bg-ed-primary text-lg font-bold text-white">R</div>
+          <div className="grid h-9 w-9 flex-none place-items-center rounded-lg bg-[image:var(--ed-grad)] text-lg font-bold text-white shadow-[0_4px_14px_rgba(109,91,252,0.35)]">R</div>
           <div>
             <h1 className="m-0 text-xl font-bold text-ed-text-strong">RAG Playground</h1>
             <p className="m-0 text-[13px] text-ed-text-secondary">上传 PDF → 自动入库，然后直接提问</p>
           </div>
-          <Link
-            className="ml-auto rounded-lg border border-ed-primary px-3.5 py-2 text-[13px] font-semibold text-ed-primary transition-colors hover:bg-ed-primary hover:text-white"
-            to="/projects"
-            reloadDocument
-          >
-            ✨ Agent Editor →
-          </Link>
+          <Button variant="outline" asChild className="group ml-auto h-9 gap-1.5 border-ed-primary px-3.5 text-[13px] text-ed-primary transition-colors hover:bg-ed-primary hover:text-white">
+            <Link to="/projects" reloadDocument>
+              <SparkleIcon className="size-4" />
+              Agent Editor
+              <ArrowRightIcon className="size-4 transition-transform duration-200 ease-out group-hover:translate-x-0.5" />
+            </Link>
+          </Button>
         </header>
 
         <div
-          className={`cursor-pointer rounded-lg border-2 border-dashed bg-ed-panel px-6 py-10 text-center transition-colors ${
-            dragging ? 'border-ed-primary bg-ed-primary-tint' : 'border-ed-border-strong'
+          className={`group cursor-pointer rounded-lg border-2 border-dashed bg-ed-panel px-6 py-10 text-center transition-all duration-200 ease-out ${
+            dragging ? 'scale-[1.01] border-ed-primary bg-ed-primary-tint shadow-[0_8px_24px_rgba(91,84,214,0.12)]' : 'border-ed-border-strong hover:border-ed-primary/60 hover:bg-ed-primary-tint/40'
           }`}
           onClick={() => fileInput.current?.click()}
           onDragEnter={(event) => { event.preventDefault(); setDragging(true) }}
@@ -97,7 +101,7 @@ export function PlaygroundPage() {
           tabIndex={0}
           onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') fileInput.current?.click() }}
         >
-          <div className="mb-3 text-4xl leading-none">📄</div>
+          <FileTextIcon className="mx-auto mb-3 size-9 text-ed-text-faint transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:text-ed-primary" />
           <div className="text-[15px] font-semibold text-ed-text">点击或拖拽 PDF 到此处</div>
           <div className="mt-1 text-[13px] text-ed-text-secondary">支持含文字层的 PDF，单个文件 ≤ 50MB</div>
         </div>
@@ -115,22 +119,21 @@ export function PlaygroundPage() {
               : messages.map(message => <Message key={message.id} message={message} />)}
           </div>
           <div className="flex gap-2.5 border-t border-ed-border px-[18px] py-3.5">
-            <input
-              className="min-w-0 flex-1 rounded-lg border border-ed-border px-3.5 py-2.5 text-sm outline-none transition-colors focus:border-ed-primary focus:shadow-[0_0_0_3px_var(--color-ed-primary-tint)]"
+            <Input
+              className="h-10 min-w-0 flex-1 px-3.5 text-sm"
               value={question}
               onChange={event => setQuestion(event.target.value)}
               onKeyDown={onQuestionKeyDown}
               placeholder="输入你的问题…"
               autoComplete="off"
             />
-            <button
-              type="button"
-              className="rounded-lg bg-ed-primary px-5 text-sm font-semibold text-white transition-colors hover:bg-ed-primary-hover disabled:cursor-not-allowed disabled:bg-ed-text-faint"
+            <Button
+              className="h-10 px-5 text-sm"
               disabled={!hasDocs || busy || !question.trim()}
               onClick={() => void ask(question)}
             >
               {busy ? '回答中…' : '发送'}
-            </button>
+            </Button>
           </div>
         </section>
       </div>
@@ -151,13 +154,15 @@ function UploadStatus({ state }: { state: UploadState }) {
   if (state.kind === 'success') {
     return (
       <div className="mt-3 flex items-center gap-2 rounded-lg bg-ed-success-bg px-3.5 py-2.5 text-[13px] text-ed-success" role="status">
-        ✓ 已入库「{state.filename}」，共 {state.chunks} 个分块
+        <CheckCircleIcon className="size-4 flex-none" />
+        已入库「{state.filename}」，共 {state.chunks} 个分块
       </div>
     )
   }
   return (
     <div className="mt-3 flex items-center gap-2 rounded-lg bg-ed-danger-bg px-3.5 py-2.5 text-[13px] text-ed-danger" role="alert">
-      ✗ 入库失败：{state.message}
+      <XCircleIcon className="size-4 flex-none" />
+      入库失败：{state.message}
     </div>
   )
 }
@@ -165,10 +170,14 @@ function UploadStatus({ state }: { state: UploadState }) {
 const Message = memo(function Message({ message }: { message: ChatMessage }) {
   const isUser = message.role === 'user'
   return (
-    <article className={`flex max-w-[86%] flex-col ${isUser ? 'ml-auto items-end self-end' : 'self-start'}`}>
+    <motion.article
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: 'spring', stiffness: 100, damping: 20 }}
+      className={`flex max-w-[86%] flex-col ${isUser ? 'ml-auto items-end self-end' : 'self-start'}`}>
       <div className="mb-1 text-[11px] text-ed-text-secondary">{isUser ? '你' : '助手'}</div>
       <div
-        className={`whitespace-pre-wrap break-words rounded-lg px-3.5 py-2.5 text-sm ${
+        className={`flex items-start gap-1.5 whitespace-pre-wrap break-words rounded-lg px-3.5 py-2.5 text-sm ${
           isUser
             ? 'rounded-br-[4px] bg-ed-primary text-white'
             : `rounded-bl-[4px] border border-ed-border bg-ed-panel-sunk text-ed-text ${
@@ -176,10 +185,11 @@ const Message = memo(function Message({ message }: { message: ChatMessage }) {
               } ${message.status === 'error' ? 'text-ed-danger' : ''}`
         }`}
       >
+        {message.status === 'error' ? <WarningIcon className="mt-0.5 size-3.5 flex-none" /> : null}
         {message.text}
       </div>
       {message.sources?.length ? <Sources sources={message.sources} /> : null}
-    </article>
+    </motion.article>
   )
 })
 

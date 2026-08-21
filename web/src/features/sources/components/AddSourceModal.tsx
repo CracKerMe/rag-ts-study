@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { TrashIcon } from "@phosphor-icons/react";
+import { motion } from "framer-motion";
+import { StaggerItem, StaggerList, staggerItemVariants } from "@/components/motion/StaggerList";
 import type { SourceHit } from "@/types/agent";
 import { ingestSource, searchSources } from "@/features/sources/api/sources";
 import { toast } from "@/components/overlays/ToastHost";
@@ -236,10 +238,10 @@ export function AddSourceModal({
                   disabled={searching}
                   onClick={() => void search()}
                 >
-                  检索
+                  {searching ? "检索中…" : "检索"}
                 </Button>
               </div>
-              <div className="mt-3 flex flex-col gap-2">
+              <StaggerList className="mt-3 flex flex-col gap-2">
                 {searching ? (
                   <div className="px-1 py-6 text-center text-[12.5px] text-ed-text-faint">
                     正在检索知识库…
@@ -255,9 +257,10 @@ export function AddSourceModal({
                     const already = enabled.has(hit.source);
                     const checked = already || picked.has(hit.source);
                     return (
-                      <label
+                      <motion.label
                         key={hit.source}
-                        className={`hit-row flex cursor-pointer items-start gap-2.5 rounded-[9px] border border-ed-border px-[11px] py-2.5 transition-colors hover:border-ed-border-strong ${already ? "bg-ed-panel-soft" : "bg-ed-panel"}`}
+                        variants={staggerItemVariants}
+                        className={`hit-row flex cursor-pointer items-start gap-2.5 rounded-lg border border-ed-border px-[11px] py-2.5 transition-all duration-200 ease-out hover:-translate-y-px hover:border-ed-border-strong hover:shadow-[0_6px_18px_rgba(24,30,60,0.08)] ${already ? "bg-ed-panel-soft" : "bg-ed-panel"}`}
                       >
                         <Checkbox
                           className="mt-0.5"
@@ -296,18 +299,18 @@ export function AddSourceModal({
                             {hit.snippet.length > 220 ? "…" : ""}
                           </div>
                         </div>
-                      </label>
+                      </motion.label>
                     );
                   })
                 )}
-              </div>
+              </StaggerList>
             </div>
           </TabsContent>
 
           <TabsContent value="upload" className="ed-scroll min-h-[260px] flex-1 overflow-y-auto">
             <div>
               <div
-                className={`rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${dragOver ? "border-ed-primary bg-ed-primary-soft" : "border-ed-border-strong"}`}
+                className={`rounded-xl border-2 border-dashed px-4 py-6 text-center transition-all duration-200 ease-out ${dragOver ? "scale-[1.01] border-ed-primary bg-ed-primary-soft shadow-[0_8px_24px_rgba(91,84,214,0.12)]" : "border-ed-border-strong hover:border-ed-primary/50 hover:bg-ed-primary-tint/30"}`}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDragOver(true);
@@ -333,7 +336,7 @@ export function AddSourceModal({
                   支持 pdf / docx / md / markdown / txt，单个文件不超过 50MB
                 </p>
               </div>
-              <div className="mt-3 flex flex-col gap-1.5">
+              <StaggerList className="mt-3 flex flex-col gap-1.5">
                 {files.map((item) => {
                   const status =
                     item.state === "uploading"
@@ -352,9 +355,9 @@ export function AddSourceModal({
                           ? "text-ed-danger"
                           : "text-ed-text-faint";
                   return (
-                    <div
+                    <StaggerItem
                       key={item.key}
-                      className={`file-row flex items-center gap-2.5 rounded-[9px] border bg-ed-panel px-2.5 py-[9px] ${item.state === "error" ? "border-ed-danger" : "border-ed-border"}`}
+                      className={`file-row flex items-center gap-2.5 rounded-lg border bg-ed-panel px-2.5 py-[9px] transition-all duration-200 ease-out hover:-translate-y-px hover:shadow-[0_6px_18px_rgba(24,30,60,0.08)] ${item.state === "error" ? "border-ed-danger" : "border-ed-border hover:border-ed-border-strong"}`}
                     >
                       <Checkbox
                         checked={item.checked}
@@ -393,13 +396,13 @@ export function AddSourceModal({
                             )
                           }
                         >
-                          <Trash2 />
+                          <TrashIcon />
                         </Button>
                       )}
-                    </div>
+                    </StaggerItem>
                   );
                 })}
-              </div>
+              </StaggerList>
               <input
                 ref={fileInputRef}
                 type="file"

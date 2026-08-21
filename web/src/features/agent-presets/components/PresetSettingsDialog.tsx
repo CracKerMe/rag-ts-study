@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { PlusIcon, SparkleIcon } from '@phosphor-icons/react';
+import { StaggerItem, StaggerList } from '@/components/motion/StaggerList';
 import type { AgentPreset, AgentToolMeta } from '@/types/agent';
 import { createPreset, deletePreset, fetchToolCatalog, updatePreset, type PresetInput } from '@/features/agent-presets/api/presets';
 import { confirmDialog } from '@/components/overlays/ConfirmHost';
@@ -35,6 +37,7 @@ export function PresetSettingsDialog({
   const [editingId, setEditingId] = useState<string | 'new' | null>(null);
   const [draft, setDraft] = useState<PresetInput>(emptyDraft());
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) void fetchToolCatalog().then(setCatalog);
@@ -96,13 +99,18 @@ export function PresetSettingsDialog({
   async function remove(preset: AgentPreset): Promise<void> {
     const ok = await confirmDialog({ title: `删除预设「${preset.name}」？`, body: '删除后无法恢复，历史提案里的记录仍会保留预设名称。', okLabel: '删除', danger: true });
     if (!ok) return;
-    const result = await deletePreset(projectId, preset.id);
-    if (!result.ok) {
-      toast(result.error || '删除失败', 'err');
-      return;
+    setDeletingId(preset.id);
+    try {
+      const result = await deletePreset(projectId, preset.id);
+      if (!result.ok) {
+        toast(result.error || '删除失败', 'err');
+        return;
+      }
+      toast('已删除', 'ok');
+      onChanged();
+    } finally {
+      setDeletingId(null);
     }
-    toast('已删除', 'ok');
-    onChanged();
   }
 
   function toggleTool(name: string, checked: boolean): void {
@@ -117,16 +125,22 @@ export function PresetSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="w-[min(560px,92vw)] max-w-[min(560px,92vw)] gap-0 overflow-hidden rounded-2xl border border-ed-border bg-ed-panel p-0 shadow-ed-lg">
+      <DialogContent className="w-[min(560px,92vw)] max-w-[min(560px,92vw)] gap-0 overflow-hidden rounded-xl border border-ed-border bg-ed-panel p-0 shadow-ed-lg">
         <DialogHeader className="border-b border-ed-border px-4 py-3.5">
           <DialogTitle className="text-[14px] font-bold text-ed-text">Agent 预设</DialogTitle>
         </DialogHeader>
 
         <div className="ed-scroll max-h-[70vh] overflow-y-auto p-4">
           {editingId === null ? (
-            <div className="flex flex-col gap-2">
+            <StaggerList className="flex flex-col gap-2">
               {presets.map((p) => (
-                <div key={p.id} className="flex items-center gap-2 rounded-lg border border-ed-border bg-ed-panel-soft px-3 py-2">
+                <StaggerItem
+                  key={p.id}
+                  className="group flex items-center gap-2.5 rounded-lg border border-ed-border bg-ed-panel-soft px-3 py-2.5 transition-all duration-200 ease-out hover:-translate-y-px hover:border-ed-border-strong hover:bg-ed-panel hover:shadow-[0_6px_18px_rgba(24,30,60,0.08)]"
+                >
+                  <span className="grid h-8 w-8 flex-none place-items-center rounded-lg bg-ed-primary-tint text-ed-primary transition-transform duration-200 ease-out group-hover:scale-105">
+                    <SparkleIcon className="h-4 w-4" />
+                  </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ed-text">
                       {p.name}
@@ -137,24 +151,26 @@ export function PresetSettingsDialog({
                       {p.systemPrompt ? ' · 自定义提示词' : ''}
                     </div>
                   </div>
-                  <Button type="button" variant="outline" size="sm" onClick={() => startEdit(p)}>
+                  <Button type="button" variant="outline" size="sm" onClick={() => startEdit(p)} disabled={deletingId === p.id}>
                     编辑
                   </Button>
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="text-ed-text-faint hover:bg-ed-danger-bg hover:text-ed-danger"
+                    className="text-ed-text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:bg-ed-danger-bg hover:text-ed-danger"
                     onClick={() => void remove(p)}
+                    disabled={deletingId === p.id}
                   >
-                    删除
+                    {deletingId === p.id ? '删除中…' : '删除'}
                   </Button>
-                </div>
+                </StaggerItem>
               ))}
-              <Button type="button" variant="outline" className="mt-1" onClick={startCreate}>
-                + 新建预设
+              <Button type="button" variant="outline" className="mt-1 gap-1.5" onClick={startCreate}>
+                <PlusIcon className="size-4" />
+                新建预设
               </Button>
-            </div>
+            </StaggerList>
           ) : (
             <div className="flex flex-col gap-3.5">
               <div className="flex flex-col gap-1.5">
@@ -224,7 +240,7 @@ export function PresetSettingsDialog({
                   取消
                 </Button>
                 <Button type="button" onClick={() => void save()} disabled={saving}>
-                  保存
+                  {saving ? '保存中…' : '保存'}
                 </Button>
               </div>
             </div>

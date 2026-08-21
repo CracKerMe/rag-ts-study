@@ -24,3 +24,17 @@ export async function fetchSessionMessages(
     return [];
   }
 }
+
+/**
+ * 清空会话：把服务端 sqlite 里这个 session 的消息/提案一并删掉，
+ * 否则刷新页面后 `restore` 还会把它们重新拉回来。删不掉也不阻塞前端清空。
+ */
+export async function deleteSession(projectId: string, sessionId: string): Promise<void> {
+  try {
+    await fetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    /* 网络失败就算了——本地状态已经清空，用户能看到的结果是对的 */
+  }
+}

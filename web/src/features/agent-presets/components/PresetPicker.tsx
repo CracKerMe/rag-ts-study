@@ -1,4 +1,4 @@
-import { ChevronDown, Settings2 } from 'lucide-react';
+import { CaretDownIcon, GearSixIcon } from '@phosphor-icons/react';
 import type { AgentPreset } from '@/types/agent';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -32,7 +32,7 @@ export function PresetPicker({
             title="切换 Agent 预设"
           >
             <span className="overflow-hidden text-ellipsis whitespace-nowrap">{active.name}</span>
-            <ChevronDown className="h-3.5 w-3.5 flex-none" />
+            <CaretDownIcon className="h-3.5 w-3.5 flex-none" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-[180px] rounded-lg border border-ed-border bg-ed-panel p-[5px] text-[12.5px] shadow-ed-lg ring-0">
@@ -60,7 +60,7 @@ export function PresetPicker({
         aria-label="管理 Agent 预设"
         onClick={onOpenSettings}
       >
-        <Settings2 className="h-4 w-4" />
+        <GearSixIcon className="h-4 w-4" />
       </Button>
     </div>
   );

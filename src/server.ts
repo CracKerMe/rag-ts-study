@@ -30,6 +30,7 @@ import {
   deleteProject,
   deleteSession,
   getAgentPreset,
+  getDocumentContent,
   getProject,
   getProposalStats,
   getProposalStatsByDay,
@@ -46,6 +47,7 @@ import {
   listRejectReasons,
   listSessions,
   maybeRenameSession,
+  saveDocumentContent,
   saveProposal,
   updateAgentPreset,
   updateCustomAction,
@@ -164,6 +166,7 @@ app.post('/api/projects/:projectId/upload', upload.single('file'), async (req, r
     logger.info(`[upload] 收到上传: ${req.file.originalname} (project=${projectId})`);
     const doc = await parseDocument(req.file.path);
     const chunks = doc.text.trim() ? (await ingestText(doc.text, req.file.originalname, projectId)).chunks : 0;
+    saveDocumentContent(projectId, { html: doc.html, source: req.file.originalname, format: doc.format, chunks });
     res.json({
       ok: true,
       source: req.file.originalname,
@@ -177,6 +180,31 @@ app.post('/api/projects/:projectId/upload', upload.single('file'), async (req, r
   } finally {
     await rm(req.file.path, { force: true }).catch(() => {});
   }
+});
+
+// 编辑器正文持久化：项目当前打开的主文档（与 Weaviate 里的检索分块相互独立）
+app.get('/api/projects/:projectId/document', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const doc = getDocumentContent(projectId);
+  res.json({ ok: true, document: doc ?? null });
+});
+
+app.put('/api/projects/:projectId/document', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const html = typeof req.body?.html === 'string' ? req.body.html : null;
+  if (html === null) {
+    res.status(400).json({ error: '缺少 html 字段' });
+    return;
+  }
+  const doc = saveDocumentContent(projectId, {
+    html,
+    source: typeof req.body?.source === 'string' ? req.body.source : undefined,
+    format: typeof req.body?.format === 'string' ? req.body.format : undefined,
+    chunks: typeof req.body?.chunks === 'number' ? req.body.chunks : undefined,
+  });
+  res.json({ ok: true, document: doc });
 });
 
 // 「添加来源 · 本地上传」：上传入库（多格式），不替换编辑器正文

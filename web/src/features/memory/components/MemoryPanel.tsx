@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { BrainIcon, CircleNotchIcon } from '@phosphor-icons/react';
+import { StaggerItem, StaggerList } from '@/components/motion/StaggerList';
 import type { MemoryRow } from '@/features/memory/api/memories';
 import { deleteMemory, fetchMemories } from '@/features/memory/api/memories';
 import { confirmDialog } from '@/components/overlays/ConfirmHost';
@@ -21,6 +23,7 @@ function formatDate(ts: number): string {
  */
 export function MemoryPanel() {
   const [rows, setRows] = useState<MemoryRow[] | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   useEffect(() => {
     void fetchMemories().then(setRows);
@@ -29,23 +32,43 @@ export function MemoryPanel() {
   async function remove(id: number): Promise<void> {
     const ok = await confirmDialog({ title: '删除这条记忆？', body: '删除后 Agent 不会再自动想起这条偏好。', okLabel: '删除', danger: true });
     if (!ok) return;
-    await deleteMemory(id);
-    setRows((prev) => prev?.filter((r) => r.id !== id) ?? null);
-    toast('已删除', 'ok');
+    setDeletingId(id);
+    try {
+      await deleteMemory(id);
+      setRows((prev) => prev?.filter((r) => r.id !== id) ?? null);
+      toast('已删除', 'ok');
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   return (
     <div className="ed-scroll flex flex-1 flex-col gap-2 overflow-y-auto p-3.5">
       <p className="text-[11.5px] leading-[1.6] text-ed-text-faint">
-        Agent 主动记住的偏好，以及你 Reject 修改时留下的理由——每轮对话都会自动提醒给它，无需重复说明。
+        Agent 主动记住的偏好，以及你 Reject 修改时留下的理由，每轮对话都会自动提醒给它，无需重复说明。
       </p>
       {rows === null ? (
-        <div className="text-[12.5px] text-ed-text-faint">加载中…</div>
+        <div className="flex flex-col items-center gap-2.5 rounded-lg border border-dashed border-ed-border bg-ed-panel-soft px-6 py-10 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">
+          <CircleNotchIcon className="h-5 w-5 animate-spin text-ed-primary" />
+          正在加载…
+        </div>
       ) : rows.length === 0 ? (
-        <div className="text-[12.5px] text-ed-text-faint">还没有记住任何偏好。</div>
+        <div className="flex flex-col items-center gap-2.5 rounded-lg border border-dashed border-ed-border bg-ed-panel-soft px-6 py-10 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">
+          <span className="grid h-10 w-10 place-items-center rounded-full bg-ed-primary-tint text-ed-primary">
+            <BrainIcon className="h-5 w-5" />
+          </span>
+          还没有记住任何偏好。
+        </div>
       ) : (
-        rows.map((r) => (
-          <div key={r.id} className="flex items-start gap-2 rounded-lg border border-ed-border bg-ed-panel-soft px-2.5 py-2">
+        <StaggerList className="contents">
+        {rows.map((r) => (
+          <StaggerItem
+            key={r.id}
+            className="group flex items-start gap-2 rounded-lg border border-ed-border bg-ed-panel-soft px-2.5 py-2 transition-all duration-200 ease-out hover:-translate-y-px hover:border-ed-border-strong hover:bg-ed-panel hover:shadow-[0_6px_18px_rgba(24,30,60,0.08)]"
+          >
+            <span className="mt-0.5 flex-none text-ed-primary/70 transition-colors group-hover:text-ed-primary">
+              <BrainIcon className="h-3.5 w-3.5" />
+            </span>
             <div className="min-w-0 flex-1">
               <div className="mb-1 flex items-center gap-1.5 text-[10.5px] text-ed-text-faint">
                 <span className="rounded-full bg-ed-primary-soft px-1.5 py-px font-bold text-ed-primary">{KIND_LABEL[r.kind] ?? r.kind}</span>
@@ -57,13 +80,15 @@ export function MemoryPanel() {
               type="button"
               variant="ghost"
               size="xs"
-              className="flex-none text-ed-text-faint hover:bg-ed-danger-bg hover:text-ed-danger"
+              className="flex-none text-ed-text-faint opacity-0 transition-opacity group-hover:opacity-100 hover:bg-ed-danger-bg hover:text-ed-danger"
+              disabled={deletingId === r.id}
               onClick={() => void remove(r.id)}
             >
-              删除
+              {deletingId === r.id ? '删除中…' : '删除'}
             </Button>
-          </div>
-        ))
+          </StaggerItem>
+        ))}
+        </StaggerList>
       )}
     </div>
   );

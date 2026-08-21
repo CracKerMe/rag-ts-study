@@ -46,7 +46,7 @@ export async function searchSources(projectId: string, query: string): Promise<S
 }
 
 export async function fetchSourceChunks(projectId: string, source: string): Promise<PreviewChunk[]> {
-  const res = await fetch(`/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(source)}/chunks`);
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(source)}/chunks`);
   const data = (await res.json().catch(() => ({}))) as { error?: string; chunks?: PreviewChunk[] };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data.chunks ?? [];

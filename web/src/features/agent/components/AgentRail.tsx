@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
-import { FlaskConical, Send } from 'lucide-react';
+import { FlaskIcon, PaperPlaneTiltIcon, SparkleIcon } from '@phosphor-icons/react';
 import type { AgentMode, AgentPreset } from '@/types/agent';
 import type { AgentSession } from '@/features/agent/hooks/useAgentSession';
 import { PresetPicker } from '@/features/agent-presets/components/PresetPicker';
@@ -35,6 +35,7 @@ export const AgentRail = forwardRef<
     onSubmit: (message: string) => void;
     onStop: () => void;
     onBeforeClear: () => Promise<boolean>;
+    onClear: () => void;
     onEditAction: (proposalId: string, action: 'focus' | 'accept' | 'reject') => void;
     onEditHover: (proposalId: string, hovering: boolean) => void;
     onSourcesChange: () => void;
@@ -60,6 +61,7 @@ export const AgentRail = forwardRef<
     onSubmit,
     onStop,
     onBeforeClear,
+    onClear,
     onEditAction,
     onEditHover,
     onSourcesChange,
@@ -97,7 +99,7 @@ export const AgentRail = forwardRef<
     <aside className="agent-rail flex flex-none flex-col overflow-hidden rounded-xl border border-ed-border bg-ed-panel shadow-ed" style={{ width: 'var(--rail-w)' }}>
       <div className="rail-head flex flex-none items-center gap-2.5 border-b border-ed-border px-3.5 py-3">
         <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
-          <span className="text-ed-accent">✦</span> Agent
+          <SparkleIcon className="h-3.5 w-3.5 text-ed-accent" aria-hidden="true" /> Agent
         </div>
         <PresetPicker presets={presets} activeId={activePresetId} onChange={onPresetChange} onOpenSettings={onOpenPresetSettings} />
         <div className="flex-1" />
@@ -110,7 +112,7 @@ export const AgentRail = forwardRef<
           aria-label="独立预览模式"
           onClick={onOpenSandbox}
         >
-          <FlaskConical className="h-4 w-4" />
+          <FlaskIcon className="h-4 w-4" />
         </Button>
         <Button
           type="button"
@@ -120,7 +122,7 @@ export const AgentRail = forwardRef<
           title="清空会话"
           onClick={() => void (async () => {
             if (session.messages.length > 0 && !(await onBeforeClear())) return;
-            session.clear();
+            onClear();
           })()}
         >
           清空
@@ -198,7 +200,7 @@ export const AgentRail = forwardRef<
                   <path d="M28 88 L29.6 92 L34 93.5 L29.6 95 L28 99 L26.4 95 L22 93.5 L26.4 92 Z" className="fill-ed-accent" />
                 </svg>
                 <h3 className="mb-2 text-center text-[13.5px] text-ed-text">把文档交给 Agent</h3>
-                它会自己读文档、检索知识库，然后把改动<b className="font-semibold text-ed-text">以 diff 提案的形式</b>放进编辑器——每一处都要你点头才生效。
+                它会自己读文档、检索知识库，然后把改动<b className="font-semibold text-ed-text">以 diff 提案的形式</b>放进编辑器，每一处都要你点头才生效。
                 <ul className="mt-2.5 flex flex-col gap-[7px]">
                   {EXAMPLES.map((ex) => (
                     <li key={ex.title} className="flex">
@@ -298,7 +300,7 @@ export const AgentRail = forwardRef<
                   aria-label="发送"
                   onClick={submit}
                 >
-                  <Send className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+                  <PaperPlaneTiltIcon className="h-4 w-4" weight="bold" aria-hidden="true" />
                 </Button>
               )}
             </div>

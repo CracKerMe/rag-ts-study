@@ -64,6 +64,13 @@
   --shadow-ed-lg: 0 16px 44px rgba(18, 22, 50, 0.18);
 }
 
+/* 品牌渐变：全站共用的强调色渐变（品牌角标、Ask AI 主按钮），
+   放在 globals 里而不是 editor.css，因为 Projects/Playground 这些非编辑器页面也要用到。 */
+:root {
+  --ed-grad: linear-gradient(135deg, #6d5bfc 0%, #9b6bff 100%);
+  --ed-grad-soft: linear-gradient(135deg, rgba(109, 91, 252, 0.12), rgba(155, 107, 255, 0.16));
+}
+
 /* ---------- 深色模式：由 <html class="dark"> 驱动 ----------
  * 注意：这里不能再用 @theme（那是一次性生成 utility 的编译期指令），
  * 直接重新赋值同名自定义属性即可，Tailwind 生成的 utility 引用的就是这些变量。
@@ -189,6 +196,27 @@ textarea {
 .route-error a {
   color: var(--page-accent);
   font-weight: 700;
+}
+
+/* 全局画布底色：不再是纯色平板，而是极克制的双光源渐变，
+   让整块背景在浅色/深色下都有一点呼吸感——具体页面内容仍然只关心卡片本身。 */
+.ed-canvas {
+  background-color: var(--color-ed-bg);
+  background-image:
+    radial-gradient(ellipse 900px 560px at 12% -12%, var(--color-ed-primary-tint), transparent 60%),
+    radial-gradient(ellipse 760px 560px at 106% 112%, var(--color-ed-bg-accent), transparent 60%);
+  background-attachment: fixed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @theme inline {

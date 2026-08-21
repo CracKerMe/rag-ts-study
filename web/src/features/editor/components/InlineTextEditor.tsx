@@ -56,7 +56,11 @@ export function InlineTextEditor({
         onKeyDown={onKeyDown}
       />
       <div className="flex items-center justify-end gap-1.5">
-        <span className="mr-auto text-[10.5px] text-white/40">{MOD}⏎ 保存 · Esc 取消</span>
+        <span className="mr-auto flex items-center gap-1 text-[10.5px] text-white/40">
+          <kbd className="rounded bg-white/10 px-1 py-px font-sans text-white/60">{MOD}⏎</kbd> 保存
+          <span className="opacity-60">·</span>
+          <kbd className="rounded bg-white/10 px-1 py-px font-sans text-white/60">Esc</kbd> 取消
+        </span>
         <Button
           type="button"
           variant="ghost"

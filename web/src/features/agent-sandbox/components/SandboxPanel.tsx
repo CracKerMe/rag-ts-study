@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
-import { FlaskConical, Send } from 'lucide-react';
+import { FlaskIcon, PaperPlaneTiltIcon } from '@phosphor-icons/react';
 import type { AgentMode, AgentPreset } from '@/types/agent';
 import { PresetPicker } from '@/features/agent-presets/components/PresetPicker';
 import { useAgentRunner } from '@/features/agent/hooks/useAgentRunner';
@@ -76,9 +76,9 @@ export function SandboxPanel({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="flex h-[80vh] w-[min(640px,92vw)] max-w-[min(640px,92vw)] flex-col gap-0 overflow-hidden rounded-2xl border border-ed-border bg-ed-panel p-0 shadow-ed-lg">
+      <DialogContent className="flex h-[80vh] w-[min(640px,92vw)] max-w-[min(640px,92vw)] flex-col gap-0 overflow-hidden rounded-xl border border-ed-border bg-ed-panel p-0 shadow-ed-lg">
         <DialogHeader className="flex-row items-center gap-2 border-b border-ed-border px-4 py-3">
-          <FlaskConical className="h-4 w-4 text-ed-accent" />
+          <FlaskIcon className="h-4 w-4 text-ed-accent" />
           <DialogTitle className="text-[14px] font-bold text-ed-text">独立预览模式</DialogTitle>
           <span className="text-[11px] text-ed-text-faint">不会影响正式文档，也不计入统计</span>
           <div className="flex-1" />
@@ -87,7 +87,12 @@ export function SandboxPanel({
 
         <div ref={threadRef} className="ed-scroll flex flex-1 flex-col gap-3.5 overflow-y-auto p-3.5">
           {session.messages.length === 0 ? (
-            <div className="text-[12.5px] text-ed-text-faint">在这里试跑选中的预设，看它会怎么读文档、怎么提改动——放心发送，不会真的改到正式文档。</div>
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-ed-border bg-ed-panel-soft px-6 py-10 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">
+              <span className="grid h-12 w-12 place-items-center rounded-full bg-ed-primary-tint text-ed-accent">
+                <FlaskIcon className="h-6 w-6" aria-hidden="true" />
+              </span>
+              <div>在这里试跑选中的预设，看它会怎么读文档、怎么提改动。放心发送，不会真的改到正式文档。</div>
+            </div>
           ) : (
             session.messages.map((m) => {
               const turnId = m.turnId;
@@ -138,7 +143,7 @@ export function SandboxPanel({
               </Button>
             ) : (
               <Button type="button" size="icon-sm" className="flex-none bg-ed-primary text-white hover:bg-ed-primary-hover" aria-label="发送" onClick={submit}>
-                <Send className="h-[15px] w-[15px]" strokeWidth={2} />
+                <PaperPlaneTiltIcon className="h-[15px] w-[15px]" weight="bold" />
               </Button>
             )}
           </div>

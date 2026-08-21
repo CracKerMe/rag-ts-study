@@ -65,7 +65,9 @@ function TraceRowView({ row }: { row: TraceRow }) {
       <button
         type="button"
         disabled={!canExpand}
-        className="flex items-baseline gap-1.5 py-[3px] text-left text-xs disabled:cursor-default"
+        className={`flex items-baseline gap-1.5 rounded-md px-1 -mx-1 py-[3px] text-left text-xs transition-colors disabled:cursor-default ${
+          canExpand ? 'cursor-pointer hover:bg-ed-panel-sunk/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ed-primary/40' : ''
+        }`}
         onClick={() => canExpand && setOpen((v) => !v)}
       >
         <span className={`h-1.5 w-1.5 flex-none self-center rounded-full ${dot}`} />
@@ -235,9 +237,9 @@ export function TurnCard({
         <StatusLine turn={turn} now={now} />
         {turn.meta && <span className="text-[10.5px] text-ed-text-faint">{turn.meta.presetName} · {turn.meta.model}</span>}
         {isLatest && onRegenerate && (turn.statusKind === 'done' || turn.statusKind === 'error') && (
-          <button type="button" className="text-[11px] font-semibold text-ed-primary hover:underline" onClick={onRegenerate}>
+          <Button type="button" variant="link" className="h-auto p-0 text-[11px] font-semibold" onClick={onRegenerate}>
             {turn.statusKind === 'error' ? '↻ 重试' : '↻ 重新生成'}
-          </button>
+          </Button>
         )}
       </div>
 

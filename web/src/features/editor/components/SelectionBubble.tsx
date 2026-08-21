@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/core';
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { SparkleIcon } from '@phosphor-icons/react';
 import { InlineTextEditor } from '@/features/editor/components/InlineTextEditor';
 import { actionsFor, getSelectionContext, type SelectionAction } from '@/features/editor/lib/selection-actions';
 import { Button } from '@/components/ui/button';
@@ -20,6 +21,7 @@ export const SelectionBubble = forwardRef<
   const [editing, setEditing] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const rangeRef = useRef<{ from: number; to: number }>({ from: 0, to: 0 });
+  const anchorRef = useRef<{ selTop: number; selBottom: number; centerX: number } | null>(null);
 
   function hide(): void {
     setPos(null);
@@ -42,20 +44,33 @@ export const SelectionBubble = forwardRef<
 
     rangeRef.current = { from, to };
     setEditing(false);
+    anchorRef.current = {
+      selTop: Math.min(start.top, end.top),
+      selBottom: Math.max(start.bottom, end.bottom),
+      centerX: (start.left + end.left) / 2,
+    };
 
+    // 浮窗此前是隐藏（unmount）状态，rootRef 还没有真实尺寸，这里先按估算尺寸给个初始位置，
+    // 等浮窗真正挂载出内容后，下面的 useLayoutEffect 会用测量到的真实尺寸再校正一次，避免因为
+    // 「按钮数量不同导致宽度差很多」而把浮窗算到编辑器外面去。
     const rect = rootRef.current?.getBoundingClientRect();
-    const width = rect?.width ?? 0;
-    const height = rect?.height ?? 0;
+    setPos(place(rect?.width ?? 220, rect?.height ?? 40));
+  }
+
+  /** 依据选区锚点 + 编辑器边界，把浮窗放到选区上方（放不下则退到下方，再放不下就贴边收进编辑器内） */
+  function place(width: number, height: number): { left: number; top: number } {
+    const a = anchorRef.current!;
     const b = bounds();
     const half = width / 2;
-    let left = (start.left + end.left) / 2;
-    let top = start.top - height - 10;
-    if (top < 8) top = Math.max(start.bottom, end.bottom) + 10;
+
+    let top = a.selTop - height - 10;
+    if (top < b.top + 8) top = a.selBottom + 10;
+    if (top + height > b.bottom - 8) top = Math.max(b.top + 8, b.bottom - height - 8);
 
     const minLeft = b.left + half + 8;
     const maxLeft = b.right - half - 8;
-    left = maxLeft >= minLeft ? Math.max(minLeft, Math.min(maxLeft, left)) : b.left + b.width / 2;
-    setPos({ left, top });
+    const left = maxLeft >= minLeft ? Math.max(minLeft, Math.min(maxLeft, a.centerX)) : b.left + b.width / 2;
+    return { left, top };
   }
 
   function saveEdit(text: string): void {
@@ -80,6 +95,16 @@ export const SelectionBubble = forwardRef<
     refresh,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [pos]);
+
+  // 浮窗内容（按钮数量）随选区上下文变化，挂载前用的是估算尺寸；挂载后用真实测量尺寸重新校正一次位置，
+  // 在浏览器绘制前同步执行，不会有肉眼可见的跳动。
+  useLayoutEffect(() => {
+    if (!pos || !rootRef.current || !anchorRef.current) return;
+    const rect = rootRef.current.getBoundingClientRect();
+    const next = place(rect.width, rect.height);
+    if (Math.abs(next.left - pos.left) > 0.5 || Math.abs(next.top - pos.top) > 0.5) setPos(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
 
   if (!pos) return null;
 
@@ -110,7 +135,7 @@ export const SelectionBubble = forwardRef<
               onAsk();
             }}
           >
-            ✦ Ask AI <span className="rounded bg-white/20 px-1 text-[10.5px] opacity-80">⌘K</span>
+            <SparkleIcon className="h-3.5 w-3.5" /> Ask AI <kbd className="rounded bg-white/20 px-1 py-px font-sans text-[10.5px] font-bold opacity-85">⌘K</kbd>
           </Button>
           <span className="mx-[3px] h-4 w-px bg-white/18" />
           {ctx?.isSingleBlock && (

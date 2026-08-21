@@ -9,6 +9,10 @@ import TableRow from '@tiptap/extension-table-row';
 import TableHeader from '@tiptap/extension-table-header';
 import TableCell from '@tiptap/extension-table-cell';
 import TextAlign from '@tiptap/extension-text-align';
+import TextStyle from '@tiptap/extension-text-style';
+import FontFamily from '@tiptap/extension-font-family';
+import Color from '@tiptap/extension-color';
+import Highlight from '@tiptap/extension-highlight';
 import { AiCompletion } from '@/features/editor/extensions/ai-completion';
 import { AiSuggestion } from '@/features/editor/extensions/ai-suggestion';
 import { $$ } from '@/lib/dom';
@@ -33,6 +37,10 @@ export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
       TableHeader,
       TableCell,
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
+      TextStyle,
+      FontFamily,
+      Color,
+      Highlight.configure({ multicolor: true }),
       Placeholder.configure({
         placeholder: ({ node }) =>
           node.type.name === 'paragraph'

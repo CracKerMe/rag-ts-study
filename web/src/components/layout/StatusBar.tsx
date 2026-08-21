@@ -41,7 +41,7 @@ export function StatusBar({
         variant="outline"
         size="xs"
         className={cn(
-          'gap-1.5 rounded-full border-ed-border px-[9px] py-0.5 text-[11.5px] font-semibold text-ed-text-secondary hover:border-ed-border-strong hover:bg-ed-panel-sunk',
+          'gap-1.5 rounded-full border-ed-border px-[9px] py-0.5 font-semibold text-ed-text-secondary hover:border-ed-border-strong hover:bg-ed-panel-sunk',
           completion.enabled ? 'border-[rgba(91,91,214,0.28)] bg-ed-primary-soft text-ed-primary' : 'bg-ed-panel',
         )}
         aria-pressed={completion.enabled}

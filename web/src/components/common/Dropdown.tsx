@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { CaretDownIcon } from '@phosphor-icons/react';
 
 import { cn } from '@/lib/utils';
 import {
@@ -39,6 +39,7 @@ export function Dropdown({
   className = '',
   menuClassName = '',
   triggerClassName = '',
+  triggerActive,
 }: {
   trigger?: ReactNode;
   label: ReactNode;
@@ -48,15 +49,18 @@ export function Dropdown({
   className?: string;
   menuClassName?: string;
   triggerClassName?: string;
+  /** 触发器是否高亮，默认等于「任意菜单项 active」；传入时覆盖默认判断——
+   * 用于「默认项本身也标 active（好在菜单里打勾）但不希望触发器常年高亮」的场景，如段落样式的“正文”。 */
+  triggerActive?: boolean;
 }) {
-  const hit = items.some((it) => it.active);
+  const hit = triggerActive ?? items.some((it) => it.active);
 
   return (
     <DropdownMenu>
       <div className={cn('relative flex-none', className)}>
         <DropdownMenuTrigger
           className={cn(
-            'inline-flex h-8 items-center gap-1 rounded-lg border border-transparent px-3 text-[12.5px] font-semibold text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
+            'inline-flex h-8 items-center gap-1 rounded-lg border border-transparent px-3 text-[12.5px] font-semibold text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
             hit && '!bg-ed-primary !text-white shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
             triggerClassName,
           )}
@@ -64,7 +68,7 @@ export function Dropdown({
           data-tooltip={tooltip}
         >
           <span className="inline-flex items-center gap-1 font-semibold">{trigger ?? label}</span>
-          <ChevronDown className="h-[11px] w-[11px] flex-none" strokeWidth={2.2} />
+          <CaretDownIcon className="h-[11px] w-[11px] flex-none" weight="bold" />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align={align === 'right' ? 'end' : 'start'}

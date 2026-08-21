@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { GearSixIcon, QuestionIcon, SparkleIcon } from '@phosphor-icons/react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { MOD } from '@/lib/dom';
@@ -107,7 +108,9 @@ export function CommandPalette({
         className="palette top-[14vh] w-[min(620px,92vw)] max-w-[min(620px,92vw)] translate-y-0 gap-0 overflow-hidden rounded-xl border border-ed-border bg-ed-panel p-0 shadow-ed-lg"
       >
         <div className="flex items-center gap-2.5 border-b border-ed-border px-4 py-3.5">
-          <div className="grid h-6 w-6 flex-none place-items-center rounded-lg bg-[image:var(--ed-grad)] text-[13px] text-white">✦</div>
+          <div className="grid h-6 w-6 flex-none place-items-center rounded-lg bg-[image:var(--ed-grad)] text-white">
+            <SparkleIcon className="h-3.5 w-3.5" />
+          </div>
           <Input
             ref={inputRef}
             className="h-auto flex-1 border-none bg-transparent px-0 py-0 text-[15px] text-ed-text shadow-none outline-none focus-visible:ring-0 placeholder:text-ed-text-faint"
@@ -166,15 +169,17 @@ export function CommandPalette({
                 >
                   {row.kind === 'custom' ? (
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-md text-xs font-extrabold text-ed-primary ${isActive ? 'bg-ed-panel' : 'bg-ed-panel-sunk'}`}>✦</span>
+                      <span className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-md text-ed-primary ${isActive ? 'bg-ed-panel' : 'bg-ed-panel-sunk'}`}>
+                        <SparkleIcon className="h-3.5 w-3.5" />
+                      </span>
                       <span>
                         发送给 Agent：<b className="text-ed-primary">{row.text}</b>
                       </span>
                     </div>
                   ) : (
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-md text-xs font-extrabold text-ed-primary ${isActive ? 'bg-ed-panel' : 'bg-ed-panel-sunk'}`}>
-                        {row.cmd.mode === 'ask' ? '?' : '✦'}
+                      <span className={`grid h-[22px] w-[22px] flex-none place-items-center rounded-md text-ed-primary ${isActive ? 'bg-ed-panel' : 'bg-ed-panel-sunk'}`}>
+                        {row.cmd.mode === 'ask' ? <QuestionIcon className="h-3.5 w-3.5" /> : <SparkleIcon className="h-3.5 w-3.5" />}
                       </span>
                       <span>
                         {row.cmd.label}
@@ -191,14 +196,14 @@ export function CommandPalette({
         {onManageCustomActions && (
           <button
             type="button"
-            className="w-full border-t border-ed-border px-4 py-2 text-left text-[11.5px] font-semibold text-ed-text-faint hover:bg-ed-panel-soft hover:text-ed-text-secondary"
+            className="flex w-full items-center gap-1.5 border-t border-ed-border px-4 py-2 text-left text-[11.5px] font-semibold text-ed-text-faint outline-none hover:bg-ed-panel-soft hover:text-ed-text-secondary focus-visible:bg-ed-panel-soft focus-visible:text-ed-text-secondary"
             onMouseDown={(e) => {
               e.preventDefault();
               onClose();
               onManageCustomActions();
             }}
           >
-            ⚙ 管理自定义指令
+            <GearSixIcon className="h-3.5 w-3.5" /> 管理自定义指令
           </button>
         )}
       </DialogContent>

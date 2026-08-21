@@ -21,3 +21,12 @@ export function saveSessionId(projectId: string, sessionId: string): void {
     /* 隐私模式下写不了 localStorage，不影响本次会话 */
   }
 }
+
+/** 清空会话时一并清掉本地存的 id——否则刷新页面还会拿它去拉服务端历史，把已清空的对话接回来 */
+export function clearSessionId(projectId: string): void {
+  try {
+    localStorage.removeItem(KEY_PREFIX + projectId);
+  } catch {
+    /* 同上，读写失败不影响当前状态 */
+  }
+}

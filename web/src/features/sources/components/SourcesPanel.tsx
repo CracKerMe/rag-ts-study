@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Eye, Plus, Trash2 } from 'lucide-react';
+import { EyeIcon, FolderOpenIcon, CircleNotchIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react';
+import { StaggerItem, StaggerList } from '@/components/motion/StaggerList';
 import type { SourceDoc } from '@/types/agent';
 import { deleteSource, fetchSources, ingestSource } from '@/features/sources/api/sources';
 import { confirmDialog } from '@/components/overlays/ConfirmHost';
@@ -93,6 +94,8 @@ export const SourcesPanel = forwardRef<
 >(function SourcesPanel({ projectId, onChange, onPreview }, ref) {
   const [docs, setDocs] = useState<SourceDoc[]>([]);
   const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [deletingSource, setDeletingSource] = useState<string | null>(null);
   const [disabled, setDisabledState] = useState<Set<string>>(() => loadDisabled(projectId));
   const fileInputRef = useRef<HTMLInputElement>(null);
   const disabledRef = useRef(disabled);
@@ -135,12 +138,15 @@ export const SourcesPanel = forwardRef<
       return;
     }
     toast(`正在解析并入库「${file.name}」…（含向量化）`);
+    setUploading(true);
     try {
       const { source, chunks } = await ingestSource(projectId, file);
       toast(`已入库「${source}」，共 ${chunks} 个分块`, 'ok');
       await refresh();
     } catch (err) {
       toast(`入库失败：${err instanceof Error ? err.message : String(err)}`, 'err');
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -152,6 +158,7 @@ export const SourcesPanel = forwardRef<
       danger: true,
     });
     if (!ok) return;
+    setDeletingSource(source);
     try {
       await deleteSource(projectId, source);
       const next = new Set(disabledRef.current);
@@ -161,6 +168,8 @@ export const SourcesPanel = forwardRef<
       await refresh();
     } catch (err) {
       toast(`删除失败：${err instanceof Error ? err.message : String(err)}`, 'err');
+    } finally {
+      setDeletingSource(null);
     }
   }
 
@@ -215,10 +224,15 @@ export const SourcesPanel = forwardRef<
           variant="ghost"
           size="sm"
           className="text-ed-text-secondary hover:bg-ed-primary-tint"
+          disabled={uploading}
           onClick={() => fileInputRef.current?.click()}
         >
-          <Plus data-icon="inline-start" className="h-4 w-4" />
-          添加来源
+          {uploading ? (
+            <CircleNotchIcon data-icon="inline-start" className="h-4 w-4 animate-spin" />
+          ) : (
+            <PlusIcon data-icon="inline-start" className="h-4 w-4" />
+          )}
+          {uploading ? '正在入库…' : '添加来源'}
         </Button>
         <span className="flex-1" />
         {docs.length > 0 && (
@@ -230,7 +244,7 @@ export const SourcesPanel = forwardRef<
       <p className="flex items-center gap-1.5 text-[11.5px] leading-normal text-ed-text-faint">勾选的来源参与 Agent 检索，未勾选会被排除</p>
 
       {docs.length > 0 && (
-        <label className="select-all flex cursor-pointer items-center gap-[9px] rounded-[9px] border border-dashed border-ed-border-strong bg-ed-panel-soft px-2.5 py-2 transition-colors hover:border-[rgba(91,91,214,0.45)] hover:bg-[#f6f6fd] select-none">
+        <label className="select-all flex cursor-pointer items-center gap-[9px] rounded-lg border border-dashed border-ed-border-strong bg-ed-panel-soft px-2.5 py-2 transition-colors hover:border-[rgba(91,91,214,0.45)] hover:bg-[#f6f6fd] select-none">
           <Checkbox
             checked={enabledCount === docs.length}
             indeterminate={enabledCount > 0 && enabledCount < docs.length}
@@ -241,28 +255,36 @@ export const SourcesPanel = forwardRef<
         </label>
       )}
 
-      <div className="flex flex-col gap-1.5">
+      <StaggerList className="flex flex-col gap-1.5">
         {loading && docs.length === 0 ? (
-          <div className="rounded-[9px] border border-dashed border-ed-border bg-ed-panel-soft px-4.5 py-6.5 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">正在加载来源列表…</div>
+          <div className="flex flex-col items-center gap-2.5 rounded-lg border border-dashed border-ed-border bg-ed-panel-soft px-4.5 py-7 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">
+            <CircleNotchIcon className="h-5 w-5 animate-spin text-ed-primary" />
+            正在加载来源列表…
+          </div>
         ) : docs.length === 0 ? (
-          <div className="rounded-[9px] border border-dashed border-ed-border bg-ed-panel-soft px-4.5 py-6.5 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">还没有已入库的文档，点击上方「添加来源」导入。</div>
+          <div className="flex flex-col items-center gap-2.5 rounded-lg border border-dashed border-ed-border bg-ed-panel-soft px-4.5 py-7 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">
+            <span className="grid h-10 w-10 place-items-center rounded-full bg-ed-primary-tint text-ed-primary">
+              <FolderOpenIcon className="h-5 w-5" />
+            </span>
+            还没有已入库的文档，点击上方「添加来源」导入。
+          </div>
         ) : (
           docs.map((doc) => {
             const on = !disabled.has(doc.source);
             return (
-              <div
+              <StaggerItem
                 key={doc.source}
-                className={`source-row flex cursor-pointer items-center gap-2.5 rounded-[9px] border border-ed-border px-2.5 py-[9px] transition-[border-color,box-shadow] hover:border-ed-border-strong hover:shadow-[0_1px_4px_rgba(24,30,60,0.05)] ${on ? 'bg-ed-panel' : 'bg-ed-panel-soft'}`}
+                className={`source-row group flex cursor-pointer items-center gap-2.5 rounded-lg border border-ed-border px-2.5 py-[9px] transition-all duration-200 ease-out hover:-translate-y-px hover:border-ed-border-strong hover:shadow-[0_6px_18px_rgba(24,30,60,0.08)] ${on ? 'bg-ed-panel' : 'bg-ed-panel-soft'}`}
                 onClick={() => onPreview(doc.source)}
               >
                 <span onClick={(e) => e.stopPropagation()}>
                   <Checkbox checked={on} onChange={(v) => toggle(doc.source, v)} ariaLabel={`启用「${doc.source}」参与检索`} />
                 </span>
-                <span aria-hidden className={`flex h-[34px] w-[34px] flex-none select-none items-center justify-center rounded-[9px] text-[9.5px] font-extrabold tracking-wide ${extTone(doc.source)}`}>
+                <span aria-hidden className={`flex h-[34px] w-[34px] flex-none select-none items-center justify-center rounded-lg text-[9.5px] font-extrabold tracking-wide transition-transform duration-200 ease-out group-hover:scale-105 ${extTone(doc.source)}`}>
                   {extLabel(doc.source)}
                 </span>
                 <div className="min-w-0 flex-1" title="点击预览内容">
-                  <div className={`overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] font-semibold transition-colors ${on ? 'text-ed-text' : 'text-ed-text-faint'}`} title={doc.source}>
+                  <div className={`overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] font-semibold transition-colors ${on ? 'text-ed-text group-hover:text-ed-primary' : 'text-ed-text-faint'}`} title={doc.source}>
                     {doc.source}
                   </div>
                   <div className="mt-0.5 text-[11px] tabular-nums text-ed-text-faint">
@@ -287,28 +309,29 @@ export const SourcesPanel = forwardRef<
                     onPreview(doc.source);
                   }}
                 >
-                  <Eye />
+                  <EyeIcon />
                 </Button>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
                   className="flex-none text-ed-text-faint hover:bg-ed-danger-bg hover:text-ed-danger"
-                  title="删除来源"
-                  aria-label="删除来源"
+                  title={deletingSource === doc.source ? '正在删除…' : '删除来源'}
+                  aria-label={deletingSource === doc.source ? '正在删除…' : '删除来源'}
+                  disabled={deletingSource === doc.source}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
                     void remove(doc.source);
                   }}
                 >
-                  <Trash2 />
+                  {deletingSource === doc.source ? <CircleNotchIcon className="animate-spin" /> : <TrashIcon />}
                 </Button>
-              </div>
+              </StaggerItem>
             );
           })
         )}
-      </div>
+      </StaggerList>
 
       <input
         ref={fileInputRef}

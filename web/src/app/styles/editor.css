@@ -5,8 +5,6 @@
  */
 
 :root {
-  --ed-grad: linear-gradient(135deg, #6d5bfc 0%, #9b6bff 100%);
-  --ed-grad-soft: linear-gradient(135deg, rgba(109, 91, 252, 0.12), rgba(155, 107, 255, 0.16));
   --rail-w: 400px;
 }
 

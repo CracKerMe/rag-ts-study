@@ -4,8 +4,8 @@ import type { AgentEvent, AgentMode } from '@/types/agent';
 import type { AgentSession } from '@/features/agent/hooks/useAgentSession';
 import type { ProposalBridge } from '@/features/agent/hooks/useProposalBridge';
 import { streamAgent } from '@/features/agent/api/agent-stream';
-import { fetchSessionMessages } from '@/features/agent/api/sessions';
-import { loadSessionId, saveSessionId } from '@/features/agent/lib/session-storage';
+import { deleteSession, fetchSessionMessages } from '@/features/agent/api/sessions';
+import { clearSessionId, loadSessionId, saveSessionId } from '@/features/agent/lib/session-storage';
 import { scanBlocks, selectionInfo, toDocBlocks } from '@/features/editor/lib/blocks';
 import { toast } from '@/components/overlays/ToastHost';
 
@@ -35,6 +35,8 @@ export interface AgentRunner {
   runningRef: React.RefObject<boolean>;
   run: (message: string, mode: AgentMode, opts?: { sandbox?: boolean }) => void;
   stop: () => void;
+  /** 清空会话时调用：删掉服务端存的这个 session（消息/提案），并清掉本地记的 session id */
+  clearPersisted: () => void;
 }
 
 /**
@@ -211,5 +213,13 @@ export function useAgentRunner(
     toast('已中断本轮推理，已产出的改动仍可审阅', 'ok');
   }, []);
 
-  return { busy, now, runningRef, run, stop };
+  const clearPersisted = useCallback((): void => {
+    if (hooksRef.current.persistSession === false) return;
+    const sessionId = sessionIdRef.current;
+    sessionIdRef.current = null;
+    clearSessionId(projectId);
+    if (sessionId) void deleteSession(projectId, sessionId);
+  }, [projectId]);
+
+  return { busy, now, runningRef, run, stop, clearPersisted };
 }

@@ -56,6 +56,14 @@ export function initDb(): Database.Database {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (source, project_id)
     );
+    CREATE TABLE IF NOT EXISTS document_content (
+      project_id TEXT PRIMARY KEY,
+      source TEXT,
+      format TEXT,
+      html TEXT NOT NULL,
+      chunks INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       kind TEXT NOT NULL,
@@ -144,6 +152,7 @@ export function deleteProject(id: string): void {
     }
     database.prepare('DELETE FROM sessions WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM documents WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM document_content WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM agent_presets WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM custom_quick_actions WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
@@ -427,6 +436,46 @@ export function getDocumentVersion(source: string, projectId: string): number {
 
 export function deleteDocument(source: string, projectId: string): void {
   d().prepare('DELETE FROM documents WHERE source = ? AND project_id = ?').run(source, projectId);
+}
+
+// ---------- document_content（编辑器正文：项目当前打开的主文档，独立于 Weaviate 里的检索分块） ----------
+
+export interface DocumentContentRow {
+  projectId: string;
+  source: string | null;
+  format: string | null;
+  html: string;
+  chunks: number;
+  updatedAt: number;
+}
+
+export function saveDocumentContent(
+  projectId: string,
+  input: { html: string; source?: string | null; format?: string | null; chunks?: number },
+): DocumentContentRow {
+  const now = Date.now();
+  const existing = getDocumentContent(projectId);
+  const row: DocumentContentRow = {
+    projectId,
+    source: input.source !== undefined ? input.source : (existing?.source ?? null),
+    format: input.format !== undefined ? input.format : (existing?.format ?? null),
+    html: input.html,
+    chunks: input.chunks !== undefined ? input.chunks : (existing?.chunks ?? 0),
+    updatedAt: now,
+  };
+  d()
+    .prepare(
+      `INSERT INTO document_content (project_id, source, format, html, chunks, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET source = excluded.source, format = excluded.format, html = excluded.html, chunks = excluded.chunks, updated_at = excluded.updated_at`,
+    )
+    .run(row.projectId, row.source, row.format, row.html, row.chunks, row.updatedAt);
+  return row;
+}
+
+export function getDocumentContent(projectId: string): DocumentContentRow | undefined {
+  return d()
+    .prepare('SELECT project_id as projectId, source, format, html, chunks, updated_at as updatedAt FROM document_content WHERE project_id = ?')
+    .get(projectId) as DocumentContentRow | undefined;
 }
 
 // ---------- memories（跨会话的长期记忆：用户偏好 / reject 理由） ----------

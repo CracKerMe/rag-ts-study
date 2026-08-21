@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { Link } from '@tanstack/react-router';
-import { FileText, HelpCircle, PanelRight } from 'lucide-react';
+import { FileTextIcon, QuestionIcon, SidebarSimpleIcon } from '@phosphor-icons/react';
 import type { ThemePref } from '@/hooks/useTheme';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -70,25 +70,25 @@ export function TopBar({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   return (
-    <header className="topbar relative z-30 flex h-[58px] flex-none items-center gap-2 border-b border-ed-border bg-ed-panel/85 px-3 backdrop-blur-md sm:gap-3 sm:px-[18px]">
+    <header className="topbar relative z-30 flex h-[58px] flex-none items-center gap-2 border-b border-ed-border bg-ed-panel/85 px-3 shadow-[0_4px_20px_rgba(20,24,45,0.04)] backdrop-blur-md sm:gap-3 sm:px-[18px]">
       <Link
         to="/projects"
         className="flex flex-none items-center gap-[11px]"
         title="返回项目列表"
       >
-        <div className="grid h-8 w-8 place-items-center rounded-[10px] bg-ed-primary text-sm font-extrabold tracking-wide text-white shadow-[0_2px_8px_rgba(91,84,214,0.22)]">
+        <div className="grid h-8 w-8 place-items-center rounded-[10px] bg-[image:var(--ed-grad)] text-sm font-extrabold tracking-wide text-white shadow-[0_2px_10px_rgba(109,91,252,0.32)]">
           AE
         </div>
         <div className="hidden text-[14.5px] font-bold tracking-wide text-ed-text-strong sm:block">{projectName || 'Agent Editor'}</div>
       </Link>
 
       <div className="relative flex min-w-0 max-w-[160px] flex-1 items-center gap-2 rounded-full border border-ed-border bg-ed-panel-sunk py-1.5 pr-3 pl-[30px] text-[12.5px] text-ed-text-secondary sm:max-w-[320px] sm:flex-none">
-        <FileText
+        <FileTextIcon
           className={cn(
             'absolute left-[11px] top-1/2 h-4 w-4 -translate-y-1/2',
             doc.loaded ? 'text-ed-primary' : 'text-ed-text-faint',
           )}
-          strokeWidth={2}
+          weight="bold"
         />
         <span className={cn('overflow-hidden text-ellipsis whitespace-nowrap', doc.loaded && 'font-semibold text-ed-text')}>{doc.name}</span>
       </div>
@@ -142,7 +142,7 @@ export function TopBar({
         aria-haspopup="dialog"
         onClick={onOpenHelp}
       >
-        <HelpCircle className="h-4 w-4" strokeWidth={1.8} />
+        <QuestionIcon className="h-4 w-4" />
       </Button>
 
       <Button
@@ -156,7 +156,7 @@ export function TopBar({
         title={agentRailOpen ? '收起 Agent 面板（⌘\\）' : '展开 Agent 面板（⌘\\）'}
         onClick={onToggleAgentRail}
       >
-        <PanelRight className="h-4 w-4" strokeWidth={1.8} aria-hidden="true" />
+        <SidebarSimpleIcon className="h-4 w-4" aria-hidden="true" />
         <span className="hidden sm:inline">面板</span>
       </Button>
 

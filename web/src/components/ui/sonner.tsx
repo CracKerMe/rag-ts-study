@@ -1,5 +1,5 @@
 import { Toaster as Sonner, type ToasterProps } from "sonner"
-import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
+import { CheckCircleIcon, CircleNotchIcon, InfoIcon, WarningIcon, XCircleIcon } from "@phosphor-icons/react"
 
 import { useTheme } from "@/hooks/useTheme"
 
@@ -12,19 +12,19 @@ const Toaster = ({ ...props }: ToasterProps) => {
       className="toaster group"
       icons={{
         success: (
-          <CircleCheckIcon className="size-4" />
+          <CheckCircleIcon className="size-4" weight="fill" />
         ),
         info: (
-          <InfoIcon className="size-4" />
+          <InfoIcon className="size-4" weight="fill" />
         ),
         warning: (
-          <TriangleAlertIcon className="size-4" />
+          <WarningIcon className="size-4" weight="fill" />
         ),
         error: (
-          <OctagonXIcon className="size-4" />
+          <XCircleIcon className="size-4" weight="fill" />
         ),
         loading: (
-          <Loader2Icon className="size-4 animate-spin" />
+          <CircleNotchIcon className="size-4 animate-spin" />
         ),
       }}
       style={

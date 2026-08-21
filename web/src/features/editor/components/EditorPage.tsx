@@ -12,6 +12,7 @@ import { fetchCustomActions } from "@/features/custom-actions/api/custom-actions
 import { CustomActionsDialog } from "@/features/custom-actions/components/CustomActionsDialog";
 import { toSelectionAction } from "@/features/custom-actions/lib/to-selection-action";
 import type { CustomQuickAction } from "@/types/agent";
+import { fetchDocument, saveDocument } from "@/features/editor/api/document";
 import { useAgentRail } from "@/features/agent/hooks/useAgentRail";
 import { useAgentRunner } from "@/features/agent/hooks/useAgentRunner";
 import { useAgentSession } from "@/features/agent/hooks/useAgentSession";
@@ -61,6 +62,7 @@ export function EditorPage() {
   const reviewRef = useRef<ReviewLayerHandle>(null);
   const sourcesPanelRef = useRef<SourcesPanelHandle>(null);
   const agentInputRef = useRef<HTMLTextAreaElement>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [docMeta, setDocMeta] = useState({ name: "未导入文档", loaded: false, format: "", chunks: 0 });
   const [status, setStatus] = useState({ running: false, text: "" });
@@ -116,6 +118,14 @@ export function EditorPage() {
     onUpdate: () => {
       chips.sync();
       completion.schedule();
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        if (!editor) return;
+        void saveDocument(projectId, {
+          html: editor.getHTML(),
+          ...(docMeta.loaded ? { source: docMeta.name, format: docMeta.format, chunks: docMeta.chunks } : {}),
+        }).catch(() => {});
+      }, 1000);
     },
     onBlur: (event) => {
       completion.cancel();
@@ -195,6 +205,23 @@ export function EditorPage() {
     },
   });
 
+  // 挂载时加载该项目上次保存的正文（若从未保存过就保持编辑器默认的空文档）
+  useEffect(() => {
+    if (!editor) return;
+    let cancelled = false;
+    void fetchDocument(projectId).then((doc) => {
+      if (cancelled || !doc?.html) return;
+      editor.commands.setContent(doc.html, false);
+      setDocMeta({ name: doc.source ?? "未命名文档", loaded: true, format: doc.format ?? "", chunks: doc.chunks });
+      stats.refresh();
+      chips.sync();
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor, projectId]);
+
   /** 清空会话前的确认：diff 会留在正文里，但 Agent 给出的理由会一起消失 */
   async function beforeClearSession(): Promise<boolean> {
     const pending = editor ? listSuggestions(editor).length : 0;
@@ -204,6 +231,12 @@ export function EditorPage() {
       okLabel: "清空",
       danger: true,
     });
+  }
+
+  /** 清空会话：连服务端存的这个 session 一起删掉，否则刷新页面后又会被拉回来 */
+  function clearSession(): void {
+    agent.clearPersisted();
+    session.clear();
   }
 
   useEditorShortcuts({
@@ -224,7 +257,7 @@ export function EditorPage() {
   });
 
   return (
-    <div className="ed-app app flex h-screen flex-col overflow-hidden bg-ed-bg text-ed-text antialiased [font-feature-settings:normal]">
+    <div className="ed-app ed-canvas app flex h-screen flex-col overflow-hidden text-ed-text antialiased [font-feature-settings:normal]">
       <TopBar
         doc={{ name: docMeta.name, loaded: docMeta.loaded, running: status.running, statusText: status.text }}
         projectName={projectName}
@@ -281,6 +314,7 @@ export function EditorPage() {
             onSubmit={(message) => agent.run(message, mode)}
             onStop={agent.stop}
             onBeforeClear={beforeClearSession}
+            onClear={clearSession}
             onEditAction={proposals.onEditAction}
             onEditHover={proposals.onEditHover}
             onEditActionMany={proposals.onEditActionMany}
