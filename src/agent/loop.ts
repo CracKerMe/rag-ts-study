@@ -107,6 +107,12 @@ function systemPrompt(req: AgentRequest, preset: AgentPreset): string {
   return [personaAndRules(req, preset), '', structuralContext(req)].join('\n');
 }
 
+/** 工具结果回填给模型前的长度兜底；截断时显式告知模型，避免它把残缺内容当作全文来推理 */
+function truncateForModel(content: string, max: number): string {
+  if (content.length <= max) return content;
+  return `${content.slice(0, max)}\n\n（内容已截断，完整长度 ${content.length} 字符，如需更多请用更小范围重新调用工具。）`;
+}
+
 /** 解析本次请求实际使用的预设：显式指定 -> 项目默认 -> 内置硬编码兜底（预设查询失败/项目无预设时不应中断 Agent） */
 function resolvePreset(req: AgentRequest): AgentPreset {
   try {
@@ -154,7 +160,7 @@ export async function runAgent(
   emit({ type: 'meta', presetId: preset.id, presetName: preset.name, model: preset.model || config.llm.model });
 
   const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(req, preset) }];
-  for (const turn of (req.history ?? []).slice(-6)) {
+  for (const turn of (req.history ?? []).slice(-config.agent.maxHistoryTurns)) {
     if (turn.content.trim()) messages.push({ role: turn.role, content: turn.content });
   }
   messages.push({ role: 'user', content: req.message });
@@ -167,6 +173,8 @@ export async function runAgent(
     sources: [],
     edits: [],
     enabledSources: req.enabledSources,
+    proposedKeys: new Set(),
+    searchCache: new Map(),
   };
 
   let answer = '';
@@ -177,6 +185,13 @@ export async function runAgent(
     if (signal?.aborted) break;
     step += 1;
     emit({ type: 'step', index: step });
+
+    // 只剩最后几步时提醒模型收敛，避免它在快到 maxSteps 时还在按部就班地读文档/检索，
+    // 结果被硬截断、来不及给出提案或结论。
+    const remaining = maxSteps - step;
+    if (remaining > 0 && remaining <= 2) {
+      messages.push({ role: 'system', content: `提醒：本轮最多还剩 ${remaining} 步，请尽快收尾——优先完成关键改动，并给出总结性回答。` });
+    }
 
     // 推理模型在给出工具调用前会先思考很久，把 reasoning 流出去，UI 才不会长时间空转。
     // 正式 content 在这一步还不知道是"旁白"还是"最终答案"——没有工具调用才是答案，
@@ -240,7 +255,7 @@ export async function runAgent(
         role: 'tool',
         tool_call_id: call.id,
         name: call.name,
-        content: outcome.content.slice(0, 8000),
+        content: truncateForModel(outcome.content, 8000),
       });
     }
   }

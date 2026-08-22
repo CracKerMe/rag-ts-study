@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { TOOL_LABELS } from '@/features/agent/model/tool-labels';
 import { md } from '@/lib/markdown';
 import type { EditCardState, TraceRow, TurnData } from '@/features/agent/hooks/useAgentSession';
@@ -17,7 +17,7 @@ function clip(text: string, max = 220): string {
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
-function StatusLine({ turn, now }: { turn: TurnData; now: number }) {
+const StatusLine = memo(function StatusLine({ turn, now }: { turn: TurnData; now: number }) {
   const elapsedMs = now - turn.stepStartedAt;
   const showElapsed = turn.statusKind === 'running' && elapsedMs >= 1000;
   const tone =
@@ -35,9 +35,9 @@ function StatusLine({ turn, now }: { turn: TurnData; now: number }) {
       {showElapsed && <span className="font-bold tabular-nums opacity-70"> · {formatDuration(elapsedMs)}</span>}
     </div>
   );
-}
+});
 
-function TraceRowView({ row }: { row: TraceRow }) {
+const TraceRowView = memo(function TraceRowView({ row }: { row: TraceRow }) {
   const [open, setOpen] = useState(false);
 
   if (row.type === 'divider') {
@@ -95,9 +95,9 @@ function TraceRowView({ row }: { row: TraceRow }) {
       )}
     </div>
   );
-}
+});
 
-function EditCard({
+const EditCard = memo(function EditCard({
   item,
   onAction,
   onHover,
@@ -184,9 +184,9 @@ function EditCard({
       )}
     </div>
   );
-}
+});
 
-export function TurnCard({
+export const TurnCard = memo(function TurnCard({
   turn,
   now,
   onEditAction,
@@ -215,6 +215,7 @@ export function TurnCard({
   const hasTrace = turn.traceRows.length > 0 || turn.thinkingText;
   const pendingIds = turn.edits.filter((e) => e.state === 'pending').map((e) => e.edit.id);
   const canBatch = !!onEditActionMany && pendingIds.length > 1;
+  const answerHtml = useMemo(() => (turn.answer ? md.render(turn.answer) : ''), [turn.answer]);
 
   function toggleSelect(id: string, checked: boolean): void {
     setSelected((prev) => {
@@ -276,7 +277,7 @@ export function TurnCard({
         </details>
       )}
 
-      {turn.answer && <div className="answer text-[13.5px] leading-[1.75] text-ed-text [&_p]:mb-2 [&_ul]:mb-2 [&_ul]:pl-5 [&_ol]:mb-2 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-ed-panel-sunk [&_code]:px-1.5 [&_code]:py-px [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[#1e2230] [&_pre]:p-2.5 [&_pre]:text-[#e6e8f0]" dangerouslySetInnerHTML={{ __html: md.render(turn.answer) }} />}
+      {turn.answer && <div className="answer text-[13.5px] leading-[1.75] text-ed-text [&_p]:mb-2 [&_ul]:mb-2 [&_ul]:pl-5 [&_ol]:mb-2 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-ed-panel-sunk [&_code]:px-1.5 [&_code]:py-px [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[#1e2230] [&_pre]:p-2.5 [&_pre]:text-[#e6e8f0]" dangerouslySetInnerHTML={{ __html: answerHtml }} />}
 
       {turn.edits.length > 0 && (
         <div className="edit-list flex flex-col gap-[7px]">
@@ -335,4 +336,4 @@ export function TurnCard({
       )}
     </div>
   );
-}
+});

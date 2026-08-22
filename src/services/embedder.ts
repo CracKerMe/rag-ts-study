@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { postJson } from '../http.js';
+import { fetchWithRetry, postJson } from '../http.js';
 
 export interface Embedder {
   embed(texts: string[]): Promise<number[][]>;
@@ -18,11 +18,19 @@ export function createEmbedder(): Embedder {
     // 仅 text-embedding-3-* 系列支持显式降维，避免第三方端点因未知字段报错
     if (dimensions && /^text-embedding-3/i.test(model)) body.dimensions = dimensions;
 
-    const res = await postJson(url, headers, body, `Embedding（${texts.length} 条）`);
+    const res = await fetchWithRetry(() =>
+      postJson(url, headers, body, `Embedding（${texts.length} 条）`, { timeoutMs: config.retrieval.timeoutMs }),
+    );
     const json = (await res.json()) as { data?: Array<{ index?: number; embedding?: unknown }> };
     const data = json?.data;
     if (!Array.isArray(data) || data.length === 0) {
       throw new Error(`[embedder] 响应缺少 data 数组: ${JSON.stringify(json).slice(0, 500)}`);
+    }
+    // 供应商偶尔会返回比请求条数少的批次（限流/部分失败）。不校验的话，下游按下标把
+    // vectors[i] 与 chunks[i] 位置对齐，会把分块悄悄存进错误的向量——检索结果永久污染
+    // 且全程不会报任何错，比直接抛错更难排查。
+    if (data.length !== texts.length) {
+      throw new Error(`[embedder] 响应条数（${data.length}）与请求条数（${texts.length}）不一致，拒绝按下标对齐`);
     }
 
     const sorted = [...data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));

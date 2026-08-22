@@ -19,11 +19,14 @@ function section(title: string): void {
 function makeCtx(blocks: DocBlock[]): ToolContext {
   const events: AgentEvent[] = [];
   return {
+    projectId: 'test',
     blocks,
     selection: null,
     emit: (e) => events.push(e),
     sources: [],
     edits: [],
+    proposedKeys: new Set(),
+    searchCache: new Map(),
   };
 }
 
@@ -85,6 +88,41 @@ assert(r5.ok, '删除块 1 成功');
 assert(ctx3.blocks.length === 2, `删除后块数变为 2（实际 ${ctx3.blocks.length}）`);
 assert(ctx3.blocks[0].text === 'A' && ctx3.blocks[1].text === 'C', '剩余块正文正确且序号重新连续');
 assert(ctx3.blocks[1].id === 1, '原块 2 收缩为块 1');
+
+// ============ 4. 同一处重复提案会被 proposedKeys 拒绝 ============
+// 用 propose_insert 而不是 propose_replace 来验证：replace 的 find 命中检查在同一 find 上
+// 天然会先于去重命中（因为第一次替换后 find 文本已经从块正文里消失），不足以证明
+// proposedKeys 这条去重路径本身生效；insert 不消耗 find，能确保命中的正是去重分支。
+section('提案去重（insert）');
+const ctx4 = makeCtx([{ id: 0, type: 'paragraph', text: '正文' }]);
+const r6 = await executeTool(
+  'propose_insert',
+  JSON.stringify({ after_block_id: 0, content: '补充说明一段。', reason: '第一次补充' }),
+  ctx4,
+);
+assert(r6.ok, `第一次插入提案成功（${r6.summary}）`);
+const r7 = await executeTool(
+  'propose_insert',
+  JSON.stringify({ after_block_id: 0, content: '补充说明一段。', reason: '重复补充' }),
+  ctx4,
+);
+assert(!r7.ok, `完全相同的 (afterId, content) 重复提案被 proposedKeys 拒绝（${r7.summary}）`);
+assert(ctx4.edits.length === 1, `重复提案没有产出第二条 edit（实际 ${ctx4.edits.length}）`);
+
+// 不同 find 目标同一块——不应被误伤
+const ctx5 = makeCtx([{ id: 0, type: 'paragraph', text: '第一句待改。第二句也待改。' }]);
+const r8 = await executeTool(
+  'propose_replace',
+  JSON.stringify({ block_id: 0, find: '第一句待改', replace: '第一句已改', reason: '改进 1' }),
+  ctx5,
+);
+assert(r8.ok, '第一处提案成功');
+const r9 = await executeTool(
+  'propose_replace',
+  JSON.stringify({ block_id: 0, find: '第二句也待改', replace: '第二句已改', reason: '改进 2' }),
+  ctx5,
+);
+assert(r9.ok, `同一块内不同 find 的提案不受去重影响（${r9.summary}）`);
 
 if (failures > 0) {
   console.error(`\n${failures} 个断言失败 ❌`);

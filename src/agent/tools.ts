@@ -18,6 +18,10 @@ export interface ToolContext {
   edits: EditProposal[];
   /** 「检索来源」面板里启用的来源；undefined 表示不过滤，[] 表示用户关闭了全部来源 */
   enabledSources?: string[];
+  /** 本轮已提案过的 (blockId, find) 组合，防止模型对同一处重复提案 */
+  proposedKeys: Set<string>;
+  /** 本轮 search_knowledge 按归一化 query 缓存的结果，避免重复 embed+检索 */
+  searchCache: Map<string, ToolOutcome>;
 }
 
 export interface ToolOutcome {
@@ -222,6 +226,10 @@ const searchKnowledge: Tool = {
         content: '（知识库中没有已启用的检索来源，请提示用户在「来源」面板中启用至少一个文档后再检索）',
       };
     }
+    const cacheKey = `${query.toLowerCase()}::${asInt(args.top_k, 0)}`;
+    const cached = ctx.searchCache.get(cacheKey);
+    if (cached) return { ...cached, summary: `${cached.summary}（本轮已检索过，复用结果）` };
+
     const { topK, searchMode, hybridAlpha } = config.retrieval;
     const k = Math.min(Math.max(asInt(args.top_k, topK), 1), 20);
     const [vector] = await embedder.embed([query]);
@@ -237,12 +245,16 @@ const searchKnowledge: Tool = {
     }
 
     if (chunks.length === 0) {
-      return { ok: true, summary: `知识库无「${query}」相关资料`, content: '（知识库中没有检索到相关资料）' };
+      const outcome: ToolOutcome = { ok: true, summary: `知识库无「${query}」相关资料`, content: '（知识库中没有检索到相关资料）' };
+      ctx.searchCache.set(cacheKey, outcome);
+      return outcome;
     }
     const body = chunks
       .map((c, i) => `[资料${i + 1}]（来源: ${c.source}，块 ${c.chunkIndex}）\n${c.text}`)
       .join('\n\n');
-    return { ok: true, summary: `召回 ${chunks.length} 条资料`, content: body };
+    const outcome: ToolOutcome = { ok: true, summary: `召回 ${chunks.length} 条资料`, content: body };
+    ctx.searchCache.set(cacheKey, outcome);
+    return outcome;
   },
 };
 
@@ -289,6 +301,10 @@ const proposeReplace: Tool = {
     if (!replacement.trim() && !find) return fail('replace 不能为空（若要删除整块请用 propose_delete）');
     const original = find ?? block.text;
     if (original === replacement) return fail('新旧内容完全相同，无需修改');
+
+    const dedupeKey = `replace:${blockId}:${find ?? ''}`;
+    if (ctx.proposedKeys.has(dedupeKey)) return fail(`块 ${blockId} 的这处内容已经提过案了`, '不要重复提交同一处修改，继续处理其他位置。');
+    ctx.proposedKeys.add(dedupeKey);
 
     const variants = Array.isArray(args.variants)
       ? args.variants.map((v) => asString(v)).filter((v) => v.trim() && v !== replacement).slice(0, 2)
@@ -341,6 +357,10 @@ const proposeInsert: Tool = {
     const content = asString(args.content);
     if (!content.trim()) return fail('content 不能为空');
 
+    const dedupeKey = `insert:${afterId}:${content}`;
+    if (ctx.proposedKeys.has(dedupeKey)) return fail(`这处插入已经提过案了`, '不要重复提交同一处修改，继续处理其他位置。');
+    ctx.proposedKeys.add(dedupeKey);
+
     const edit: EditProposal = {
       id: nextEditId(ctx),
       kind: 'insert',
@@ -381,6 +401,10 @@ const proposeDelete: Tool = {
     const blockId = asInt(args.block_id, -1);
     const block = findBlock(ctx, blockId);
     if (!block) return fail(`块 ${blockId} 不存在`, `合法序号范围 0..${ctx.blocks.length - 1}。`);
+
+    const dedupeKey = `delete:${blockId}`;
+    if (ctx.proposedKeys.has(dedupeKey)) return fail(`块 ${blockId} 已经提过删除案了`, '不要重复提交同一处修改，继续处理其他位置。');
+    ctx.proposedKeys.add(dedupeKey);
 
     const edit: EditProposal = {
       id: nextEditId(ctx),

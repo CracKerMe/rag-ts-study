@@ -13,6 +13,7 @@ import { CustomActionsDialog } from "@/features/custom-actions/components/Custom
 import { toSelectionAction } from "@/features/custom-actions/lib/to-selection-action";
 import type { CustomQuickAction } from "@/types/agent";
 import { fetchDocument, saveDocument } from "@/features/editor/api/document";
+import { getCleanHTML } from "@/features/editor/lib/clean-html";
 import { useAgentRail } from "@/features/agent/hooks/useAgentRail";
 import { useAgentRunner } from "@/features/agent/hooks/useAgentRunner";
 import { useAgentSession } from "@/features/agent/hooks/useAgentSession";
@@ -121,8 +122,10 @@ export function EditorPage() {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
         if (!editor) return;
+        // 用 getCleanHTML 而不是 editor.getHTML()：正文里可能有未审阅的 Agent 提案，
+        // 直接存原始 HTML 会把「新旧两份文本」一起固化进服务端，刷新后就再也分不开了。
         void saveDocument(projectId, {
-          html: editor.getHTML(),
+          html: getCleanHTML(editor),
           ...(docMeta.loaded ? { source: docMeta.name, format: docMeta.format, chunks: docMeta.chunks } : {}),
         }).catch(() => {});
       }, 1000);

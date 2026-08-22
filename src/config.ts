@@ -37,12 +37,18 @@ export interface Config {
     hybridAlpha: number;
     /** 命中该分块的融合分数在 BM25 侧完全零命中时，乘以此系数降权（1 = 不降权） */
     bm25ZeroHitPenalty: number;
+    /** Weaviate / embedding 请求超时（毫秒）；上游卡住时避免 Agent 步骤无限期挂起 */
+    timeoutMs: number;
   };
   agent: {
     /** Agent 单轮最多的「推理 + 工具」往返步数，防止死循环 */
     maxSteps: number;
     /** 单次请求随文档上传的最大块数（超出部分由 Agent 用检索工具定位） */
     maxBlocks: number;
+    /** 拼进 system prompt 的历史对话轮数上限（超出的更早历史直接丢弃） */
+    maxHistoryTurns: number;
+    /** 上游 LLM SSE 流空闲多久（毫秒）无新数据判定为卡死 */
+    llmIdleTimeoutMs: number;
   };
   sqlite: {
     /** 会话 / 文档元数据 / 长期记忆的本地存储文件路径 */
@@ -130,10 +136,13 @@ export function loadConfig(): Config {
       searchMode: optional('SEARCH_MODE', 'vector') === 'hybrid' ? 'hybrid' : 'vector',
       hybridAlpha: optionalFloat('HYBRID_ALPHA', 0.5),
       bm25ZeroHitPenalty: optionalFloat('HYBRID_BM25_ZERO_HIT_PENALTY', 0.1),
+      timeoutMs: optionalInt('RETRIEVAL_TIMEOUT_MS', 20_000),
     },
     agent: {
       maxSteps: optionalInt('AGENT_MAX_STEPS', 8),
       maxBlocks: optionalInt('AGENT_MAX_BLOCKS', 800),
+      maxHistoryTurns: optionalInt('AGENT_MAX_HISTORY_TURNS', 6),
+      llmIdleTimeoutMs: optionalInt('AGENT_LLM_IDLE_TIMEOUT_MS', 45_000),
     },
     sqlite: {
       path: optional('SQLITE_PATH', './data/app.db'),

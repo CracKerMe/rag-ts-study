@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { fetchWithRetry } from '../http.js';
 import type { RetrievedChunk } from '../types.js';
 
 function baseUrl(): string {
@@ -10,6 +11,15 @@ function headers(): Record<string, string> {
   const h: Record<string, string> = { 'Content-Type': 'application/json' };
   if (config.weaviate.apiKey) h.Authorization = `Bearer ${config.weaviate.apiKey}`;
   return h;
+}
+
+/**
+ * 所有业务查询都经过这里：统一加超时 + 建连阶段重试，避免 Weaviate 卡住时
+ * agent 步骤/检索请求无限期挂起、SSE 连接上零字节干等。
+ * `waitForReady` 是例外——它本来就是"轮询直到就绪"的设计，不需要再套一层重试。
+ */
+function wFetch(url: string, init: RequestInit): Promise<Response> {
+  return fetchWithRetry(() => fetch(url, { ...init, signal: AbortSignal.timeout(config.retrieval.timeoutMs) }));
 }
 
 export interface UpsertRecord {
@@ -41,15 +51,15 @@ export async function waitForReady(timeoutMs = 60_000): Promise<void> {
 export async function ensureSchema(): Promise<void> {
   const { className } = config.weaviate;
 
-  const check = await fetch(`${baseUrl()}/v1/schema/${className}`, { headers: headers() });
+  const check = await wFetch(`${baseUrl()}/v1/schema/${className}`, { headers: headers() });
   if (check.status === 200) {
     // class 已存在（可能是旧版本 schema），幂等补上新增属性；已存在时 Weaviate 会返回 422，直接忽略
-    await fetch(`${baseUrl()}/v1/schema/${className}/properties`, {
+    await wFetch(`${baseUrl()}/v1/schema/${className}/properties`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ name: 'createdAt', dataType: ['date'] }),
     }).catch(() => {});
-    await fetch(`${baseUrl()}/v1/schema/${className}/properties`, {
+    await wFetch(`${baseUrl()}/v1/schema/${className}/properties`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ name: 'projectId', dataType: ['text'] }),
@@ -76,7 +86,7 @@ export async function ensureSchema(): Promise<void> {
     ],
   };
 
-  const create = await fetch(`${baseUrl()}/v1/schema`, {
+  const create = await wFetch(`${baseUrl()}/v1/schema`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify(body),
@@ -98,7 +108,7 @@ export async function batchInsert(records: UpsertRecord[]): Promise<void> {
     vector: r.vector,
   }));
 
-  const res = await fetch(`${baseUrl()}/v1/batch/objects`, {
+  const res = await wFetch(`${baseUrl()}/v1/batch/objects`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ objects }),
@@ -142,7 +152,7 @@ export async function nearVectorSearch(vector: number[], limit: number, projectI
   const where = buildWhere(projectId, sources);
   const query = `{ Get { ${className} (nearVector: { vector: ${JSON.stringify(vector)} } limit: ${limit} ${where}) { text source chunkIndex metadata _additional { distance } } } }`;
 
-  const res = await fetch(`${baseUrl()}/v1/graphql`, {
+  const res = await wFetch(`${baseUrl()}/v1/graphql`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ query }),
@@ -173,7 +183,7 @@ async function bm25HitKeys(queryText: string, limit: number, projectId: string, 
   const where = buildWhere(projectId, sources);
   const query = `{ Get { ${className} (bm25: ${toGraphQLArg(bm25)} limit: ${limit} ${where}) { source chunkIndex } } }`;
 
-  const res = await fetch(`${baseUrl()}/v1/graphql`, {
+  const res = await wFetch(`${baseUrl()}/v1/graphql`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ query }),
@@ -218,7 +228,7 @@ export async function hybridSearch(
   const query = `{ Get { ${className} (hybrid: ${toGraphQLArg(hybrid)} limit: ${limit} ${where}) { text source chunkIndex metadata _additional { score } } } }`;
 
   const [res, hitKeys] = await Promise.all([
-    fetch(`${baseUrl()}/v1/graphql`, {
+    wFetch(`${baseUrl()}/v1/graphql`, {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ query }),
@@ -271,7 +281,7 @@ export async function listSources(projectId: string): Promise<SourceSummary[]> {
   const where = buildWhere(projectId);
   const query = `{ Aggregate { ${className} (groupBy: ["source"] ${where}) { groupedBy { value } meta { count } createdAt { minimum } } } }`;
 
-  const res = await fetch(`${baseUrl()}/v1/graphql`, {
+  const res = await wFetch(`${baseUrl()}/v1/graphql`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ query }),
@@ -310,7 +320,7 @@ export async function deleteBySource(source: string, projectId: string): Promise
       },
     },
   };
-  const res = await fetch(`${baseUrl()}/v1/batch/objects`, {
+  const res = await wFetch(`${baseUrl()}/v1/batch/objects`, {
     method: 'DELETE',
     headers: headers(),
     body: JSON.stringify(body),
@@ -329,7 +339,7 @@ export async function deleteByProject(projectId: string): Promise<void> {
       where: { path: ['projectId'], operator: 'Equal', valueText: projectId },
     },
   };
-  const res = await fetch(`${baseUrl()}/v1/batch/objects`, {
+  const res = await wFetch(`${baseUrl()}/v1/batch/objects`, {
     method: 'DELETE',
     headers: headers(),
     body: JSON.stringify(body),
@@ -352,7 +362,7 @@ export async function listChunksBySource(source: string, projectId: string): Pro
   const where = buildWhere(projectId, [source]);
   const query = `{ Get { ${className} (${where} sort: [{ path: ["chunkIndex"], order: asc }] limit: 500) { text chunkIndex metadata } } }`;
 
-  const res = await fetch(`${baseUrl()}/v1/graphql`, {
+  const res = await wFetch(`${baseUrl()}/v1/graphql`, {
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ query }),

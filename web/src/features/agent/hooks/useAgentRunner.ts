@@ -174,7 +174,7 @@ export function useAgentRunner(
           mode,
           blocks,
           selection,
-          history: s.history.slice(-6),
+          history: s.history,
           enabledSources: hooksRef.current.enabledSources(),
           sessionId: sessionIdRef.current ?? undefined,
           presetId: hooksRef.current.presetId?.(),
@@ -185,10 +185,16 @@ export function useAgentRunner(
       abortRef.current = abort;
 
       void done
-        .then(({ aborted }) => {
+        .then(({ aborted, completed }) => {
           const tail = appliedEdits > 0 ? ` · ${appliedEdits} 处改动待审阅` : '';
           if (aborted) sessionRef.current.finishTurn(turnId, `已停止${tail}`, 'stopped');
-          else sessionRef.current.finishTurn(turnId, `完成${tail}`);
+          else if (!completed) {
+            // 流没有收到服务端的 done 终止事件就结束了——可能是服务端崩溃、反代空闲超时
+            // 或网络中断，不能当作正常跑完，否则用户会看到一个标着「完成」的半截回答
+            const msg = `连接意外中断，本轮回答可能不完整${tail}`;
+            sessionRef.current.dispatchError(turnId, msg);
+            toast(msg, 'err');
+          } else sessionRef.current.finishTurn(turnId, `完成${tail}`);
         })
         .catch((err: unknown) => {
           const msg = err instanceof Error ? err.message : String(err);

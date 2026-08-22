@@ -41,6 +41,7 @@ export async function improveText(
   action: string,
   projectId: string,
   onToken?: (token: string) => void,
+  signal?: AbortSignal,
 ): Promise<ImproveResult> {
   const [vector] = await embedder.embed([text]);
   const { topK, searchMode, hybridAlpha } = config.retrieval;
@@ -72,7 +73,7 @@ export async function improveText(
     },
   ];
 
-  const improved = await streamChat(messages, { onToken });
+  const improved = await streamChat(messages, { onToken, signal });
   return { improved, sources };
 }
 
@@ -83,6 +84,7 @@ export async function answerQuestion(
   question: string,
   projectId: string,
   onToken?: (token: string) => void,
+  signal?: AbortSignal,
 ): Promise<RagAnswer> {
   const [vector] = await embedder.embed([question]);
   const { topK, searchMode, hybridAlpha } = config.retrieval;
@@ -103,7 +105,7 @@ export async function answerQuestion(
     },
   ];
 
-  const answer = await streamChat(messages, { onToken });
+  const answer = await streamChat(messages, { onToken, signal });
   return { answer, sources };
 }
 

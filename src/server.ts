@@ -154,10 +154,21 @@ function requireProject(req: express.Request, res: express.Response): string | n
   return projectId;
 }
 
+/**
+ * requireProject 校验失败或参数缺失时的早退清理：multer 是前置中间件，此时文件已经落盘到
+ * tmpdir，不清理的话每次「stale projectId + 上传」都会永久泄漏一个最大 50MB 的临时文件。
+ */
+async function discardUpload(req: express.Request): Promise<void> {
+  if (req.file) await rm(req.file.path, { force: true }).catch(() => {});
+}
+
 // 文件上传：解析 -> 入库 -> 返回文本与 HTML（供 Agent Editor 加载）
 app.post('/api/projects/:projectId/upload', upload.single('file'), async (req, res) => {
   const projectId = requireProject(req, res);
-  if (!projectId) return;
+  if (!projectId) {
+    await discardUpload(req);
+    return;
+  }
   if (!req.file) {
     res.status(400).json({ error: '缺少 file 字段（表单字段名须为 file）' });
     return;
@@ -210,7 +221,10 @@ app.put('/api/projects/:projectId/document', (req, res) => {
 // 「添加来源 · 本地上传」：上传入库（多格式），不替换编辑器正文
 app.post('/api/projects/:projectId/ingest', upload.single('file'), async (req, res) => {
   const projectId = requireProject(req, res);
-  if (!projectId) return;
+  if (!projectId) {
+    await discardUpload(req);
+    return;
+  }
   if (!req.file) {
     res.status(400).json({ error: '缺少 file 字段（表单字段名须为 file）' });
     return;
@@ -535,7 +549,14 @@ function setupSSE(res: express.Response): (payload: unknown) => void {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
-  return (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  // 客户端断开后，abort 信号要传到 LLM 调用那一层才会真正止血——中途仍可能有几个
+  // 已经在途的 token/工具调用结果需要 emit。这里兜底：不写已销毁的连接，且监听
+  // 'error'，避免未处理的 write 错误顺着 res 冒泡成进程级异常。
+  res.on('error', (err) => logger.error(`[sse] 响应流出错: ${err instanceof Error ? err.message : String(err)}`));
+  return (payload: unknown) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
 }
 
 // 流式问答（SSE）：旧 Playground 首页专用，不接入 Project，落在固定的 LEGACY_PROJECT_ID 桶下
@@ -546,13 +567,19 @@ app.post('/ask', async (req, res) => {
     return;
   }
 
+  // 客户端关标签页/断网时同步中止上游 LLM 请求——不然整段生成会跑到底，白烧一份 token
+  // 却没人接收。挂在 res 而不是 req 上，理由同 /agent：req 在 body 读完后很快自己触发
+  // close，跟客户端是否还连着无关。
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+
   const send = setupSSE(res);
   try {
-    const { sources } = await answerQuestion(question, LEGACY_PROJECT_ID, (token) => send({ type: 'delta', content: token }));
+    const { sources } = await answerQuestion(question, LEGACY_PROJECT_ID, (token) => send({ type: 'delta', content: token }), controller.signal);
     send({ type: 'sources', sources });
     send({ type: 'done' });
   } catch (err) {
-    send({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+    if (!controller.signal.aborted) send({ type: 'error', message: err instanceof Error ? err.message : String(err) });
   } finally {
     res.end();
   }
@@ -608,13 +635,16 @@ app.post('/api/projects/:projectId/improve', async (req, res) => {
     return;
   }
 
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+
   const send = setupSSE(res);
   try {
-    const { sources } = await improveText(text, action, projectId, (token) => send({ type: 'delta', content: token }));
+    const { sources } = await improveText(text, action, projectId, (token) => send({ type: 'delta', content: token }), controller.signal);
     send({ type: 'sources', sources });
     send({ type: 'done' });
   } catch (err) {
-    send({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+    if (!controller.signal.aborted) send({ type: 'error', message: err instanceof Error ? err.message : String(err) });
   } finally {
     res.end();
   }

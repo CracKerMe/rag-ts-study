@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { postJson, readSSE } from '../http.js';
+import { fetchWithRetry, postJson, readSSE } from '../http.js';
 
 export interface ToolCall {
   id: string;
@@ -76,11 +76,11 @@ export async function streamChat(messages: ChatMessage[], opts: StreamOptions = 
   const { model, temperature, maxTokens } = config.llm;
   const body = { model, messages, stream: true, temperature, max_tokens: maxTokens };
 
-  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal });
+  const res = await fetchWithRetry(() => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal }));
   await ensureOk(res);
 
   let full = '';
-  for await (const data of readSSE(res)) {
+  for await (const data of readSSE(res, config.agent.llmIdleTimeoutMs)) {
     let json: unknown;
     try {
       json = JSON.parse(data);
@@ -137,7 +137,7 @@ export async function streamChatWithTools(
     body.tool_choice = 'auto';
   }
 
-  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal });
+  const res = await fetchWithRetry(() => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal }));
   await ensureOk(res);
 
   let content = '';
@@ -145,7 +145,7 @@ export async function streamChatWithTools(
   let usage: TokenUsage | undefined;
   const partials = new Map<number, { id: string; name: string; args: string }>();
 
-  for await (const data of readSSE(res)) {
+  for await (const data of readSSE(res, config.agent.llmIdleTimeoutMs)) {
     let json: {
       choices?: Array<{ delta?: DeltaPayload; finish_reason?: string | null }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
@@ -204,7 +204,7 @@ export async function chat(messages: ChatMessage[]): Promise<string> {
   const { model, temperature, maxTokens } = config.llm;
   const body = { model, messages, stream: false, temperature, max_tokens: maxTokens };
 
-  const res = await postJson(url, headers, body, 'LLM chat');
+  const res = await fetchWithRetry(() => postJson(url, headers, body, 'LLM chat'));
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   return json?.choices?.[0]?.message?.content ?? '';
 }
@@ -233,7 +233,7 @@ export async function complete(messages: ChatMessage[], opts: CompletionOptions 
     max_tokens: opts.maxTokens ?? 80,
   };
 
-  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal });
+  const res = await fetchWithRetry(() => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal }));
   await ensureOk(res);
   const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
   return json?.choices?.[0]?.message?.content ?? '';
