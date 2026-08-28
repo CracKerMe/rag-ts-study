@@ -92,8 +92,8 @@ function optional(name: string, fallback = ''): string {
 function optionalInt(name: string, fallback: number): number {
   const raw = optional(name, '');
   if (!raw) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  if (Number.isNaN(parsed)) {
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed)) {
     throw new Error(`[config] 环境变量 ${name} 必须是整数，当前值: "${raw}"`);
   }
   return parsed;
@@ -102,8 +102,8 @@ function optionalInt(name: string, fallback: number): number {
 function optionalFloat(name: string, fallback: number): number {
   const raw = optional(name, '');
   if (!raw) return fallback;
-  const parsed = Number.parseFloat(raw);
-  if (Number.isNaN(parsed)) {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) {
     throw new Error(`[config] 环境变量 ${name} 必须是数字，当前值: "${raw}"`);
   }
   return parsed;
@@ -149,7 +149,7 @@ export function loadConfig(): Config {
         model,
         // 可选特性：不像 embedding/llm 那样必填，留空即视为未开启
         enabled: Boolean(baseUrl && model),
-        candidateMultiplier: optionalInt('RERANK_CANDIDATE_MULTIPLIER', 4),
+        candidateMultiplier: optionalInt('RERANK_CANDIDATE_MULTIPLIER', 8),
       };
     })(),
     queryRewrite: {
@@ -196,11 +196,40 @@ export function loadConfig(): Config {
     },
   };
 
+  const invalid: string[] = [];
+  const positive = (name: string, value: number) => {
+    if (!Number.isFinite(value) || value <= 0) invalid.push(`${name} 必须大于 0（当前 ${value}）`);
+  };
+  const nonnegative = (name: string, value: number) => {
+    if (!Number.isFinite(value) || value < 0) invalid.push(`${name} 不能小于 0（当前 ${value}）`);
+  };
+  positive('PDFTOTEXT_TIMEOUT_MS', cfg.pdftotext.timeoutMs);
+  if (cfg.embedding.dimensions !== undefined) positive('EMBEDDING_DIMENSIONS', cfg.embedding.dimensions);
+  positive('LLM_MAX_TOKENS', cfg.llm.maxTokens);
+  positive('WEAVIATE_PORT', cfg.weaviate.port);
+  positive('CHUNK_SIZE', cfg.retrieval.chunkSize);
+  positive('EMBED_BATCH_SIZE', cfg.retrieval.embedBatchSize);
+  positive('TOP_K', cfg.retrieval.topK);
+  positive('RETRIEVAL_TIMEOUT_MS', cfg.retrieval.timeoutMs);
+  positive('RERANK_CANDIDATE_MULTIPLIER', cfg.rerank.candidateMultiplier);
+  positive('AGENT_MAX_STEPS', cfg.agent.maxSteps);
+  positive('AGENT_MAX_BLOCKS', cfg.agent.maxBlocks);
+  positive('AGENT_MAX_HISTORY_TURNS', cfg.agent.maxHistoryTurns);
+  positive('AGENT_LLM_IDLE_TIMEOUT_MS', cfg.agent.llmIdleTimeoutMs);
+  nonnegative('MEMORY_MAX_INJECT', cfg.sqlite.maxMemories);
+  if (cfg.retrieval.chunkOverlap < 0 || cfg.retrieval.chunkOverlap >= cfg.retrieval.chunkSize) {
+    invalid.push(`CHUNK_OVERLAP 必须满足 0 <= overlap < CHUNK_SIZE（当前 ${cfg.retrieval.chunkOverlap}/${cfg.retrieval.chunkSize}）`);
+  }
+  if (cfg.retrieval.hybridAlpha < 0 || cfg.retrieval.hybridAlpha > 1) invalid.push('HYBRID_ALPHA 必须在 0~1 之间');
+  if (cfg.retrieval.bm25ZeroHitPenalty < 0 || cfg.retrieval.bm25ZeroHitPenalty > 1) invalid.push('HYBRID_BM25_ZERO_HIT_PENALTY 必须在 0~1 之间');
+  if (cfg.retrieval.minRelevance < 0 || cfg.retrieval.minRelevance > 1) invalid.push('MIN_RELEVANCE 必须在 0~1 之间');
+
   if (missing.length > 0) {
     throw new Error(
       `[config] 缺少必需的环境变量：\n  - ${missing.join('\n  - ')}\n\n请先复制 .env.example 为 .env 并填写对应配置。`,
     );
   }
+  if (invalid.length > 0) throw new Error(`[config] 检索配置无效：\n  - ${invalid.join('\n  - ')}`);
   return cfg;
 }
 

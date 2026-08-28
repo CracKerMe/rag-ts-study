@@ -4,10 +4,11 @@ import type { ChangeEvent, DragEvent, KeyboardEvent } from 'react'
 import { ArrowRightIcon, CheckCircleIcon, FileTextIcon, SparkleIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react'
 import { motion } from 'framer-motion'
 import type { SourceChunk } from '@/types/agent'
-import { askQuestion, ingestFile } from '@/features/playground/api/playground'
+import { askQuestion, hasIngestedSources, ingestFile } from '@/features/playground/api/playground'
 import { readSSELines } from '@/lib/sse'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ChunkCard } from '@/components/chunks/ChunkCard'
 import { sourceLabel } from '@/lib/sourceLabel'
 
 type UploadState = { kind: 'idle' } | { kind: 'loading'; filename: string } | { kind: 'success'; filename: string; chunks: number; skipped?: boolean; duplicateOf?: string } | { kind: 'error'; message: string }
@@ -25,6 +26,7 @@ export function PlaygroundPage() {
   const nextId = useRef(1)
 
   useEffect(() => { document.title = 'RAG Playground' }, [])
+  useEffect(() => { void hasIngestedSources().then(setHasDocs).catch(() => {}) }, [])
   useEffect(() => { if (messagesElement.current) messagesElement.current.scrollTop = messagesElement.current.scrollHeight }, [messages])
 
   async function upload(file: File) {
@@ -46,6 +48,9 @@ export function PlaygroundPage() {
 
   async function ask(raw: string) {
     const trimmed = raw.trim(); if (!trimmed || busy) return
+    const history = messages
+      .filter((message) => message.status !== 'streaming' && message.status !== 'error' && message.text.trim())
+      .map((message) => ({ role: message.role === 'user' ? 'user' as const : 'assistant' as const, content: message.text }))
     const userId = nextId.current++; const assistantId = nextId.current++
     setBusy(true); setQuestion(''); setMessages(current => [...current, { id: userId, role: 'user', text: trimmed }, { id: assistantId, role: 'ai', text: '', status: 'streaming' }])
     let answer = ''
@@ -55,15 +60,18 @@ export function PlaygroundPage() {
     const flushAnswer = () => { frame = 0; updateMessage(assistantId, { text: answer }) }
     const scheduleFlush = () => { if (!frame) frame = requestAnimationFrame(flushAnswer) }
     try {
-      const response = await askQuestion(trimmed)
+      const response = await askQuestion(trimmed, history)
       let sources: SourceChunk[] = []
+      let completed = false
       for await (const sseLine of readSSELines(response)) {
         let data: { content?: string; message?: string; sources?: SourceChunk[]; type?: string }
         try { data = JSON.parse(sseLine) } catch { continue }
         if (data.type === 'delta') { answer += data.content ?? ''; scheduleFlush() }
         else if (data.type === 'sources') sources = data.sources ?? []
         else if (data.type === 'error') throw new Error(data.message || '回答生成失败')
+        else if (data.type === 'done') completed = true
       }
+      if (!completed) throw new Error('连接意外中断，本轮回答可能不完整')
       if (frame) cancelAnimationFrame(frame)
       updateMessage(assistantId, { sources, status: undefined, text: answer.trim() ? answer : '（未生成回答）' })
     } catch (error) {
@@ -204,19 +212,24 @@ const Message = memo(function Message({ message }: { message: ChatMessage }) {
 
 function Sources({ sources }: { sources: SourceChunk[] }) {
   return (
-    <details className="mt-2 border-l-2 border-ed-border pl-2.5 text-xs text-ed-text-secondary">
-      <summary className="cursor-pointer select-none">参考来源（{sources.length}）</summary>
-      {sources.map((source, index) => {
-        const metric = typeof source.score === 'number'
-          ? `得分 ${source.score.toFixed(4)}`
-          : `距离 ${typeof source.distance === 'number' ? source.distance.toFixed(4) : (source.distance ?? '-')}`
-        return (
-          <div className="mt-1.5" key={`${source.docId}-${source.chunkIndex}-${index}`}>
-            <div className="text-[11px] text-ed-text-faint">[{index + 1}] {sourceLabel(source)} · 块 {source.chunkIndex ?? '-'} · {metric}</div>
-            <div>{String(source.text ?? '').slice(0, 120)}…</div>
-          </div>
-        )
-      })}
+    <details className="mt-2 w-full text-xs text-ed-text-secondary">
+      <summary className="cursor-pointer select-none font-semibold text-ed-text-secondary">参考来源（{sources.length}）</summary>
+      <div className="mt-2 flex flex-col gap-2">
+        {sources.map((source, index) => {
+          const metric = typeof source.score === 'number'
+            ? `得分 ${source.score.toFixed(4)}`
+            : `距离 ${typeof source.distance === 'number' ? source.distance.toFixed(4) : (source.distance ?? '-')}`
+          return (
+            <ChunkCard
+              key={`${source.docId}-${source.chunkIndex}-${index}`}
+              title={`[${index + 1}] 块 ${source.chunkIndex ?? '-'}`}
+              text={source.text}
+              source={{ filename: sourceLabel(source) }}
+              meta={<span className="whitespace-nowrap text-[11px] tabular-nums text-ed-text-faint">{metric}</span>}
+            />
+          )
+        })}
+      </div>
     </details>
   )
 }

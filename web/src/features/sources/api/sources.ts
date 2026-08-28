@@ -54,6 +54,26 @@ export async function deleteSource(projectId: string, docId: string): Promise<vo
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 }
 
+export async function setSourceEnabled(projectId: string, docId: string, enabled: boolean): Promise<void> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+}
+
+export async function attachSources(projectId: string, docIds: string[]): Promise<void> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/attach`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ docIds }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+}
+
 export async function searchSources(projectId: string, query: string): Promise<SourceHit[]> {
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/search`, {
     method: 'POST',

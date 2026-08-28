@@ -2,7 +2,7 @@ import { config } from '../config.js';
 import type { ToolDefinition } from '../services/llm.js';
 import { retrieveChunks } from '../services/retrieve.js';
 import { displayName } from '../rag.js';
-import { addMemory, getDocumentVersion } from '../services/db.js';
+import { addMemory } from '../services/db.js';
 import type { RetrievedChunk } from '../types.js';
 import type { AgentEvent, AgentMode, AgentToolMeta, DocBlock, EditProposal } from './types.js';
 
@@ -237,8 +237,7 @@ const searchKnowledge: Tool = {
 
     for (const c of chunks) {
       const dup = ctx.sources.some((s) => s.docId === c.docId && s.chunkIndex === c.chunkIndex);
-      // version > 1 说明同名文件被换过内容重新入库，提示用户这段引用可能来自已更新的文档
-      if (!dup) ctx.sources.push({ ...c, stale: getDocumentVersion(c.docId, ctx.projectId) > 1 });
+      if (!dup) ctx.sources.push(c);
     }
 
     if (chunks.length === 0) {
@@ -247,7 +246,7 @@ const searchKnowledge: Tool = {
       return outcome;
     }
     const body = chunks
-      .map((c, i) => `[资料${i + 1}]（来源: ${displayName(c)}，块 ${c.chunkIndex}）\n${c.text}`)
+      .map((c, i) => `<source id="${i + 1}" name=${JSON.stringify(displayName(c))} chunk="${c.chunkIndex}">\n${c.text}\n</source>`)
       .join('\n\n');
     const outcome: ToolOutcome = { ok: true, summary: `召回 ${chunks.length} 条资料`, content: body };
     ctx.searchCache.set(cacheKey, outcome);

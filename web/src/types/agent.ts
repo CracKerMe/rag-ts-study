@@ -33,6 +33,9 @@ export interface SourceChunk {
   chunkIndex: number;
   distance?: number;
   score?: number;
+  sourceProjectId?: string;
+  sourceVersion?: number;
+  retrievedAt?: number;
   /** 该来源自本条被引用后是否已被重新入库过 */
   stale?: boolean;
 }
@@ -161,6 +164,10 @@ export interface SourceDoc {
   /** 重新入库次数；> 1 说明该来源被更新过 */
   version: number;
   updatedAt: string | null;
+  /** 向量实际所属的项目桶；公共来源被挂到项目时通常为 common */
+  sourceProjectId: string;
+  /** 是否参与当前项目的 Agent 检索，由服务端持久化 */
+  enabled: boolean;
 }
 
 /** 与 src/rag.ts SourceHit 保持一致：「添加来源 · 检索召回」的候选项 */

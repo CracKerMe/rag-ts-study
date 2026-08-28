@@ -3,6 +3,7 @@ export interface StoredMessage {
   role: 'user' | 'assistant';
   content: string;
   turnId: string | null;
+  sources?: import('@/types/agent').SourceChunk[];
 }
 
 /**

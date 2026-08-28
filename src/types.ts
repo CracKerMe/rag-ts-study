@@ -45,6 +45,12 @@ export interface RetrievedChunk {
    * 因此启用 rerank 后仍以此字段判断是否达到最小召回阈值。
    */
   retrievalRelevance?: number;
+  /** 向量与文档元数据实际所属的项目桶（项目自身或公共库） */
+  sourceProjectId?: string;
+  /** 首次引用时的业务版本，用于恢复历史会话时判断来源是否已更新 */
+  sourceVersion?: number;
+  /** 首次引用时间 */
+  retrievedAt?: number;
   /** 该来源自本条被首次引用后是否已被重新入库（新版本内容可能已不同） */
   stale?: boolean;
 }

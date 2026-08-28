@@ -185,9 +185,10 @@ export function useAgentRunner(
       abortRef.current = abort;
 
       void done
-        .then(({ aborted, completed }) => {
+        .then(({ aborted, completed, failed }) => {
           const tail = appliedEdits > 0 ? ` · ${appliedEdits} 处改动待审阅` : '';
           if (aborted) sessionRef.current.finishTurn(turnId, `已停止${tail}`, 'stopped');
+          else if (failed) return;
           else if (!completed) {
             // 流没有收到服务端的 done 终止事件就结束了——可能是服务端崩溃、反代空闲超时
             // 或网络中断，不能当作正常跑完，否则用户会看到一个标着「完成」的半截回答

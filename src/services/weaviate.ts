@@ -135,6 +135,63 @@ export async function batchInsert(records: UpsertRecord[]): Promise<void> {
   }
 }
 
+/** 读取某个项目桶中文档的完整对象与向量，供替换失败时做补偿恢复。 */
+async function snapshotByDocId(docId: string, projectId: string): Promise<UpsertRecord[]> {
+  const { className } = config.weaviate;
+  const all: UpsertRecord[] = [];
+  for (let offset = 0; ; offset += CHUNK_PAGE_SIZE) {
+    const where = buildWhere(projectId, [docId]);
+    const query = `{ Get { ${className} (${where} limit: ${CHUNK_PAGE_SIZE} offset: ${offset}) { text docId projectId chunkIndex metadata _additional { vector } } } }`;
+    const res = await wFetch(`${baseUrl()}/v1/graphql`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ query }),
+    });
+    if (!res.ok) throw new Error(`[weaviate] 读取替换快照失败 (HTTP ${res.status}): ${await res.text().catch(() => '')}`);
+    const json = (await res.json()) as { errors?: unknown; data?: { Get?: Record<string, unknown[]> } };
+    if (json.errors) throw new Error(`[weaviate] 读取替换快照失败: ${JSON.stringify(json.errors)}`);
+    const items = (json.data?.Get?.[className] ?? []) as Array<Record<string, unknown>>;
+    for (const item of items) {
+      const vector = (item._additional as { vector?: unknown })?.vector;
+      if (!Array.isArray(vector)) throw new Error('[weaviate] 替换快照缺少原始向量，拒绝执行有损覆盖');
+      all.push({
+        text: String(item.text ?? ''),
+        docId: String(item.docId ?? docId),
+        projectId: String(item.projectId ?? projectId),
+        chunkIndex: Number(item.chunkIndex ?? -1),
+        metadata: String(item.metadata ?? ''),
+        vector: vector as number[],
+      });
+    }
+    if (items.length < CHUNK_PAGE_SIZE) break;
+  }
+  return all;
+}
+
+/**
+ * 用补偿事务替换一份索引：任何删除/写入失败都会清理半成品并恢复替换前快照。
+ * Weaviate 与 SQLite 无法共享数据库事务，但至少保证向量侧不会因一次失败永久丢掉旧版本。
+ */
+export async function replaceDocumentRecords(records: UpsertRecord[], previousDocId?: string): Promise<void> {
+  if (records.length === 0) return;
+  const { docId, projectId } = records[0]!;
+  const oldIds = [...new Set([docId, previousDocId].filter((id): id is string => Boolean(id)))];
+  const backups = new Map<string, UpsertRecord[]>();
+  for (const id of oldIds) backups.set(id, await snapshotByDocId(id, projectId));
+
+  try {
+    await deleteByDocId(docId, projectId);
+    await batchInsert(records);
+    if (previousDocId && previousDocId !== docId) await deleteByDocId(previousDocId, projectId);
+  } catch (err) {
+    for (const id of oldIds) await deleteByDocId(id, projectId).catch(() => {});
+    for (const backup of backups.values()) {
+      if (backup.length > 0) await batchInsert(backup);
+    }
+    throw err;
+  }
+}
+
 /**
  * 读路径的项目范围：默认只有本项目；开启 commonFallback 后额外带上公共库桶
  * （commonProjectId，CLI 入库与旧 Playground 首页上传的落桶），否则项目内永远检索不到
@@ -144,6 +201,19 @@ export function readScope(projectId: string): string[] {
   const { commonFallback, commonProjectId } = config.retrieval;
   if (!commonFallback || !commonProjectId || projectId === commonProjectId) return [projectId];
   return [projectId, commonProjectId];
+}
+
+/**
+ * 显式选中文档时的可访问桶。COMMON_PROJECT_FALLBACK 只控制“未指定来源时是否自动搜公共库”；
+ * 用户已经挂载/点选公共来源后，即使关闭 fallback，也必须能读取该来源。
+ */
+export function explicitSourceScope(projectId: string): string[] {
+  const commonProjectId = config.retrieval.commonProjectId;
+  return commonProjectId && commonProjectId !== projectId ? [projectId, commonProjectId] : [projectId];
+}
+
+function queryScope(projectId: string, docIds?: string[]): string[] {
+  return docIds && docIds.length > 0 ? explicitSourceScope(projectId) : readScope(projectId);
 }
 
 /**
@@ -190,7 +260,7 @@ function dropLegacy(items: Array<Record<string, unknown>>): Array<Record<string,
 export async function nearVectorSearch(vector: number[], limit: number, projectId: string, docIds?: string[]): Promise<RetrievedChunk[]> {
   if (docIds && docIds.length === 0) return [];
   const { className } = config.weaviate;
-  const where = buildWhere(readScope(projectId), docIds);
+  const where = buildWhere(queryScope(projectId, docIds), docIds);
   const query = `{ Get { ${className} (nearVector: { vector: ${JSON.stringify(vector)} } limit: ${limit} ${where}) { text docId chunkIndex metadata _additional { distance } } } }`;
 
   const res = await wFetch(`${baseUrl()}/v1/graphql`, {
@@ -223,7 +293,7 @@ export async function nearVectorSearch(vector: number[], limit: number, projectI
 async function bm25HitKeys(queryText: string, limit: number, projectId: string, docIds?: string[]): Promise<Set<string>> {
   const { className } = config.weaviate;
   const bm25 = { query: queryText, properties: ['text'] };
-  const where = buildWhere(readScope(projectId), docIds);
+  const where = buildWhere(queryScope(projectId, docIds), docIds);
   const query = `{ Get { ${className} (bm25: ${toGraphQLArg(bm25)} limit: ${limit} ${where}) { docId chunkIndex } } }`;
 
   const res = await wFetch(`${baseUrl()}/v1/graphql`, {
@@ -267,7 +337,7 @@ export async function hybridSearch(
     alpha,
     properties: ['text'],
   };
-  const where = buildWhere(readScope(projectId), docIds);
+  const where = buildWhere(queryScope(projectId, docIds), docIds);
   const query = `{ Get { ${className} (hybrid: ${toGraphQLArg(hybrid)} limit: ${limit} ${where}) { text docId chunkIndex metadata _additional { score } } } }`;
 
   const [res, hitKeys] = await Promise.all([
@@ -418,7 +488,7 @@ export async function listChunksByDocId(
   opts: { limit?: number; offset?: number } = {},
 ): Promise<SourceChunkPreview[]> {
   const { className } = config.weaviate;
-  const where = buildWhere(readScope(projectId), [docId]);
+  const where = buildWhere(explicitSourceScope(projectId), [docId]);
   const limit = opts.limit ?? 500;
   const offset = opts.offset ? ` offset: ${opts.offset}` : '';
   const query = `{ Get { ${className} (${where} sort: [{ path: ["chunkIndex"], order: asc }] limit: ${limit}${offset}) { text chunkIndex metadata } } }`;

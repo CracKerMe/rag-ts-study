@@ -59,6 +59,22 @@ export function initDb(): Database.Database {
       PRIMARY KEY (doc_id, project_id)
     );
     CREATE INDEX IF NOT EXISTS idx_documents_filename ON documents(project_id, filename);
+    CREATE TABLE IF NOT EXISTS project_sources (
+      project_id TEXT NOT NULL,
+      doc_id TEXT NOT NULL,
+      source_project_id TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      added_at INTEGER NOT NULL,
+      PRIMARY KEY (project_id, doc_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_project_sources_owner ON project_sources(source_project_id, doc_id);
+    CREATE TABLE IF NOT EXISTS rag_index_config (
+      class_name TEXT PRIMARY KEY,
+      embedding_provider TEXT NOT NULL,
+      embedding_model TEXT NOT NULL,
+      dimensions INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS document_content (
       project_id TEXT PRIMARY KEY,
       source TEXT,
@@ -169,6 +185,7 @@ export function deleteProject(id: string): void {
     }
     database.prepare('DELETE FROM sessions WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM documents WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM project_sources WHERE project_id = ? OR source_project_id = ?').run(projectId, projectId);
     database.prepare('DELETE FROM document_content WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM agent_presets WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM custom_quick_actions WHERE project_id = ?').run(projectId);
@@ -266,10 +283,17 @@ export function listMessages(sessionId: string, limit = 200): MessageRow[] {
       'SELECT id, session_id as sessionId, turn_id as turnId, role, content, sources_json as sourcesJson, created_at as createdAt FROM messages WHERE session_id = ? ORDER BY id ASC LIMIT ?',
     )
     .all(sessionId, limit) as Array<Omit<MessageRow, 'sources'> & { sourcesJson: string | null }>;
-  return rows.map((r) => ({
-    ...r,
-    sources: r.sourcesJson ? (JSON.parse(r.sourcesJson) as RetrievedChunk[]) : [],
-  }));
+  return rows.map((r) => {
+    const sources = r.sourcesJson ? (JSON.parse(r.sourcesJson) as RetrievedChunk[]) : [];
+    return {
+      ...r,
+      sources: sources.map((source) => {
+        if (!source.sourceProjectId || source.sourceVersion === undefined) return source;
+        const current = getDocument(source.sourceProjectId, source.docId);
+        return { ...source, stale: !current || current.version !== source.sourceVersion };
+      }),
+    };
+  });
 }
 
 // ---------- proposals (审阅决策，用于 reject 理由回灌) ----------
@@ -465,6 +489,54 @@ export function upsertDocument(docId: string, projectId: string, filename: strin
   return { docId, projectId, filename, version, updatedAt: now };
 }
 
+/**
+ * 提交一次文档版本切换，并把所有项目对旧公共来源的挂载迁移到新 docId。
+ * 这样公共资料更新后不会从各项目的来源面板中凭空消失。
+ */
+export function commitDocumentVersion(
+  docId: string,
+  projectId: string,
+  filename: string,
+  version: number,
+  previousDocId?: string,
+): DocumentRow {
+  const database = d();
+  const now = Date.now();
+  const tx = database.transaction(() => {
+    const previousRefs = previousDocId && previousDocId !== docId
+      ? (database
+          .prepare(
+            `SELECT project_id as projectId, enabled, added_at as addedAt
+             FROM project_sources WHERE source_project_id = ? AND doc_id = ?`,
+          )
+          .all(projectId, previousDocId) as Array<{ projectId: string; enabled: number; addedAt: number }>)
+      : [];
+    if (previousDocId && previousDocId !== docId) {
+      database.prepare('DELETE FROM documents WHERE doc_id = ? AND project_id = ?').run(previousDocId, projectId);
+      database.prepare('DELETE FROM project_sources WHERE source_project_id = ? AND doc_id = ?').run(projectId, previousDocId);
+    }
+    database
+      .prepare(
+        `INSERT INTO documents (doc_id, project_id, filename, version, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(doc_id, project_id) DO UPDATE SET filename = excluded.filename, version = excluded.version, updated_at = excluded.updated_at`,
+      )
+      .run(docId, projectId, filename, version, now);
+    database
+      .prepare(
+        `INSERT OR IGNORE INTO project_sources (project_id, doc_id, source_project_id, enabled, added_at)
+         VALUES (?, ?, ?, 1, ?)`,
+      )
+      .run(projectId, docId, projectId, now);
+    const attach = database.prepare(
+      `INSERT INTO project_sources (project_id, doc_id, source_project_id, enabled, added_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(project_id, doc_id) DO UPDATE SET source_project_id = excluded.source_project_id, enabled = excluded.enabled`,
+    );
+    for (const ref of previousRefs) attach.run(ref.projectId, docId, projectId, ref.enabled, ref.addedAt);
+  });
+  tx();
+  return { docId, projectId, filename, version, updatedAt: now };
+}
+
 /** 只改文件名（同一份内容换个文件名重新上传时，不动索引，只更新展示名） */
 export function renameDocument(docId: string, projectId: string, filename: string): void {
   d()
@@ -513,7 +585,87 @@ export function getDocumentVersion(docId: string, projectId: string): number {
 }
 
 export function deleteDocument(docId: string, projectId: string): void {
-  d().prepare('DELETE FROM documents WHERE doc_id = ? AND project_id = ?').run(docId, projectId);
+  const database = d();
+  const tx = database.transaction(() => {
+    database.prepare('DELETE FROM documents WHERE doc_id = ? AND project_id = ?').run(docId, projectId);
+    database.prepare('DELETE FROM project_sources WHERE doc_id = ? AND source_project_id = ?').run(docId, projectId);
+  });
+  tx();
+}
+
+// ---------- project_sources（项目实际启用的检索来源，包含挂载的公共库文档） ----------
+
+export interface ProjectSourceRow {
+  projectId: string;
+  docId: string;
+  sourceProjectId: string;
+  enabled: boolean;
+  addedAt: number;
+}
+
+type ProjectSourceRawRow = Omit<ProjectSourceRow, 'enabled'> & { enabled: number };
+
+function mapProjectSource(row: ProjectSourceRawRow): ProjectSourceRow {
+  return { ...row, enabled: row.enabled === 1 };
+}
+
+/** 已有项目内文档自动成为本项目来源；INSERT OR IGNORE 会保留用户之前的启停选择。 */
+export function syncLocalProjectSources(projectId: string): void {
+  d().prepare(
+    `INSERT OR IGNORE INTO project_sources (project_id, doc_id, source_project_id, enabled, added_at)
+     SELECT project_id, doc_id, project_id, 1, updated_at FROM documents WHERE project_id = ?`,
+  ).run(projectId);
+}
+
+export function addProjectSource(projectId: string, docId: string, sourceProjectId: string): void {
+  d().prepare(
+    `INSERT INTO project_sources (project_id, doc_id, source_project_id, enabled, added_at) VALUES (?, ?, ?, 1, ?)
+     ON CONFLICT(project_id, doc_id) DO UPDATE SET source_project_id = excluded.source_project_id, enabled = 1`,
+  ).run(projectId, docId, sourceProjectId, Date.now());
+}
+
+export function listProjectSources(projectId: string): ProjectSourceRow[] {
+  syncLocalProjectSources(projectId);
+  const rows = d()
+    .prepare(
+      `SELECT project_id as projectId, doc_id as docId, source_project_id as sourceProjectId,
+              enabled, added_at as addedAt
+       FROM project_sources WHERE project_id = ? ORDER BY added_at DESC`,
+    )
+    .all(projectId) as ProjectSourceRawRow[];
+  return rows.map(mapProjectSource);
+}
+
+export function setProjectSourceEnabled(projectId: string, docId: string, enabled: boolean): boolean {
+  return d()
+    .prepare('UPDATE project_sources SET enabled = ? WHERE project_id = ? AND doc_id = ?')
+    .run(enabled ? 1 : 0, projectId, docId).changes > 0;
+}
+
+/** 只解除项目与来源的关系；来源属于本项目时由调用方决定是否同时物理删除。 */
+export function removeProjectSource(projectId: string, docId: string): void {
+  d().prepare('DELETE FROM project_sources WHERE project_id = ? AND doc_id = ?').run(projectId, docId);
+}
+
+/** 防止切换 embedding 模型/维度后把不兼容向量悄悄混进同一个 Weaviate class。 */
+export function assertEmbeddingIndexConfig(provider: string, model: string, dimensions: number): void {
+  const database = d();
+  const className = config.weaviate.className;
+  const row = database
+    .prepare('SELECT embedding_provider as provider, embedding_model as model, dimensions FROM rag_index_config WHERE class_name = ?')
+    .get(className) as { provider: string; model: string; dimensions: number } | undefined;
+  if (!row) {
+    database
+      .prepare('INSERT INTO rag_index_config (class_name, embedding_provider, embedding_model, dimensions, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run(className, provider, model, dimensions, Date.now());
+    return;
+  }
+  if (row.provider !== provider || row.model !== model || row.dimensions !== dimensions) {
+    throw new Error(
+      `[embedding] 当前配置 ${provider}/${model}/${dimensions}d 与索引 ${className} 的 ` +
+      `${row.provider}/${row.model}/${row.dimensions}d 不兼容；请使用新 WEAVIATE_CLASS 或清空并完整重建索引`,
+    );
+  }
 }
 
 // ---------- document_content（编辑器正文：项目当前打开的主文档，独立于 Weaviate 里的检索分块） ----------
@@ -554,6 +706,11 @@ export function getDocumentContent(projectId: string): DocumentContentRow | unde
   return d()
     .prepare('SELECT project_id as projectId, source, format, html, chunks, updated_at as updatedAt FROM document_content WHERE project_id = ?')
     .get(projectId) as DocumentContentRow | undefined;
+}
+
+/** 只更新索引分块数，避免异步重索引完成时用旧 HTML 覆盖用户刚刚保存的新正文。 */
+export function updateDocumentContentChunks(projectId: string, chunks: number): void {
+  d().prepare('UPDATE document_content SET chunks = ?, updated_at = ? WHERE project_id = ?').run(chunks, Date.now(), projectId);
 }
 
 // ---------- memories（跨会话的长期记忆：用户偏好 / reject 理由） ----------

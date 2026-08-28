@@ -2,52 +2,20 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { EyeIcon, FolderOpenIcon, CircleNotchIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react';
 import { StaggerItem, StaggerList } from '@/components/motion/StaggerList';
 import type { SourceDoc } from '@/types/agent';
-import { sourceLabel } from '@/lib/sourceLabel';
-import { deleteSource, fetchSources, ingestSource } from '@/features/sources/api/sources';
+import { extTone, sourceLabel } from '@/lib/sourceLabel';
+import { FileTypeIcon } from '@/components/chunks/FileTypeIcon';
+import { attachSources, deleteSource, fetchSources, ingestSource, setSourceEnabled } from '@/features/sources/api/sources';
 import { confirmDialog } from '@/components/overlays/ConfirmHost';
 import { toast } from '@/components/overlays/ToastHost';
 import { Button } from '@/components/ui/button';
 
 const SUPPORTED = /\.(pdf|docx|md|markdown|txt)$/i;
 
-/** v2：存的是 docId 而不是文件名，换个 key 免得读到老版本按文件名存下来的集合 */
-function disabledKey(projectId: string): string {
-  return `agent-editor:disabled-sources:v2:${projectId}`;
-}
-function loadDisabled(projectId: string): Set<string> {
-  try {
-    const raw = localStorage.getItem(disabledKey(projectId));
-    const arr = raw ? (JSON.parse(raw) as unknown) : [];
-    return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-function saveDisabled(projectId: string, disabled: Set<string>): void {
-  try {
-    localStorage.setItem(disabledKey(projectId), JSON.stringify([...disabled]));
-  } catch {
-    /* 隐私模式下写不了 localStorage，不影响本次会话 */
-  }
-}
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-}
-function sourceExt(name: string): string {
-  return /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? 'other';
-}
-function extLabel(name: string): string {
-  const ext = sourceExt(name);
-  return ext === 'markdown' ? 'MD' : ext.toUpperCase().slice(0, 4);
-}
-function extTone(name: string): string {
-  const ext = sourceExt(name);
-  if (ext === 'pdf') return 'bg-ed-danger-bg text-ed-danger';
-  if (ext === 'docx') return 'bg-ed-primary-tint text-ed-primary';
-  return 'bg-ed-panel-sunk text-ed-text-secondary';
 }
 
 export interface SourcesPanelHandle {
@@ -56,6 +24,8 @@ export interface SourcesPanelHandle {
   summary: () => { total: number; enabled: number } | null;
   enabledDocIds: () => string[];
   addSources: (docIds: string[]) => Promise<void>;
+  /** 外部重索引改变 docId/版本后刷新来源列表。 */
+  refresh: () => Promise<void>;
 }
 
 function Checkbox({ checked, indeterminate, disabled, onChange, ariaLabel }: { checked: boolean; indeterminate?: boolean; disabled?: boolean; onChange: (v: boolean) => void; ariaLabel: string }) {
@@ -98,18 +68,11 @@ export const SourcesPanel = forwardRef<
   const [docs, setDocs] = useState<SourceDoc[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const [deletingSource, setDeletingSource] = useState<string | null>(null);
-  const [disabled, setDisabledState] = useState<Set<string>>(() => loadDisabled(projectId));
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const disabledRef = useRef(disabled);
-  disabledRef.current = disabled;
   const docsRef = useRef(docs);
   docsRef.current = docs;
-
-  function setDisabled(next: Set<string>): void {
-    saveDisabled(projectId, next);
-    setDisabledState(next);
-  }
 
   async function refresh(): Promise<void> {
     setLoading(true);
@@ -124,7 +87,6 @@ export const SourcesPanel = forwardRef<
   }
 
   useEffect(() => {
-    setDisabledState(loadDisabled(projectId));
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
@@ -133,7 +95,7 @@ export const SourcesPanel = forwardRef<
   onChangeRef.current = onChange;
   useEffect(() => {
     onChangeRef.current();
-  }, [docs, disabled]);
+  }, [docs]);
 
   async function upload(file: File): Promise<void> {
     if (!SUPPORTED.test(file.name)) {
@@ -166,7 +128,9 @@ export const SourcesPanel = forwardRef<
     const label = sourceLabel(doc);
     const ok = await confirmDialog({
       title: '删除这个来源？',
-      body: `将从知识库中彻底删除「<b>${label}</b>」的全部分块，且<b>无法恢复</b>。这不影响已经导入到编辑器正文里的内容。`,
+      body: doc.sourceProjectId === projectId
+        ? `将从知识库中彻底删除「<b>${label}</b>」的全部分块，且<b>无法恢复</b>。这不影响已经导入到编辑器正文里的内容。`
+        : `将把共享来源「<b>${label}</b>」从当前项目移除；公共库中的原始文档不会被删除。`,
       okLabel: '删除',
       danger: true,
     });
@@ -174,9 +138,6 @@ export const SourcesPanel = forwardRef<
     setDeletingSource(doc.docId);
     try {
       await deleteSource(projectId, doc.docId);
-      const next = new Set(disabledRef.current);
-      next.delete(doc.docId);
-      setDisabled(next);
       toast(`已删除「${label}」`, 'ok');
       await refresh();
     } catch (err) {
@@ -186,47 +147,60 @@ export const SourcesPanel = forwardRef<
     }
   }
 
-  function toggle(docId: string, on: boolean): void {
-    const next = new Set(disabledRef.current);
-    if (on) next.delete(docId);
-    else next.add(docId);
-    setDisabled(next);
+  async function toggle(docId: string, on: boolean): Promise<void> {
+    if (updating) return;
+    setUpdating(true);
+    setDocs((current) => current.map((doc) => (doc.docId === docId ? { ...doc, enabled: on } : doc)));
+    try {
+      await setSourceEnabled(projectId, docId, on);
+    } catch (err) {
+      setDocs((current) => current.map((doc) => (doc.docId === docId ? { ...doc, enabled: !on } : doc)));
+      toast(`更新来源状态失败：${err instanceof Error ? err.message : String(err)}`, 'err');
+    } finally {
+      setUpdating(false);
+    }
   }
 
-  function toggleAll(): void {
-    const allEnabled = docsRef.current.every((d) => !disabledRef.current.has(d.docId));
-    const next = allEnabled ? new Set(docsRef.current.map((d) => d.docId)) : new Set<string>();
-    setDisabled(next);
+  async function toggleAll(): Promise<void> {
+    if (updating) return;
+    setUpdating(true);
+    const turnOn = !docsRef.current.every((d) => d.enabled);
+    setDocs((current) => current.map((doc) => ({ ...doc, enabled: turnOn })));
+    try {
+      await Promise.all(docsRef.current.map((doc) => setSourceEnabled(projectId, doc.docId, turnOn)));
+    } catch (err) {
+      toast(`批量更新来源状态失败：${err instanceof Error ? err.message : String(err)}`, 'err');
+    } finally {
+      // 批量请求可能只成功一部分，重新读取服务端状态才能避免 UI 与实际检索范围分叉。
+      await refresh();
+      setUpdating(false);
+    }
   }
 
   useImperativeHandle(
     ref,
     () => ({
       getEnabledSources: () => {
-        if (docsRef.current.length === 0) return undefined;
-        const enabled = docsRef.current.map((d) => d.docId).filter((id) => !disabledRef.current.has(id));
-        if (enabled.length === docsRef.current.length) return undefined;
-        return enabled;
+        return docsRef.current.filter((d) => d.enabled).map((d) => d.docId);
       },
       summary: () => {
         if (docsRef.current.length === 0) return null;
-        const enabled = docsRef.current.filter((d) => !disabledRef.current.has(d.docId)).length;
+        const enabled = docsRef.current.filter((d) => d.enabled).length;
         return { total: docsRef.current.length, enabled };
       },
-      enabledDocIds: () => docsRef.current.map((d) => d.docId).filter((id) => !disabledRef.current.has(id)),
+      enabledDocIds: () => docsRef.current.filter((d) => d.enabled).map((d) => d.docId),
       addSources: async (docIds: string[]) => {
         if (docIds.length === 0) return;
-        const next = new Set(disabledRef.current);
-        docIds.forEach((id) => next.delete(id));
-        setDisabled(next);
+        await attachSources(projectId, docIds);
         await refresh();
       },
+      refresh,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [projectId],
   );
 
-  const enabledCount = docs.filter((d) => !disabled.has(d.docId)).length;
+  const enabledCount = docs.filter((d) => d.enabled).length;
   const countTone = docs.length === 0 ? '' : enabledCount === 0 ? 'text-ed-warn bg-ed-warn-bg border-[rgba(183,121,31,0.26)]' : enabledCount < docs.length ? 'text-ed-primary bg-ed-primary-soft border-[rgba(91,91,214,0.24)]' : 'text-ed-success bg-ed-success-bg border-[rgba(23,147,107,0.22)]';
 
   return (
@@ -261,7 +235,8 @@ export const SourcesPanel = forwardRef<
           <Checkbox
             checked={enabledCount === docs.length}
             indeterminate={enabledCount > 0 && enabledCount < docs.length}
-            onChange={() => toggleAll()}
+            disabled={updating}
+            onChange={() => void toggleAll()}
             ariaLabel="全选来源"
           />
           <span className={`text-xs font-semibold ${enabledCount > 0 ? 'text-ed-primary' : 'text-ed-text-secondary'}`}>全选</span>
@@ -283,7 +258,7 @@ export const SourcesPanel = forwardRef<
           </div>
         ) : (
           docs.map((doc) => {
-            const on = !disabled.has(doc.docId);
+            const on = doc.enabled;
             // 展示走文件名（后端关联查出来的），标识与操作一律用 docId
             const label = sourceLabel(doc);
             return (
@@ -293,10 +268,10 @@ export const SourcesPanel = forwardRef<
                 onClick={() => onPreview(doc)}
               >
                 <span onClick={(e) => e.stopPropagation()}>
-                  <Checkbox checked={on} onChange={(v) => toggle(doc.docId, v)} ariaLabel={`启用「${label}」参与检索`} />
+                  <Checkbox checked={on} disabled={updating} onChange={(v) => void toggle(doc.docId, v)} ariaLabel={`启用「${label}」参与检索`} />
                 </span>
-                <span aria-hidden className={`flex h-[34px] w-[34px] flex-none select-none items-center justify-center rounded-lg text-[9.5px] font-extrabold tracking-wide transition-transform duration-200 ease-out group-hover:scale-105 ${extTone(label)}`}>
-                  {extLabel(label)}
+                <span aria-hidden className={`flex h-[34px] w-[34px] flex-none select-none items-center justify-center rounded-lg transition-transform duration-200 ease-out group-hover:scale-105 ${extTone(label)}`}>
+                  <FileTypeIcon filename={label} className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1" title="点击预览内容">
                   <div className={`overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] font-semibold transition-colors ${on ? 'text-ed-text group-hover:text-ed-primary' : 'text-ed-text-faint'}`} title={label}>

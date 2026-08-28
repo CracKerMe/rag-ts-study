@@ -4,10 +4,11 @@
 
 ```
 【数据入库链路（Offline）】
-原始文档(PDF) -> pdftotext -> 文本 -> 分块(Chunking) -> Embedding API -> Weaviate 向量库
+原始文档(PDF/DOCX/Markdown/TXT) -> 文本提取 -> 分块 -> Embedding -> Weaviate
+                                     └-> SQLite 文档版本 / 项目来源关系
 
 【召回问答链路（Online）】
-用户提问 -> Query 向量化 -> Weaviate Top-K 相似度检索 -> 组装 Prompt -> LLM 流式回答
+用户提问 -> 原始 Query + 可选改写 Query 双路召回 -> Rerank -> 相邻块扩展 -> LLM 流式回答
 ```
 
 ## 目录结构
@@ -155,11 +156,9 @@ npm run eval:retrieval -- --project <项目名> --check-only --fix-index
 
 失效用例不参与指标计算——把注定判不中的用例算进分母，只会让命中率凭空变低、掩盖真实的检索表现。剔除数量会在总体行里标注。检查本身也算门禁失败：数据集不修就不该放行。
 
-> ⚠️ **开了 `QUERY_REWRITE_ENABLED` 检索链路就不是确定性的**——每条 query 先过一次 LLM 改写。
-> 实测同一份配置连跑 3 轮，MRR 在 0.813 ~ 0.958 之间摆动，波动比多数调参带来的差异还大；
-> 关掉改写后连跑 3 轮结果完全一致。所以做 A/B 对比时要么关掉改写，要么用 `--repeat 3` 以上看区间，
-> **不要拿单轮数字下结论**。`--repeat` 还会把用例分成「稳定未命中」和「时中时不中」：
-> 前者是真召不回，后者多半是改写把语义带偏了。
+> ⚠️ **开了 `QUERY_REWRITE_ENABLED`，改写文本本身仍可能有波动**。系统会同时召回用户原话与改写结果，
+> 不再用改写结果覆盖原话，避免模型删掉数字、符号或专名后造成断崖式漏召回；但精排名次仍可能轻微变化。
+> 做 A/B 对比时要么关掉改写，要么用 `--repeat 3` 以上看区间，**不要拿单轮数字下结论**。
 
 改 `.env` 前后各跑一次就能量化收益。在本仓库的 `common` 公共库（754 块的论文 + 周报 + 制度文档）上扫 `HYBRID_ALPHA`，**关掉查询改写**以保证可比：
 
@@ -291,6 +290,12 @@ Agent 的每一步都会实时呈现在右侧：调用了哪个工具、参数�
 **能力**
 
 - 上传 `.pdf / .docx / .md / .markdown / .txt`，自动解析并加载到编辑器，同时入库用于召回。
+- 项目来源在服务端持久化：公共来源可挂载、启停、解除挂载，刷新页面或收起来源侧栏不会丢失检索范围；
+  公共来源更新版本时，已有项目挂载会自动迁移并保留启停选择。
+- 正文保存与知识库索引闭环：编辑完成且没有待审提案时，静置约 5 秒自动重索引；同项目任务串行，
+  较早请求不会用旧正文覆盖新内容。历史会话保存引用快照，来源更新后会标记为已过期。
+- Playground 与 CLI 都支持携带历史消息的真正多轮问答；Playground 刷新后会检测公共库已有语料，
+  不要求每次重新上传才能提问。
 - 完整富文本编辑：标题、加粗/斜体/下划线/删除线、列表、引用、代码块、表格、图片、链接、对齐、撤销/重做。
 - 导出 HTML / Markdown（导出前会提示先处理未审阅的改动）。
 - 键盘可达：全站 `:focus-visible` 焦点环、指令面板 / 确认弹窗的角色与焦点管理，
@@ -300,10 +305,15 @@ Agent 的每一步都会实时呈现在右侧：调用了哪个工具、参数�
 
 | 端点 | 说明 |
 | --- | --- |
-| `POST /upload` | multipart 上传（字段 `file`），解析 + 入库，返回 `{ text, html, format, chunks, docId, filename }` |
-| `POST /agent` | **Agent 主入口（SSE）**，入参 `{ message, mode, blocks, selection?, history? }` |
+| `POST /api/projects/:projectId/upload` | multipart 上传主文档（字段 `file`），解析 + 入库并加载到编辑器 |
+| `POST /api/projects/:projectId/document/reindex` | 将编辑器当前 Markdown 正文重新入库（同项目串行） |
+| `GET /api/projects/:projectId/sources` | 读取项目持久化的来源及启停状态 |
+| `POST /api/projects/:projectId/sources/attach` | 挂载公共库或项目来源，不复制向量 |
+| `PATCH /api/projects/:projectId/sources/:docId` | 启用或禁用来源 |
+| `DELETE /api/projects/:projectId/sources/:docId` | 删除自有来源，或解除公共来源挂载 |
+| `POST /api/projects/:projectId/agent` | **Agent 主入口（SSE）**，入参 `{ message, mode, blocks, selection?, history? }` |
 | `POST /complete` | **行内续写**，入参 `{ before, heading? }`，返回 `{ text }`；不检索知识库，客户端断开即中断上游 LLM 请求 |
-| `POST /improve` | 旧版一次性改写（SSE），保留兼容，入参 `{ text, action }` |
+| `POST /api/projects/:projectId/improve` | 旧版一次性改写（SSE），保留兼容，入参 `{ text, action }` |
 | `POST /ask` | 知识库流式问答（SSE） |
 
 `/agent` 的 SSE 事件（定义见 `src/agent/types.ts`）：
@@ -323,7 +333,7 @@ Agent 的每一步都会实时呈现在右侧：调用了哪个工具、参数�
 ```bash
 pnpm build             # 构建 Express 服务与 TanStack Router 前端
 pnpm typecheck         # 服务端 + 编辑器核心 + React 路由层类型检查
-npm test               # AI 建议扩展 / 文档块坐标系 / 审阅流 / 行内续写 / 面板轨迹折叠的 jsdom 单测
+pnpm test              # 编辑器、Agent 工具同步与 RAG 来源/版本/相邻块召回回归测试
 ```
 
 ## 环境变量说明
@@ -337,6 +347,9 @@ npm test               # AI 建议扩展 / 文档块坐标系 / 审阅流 / 行�
 | `EMBEDDING_API_KEY` | 否 | API Key（本地模型可留空） |
 | `EMBEDDING_MODEL` | 是 | 如 `text-embedding-3-large` 或第三方模型名 |
 | `EMBEDDING_DIMENSIONS` | 否 | 仅 `text-embedding-3-*` 支持降维 |
+| `RERANK_BASE_URL` / `RERANK_MODEL` | 否 | 同时配置后启用精排 |
+| `RERANK_CANDIDATE_MULTIPLIER` | 否 | 精排候选池相对 Top-K 的倍数，默认 8（且至少召回 40 条） |
+| `QUERY_REWRITE_ENABLED` | 否 | 是否启用查询改写；启用时与用户原话双路召回，默认 `false` |
 | `LLM_BASE_URL` | 是 | OpenAI 兼容 `/v1` 地址 |
 | `LLM_API_KEY` | 否 | API Key |
 | `LLM_MODEL` | 是 | 如 `gpt-3.5-turbo` 或第三方模型名 |
@@ -344,6 +357,8 @@ npm test               # AI 建议扩展 / 文档块坐标系 / 审阅流 / 行�
 | `WEAVIATE_API_KEY` | 否 | 启用 API Key 认证时填写 |
 | `TOP_K` | 否 | 召回数量，默认 5 |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | 否 | 分块大小 / 重叠，默认 800 / 100 |
+| `COMMON_PROJECT_ID` | 否 | 公共语料桶，默认 `common`；CLI 与 Playground 读取同一桶 |
+| `COMMON_PROJECT_FALLBACK` | 否 | 未明确选择来源时是否自动检索公共桶；关闭后，用户已挂载的公共来源仍可正常检索 |
 | `AGENT_MAX_STEPS` | 否 | Agent 单轮最多的推理+工具往返步数，默认 8 |
 | `AGENT_MAX_BLOCKS` | 否 | 单次 `/agent` 请求接收的最大文档块数，默认 800 |
 
@@ -374,12 +389,22 @@ npm test               # AI 建议扩展 / 文档块坐标系 / 审阅流 / 行�
    这也是 Agent 出错时的兜底——最坏情况只是多几条被拒绝的建议。
 8. **原生 Function Calling**：Agent 循环走 OpenAI 兼容的 `tools` / `tool_calls` 协议，流式分片按 `index` 归并；
    推理模型的 `reasoning_content` 单独回调，保证长时间思考期间前端不空转。
+9. **入库替换可补偿**：更新文档前保存旧向量快照；删除旧数据或写入新数据失败时清理半成品并恢复旧版本，
+   SQLite 元数据只在向量替换成功后事务提交。空文档与无文字层的扫描 PDF 会明确失败，不会产生“0 块成功”。
+10. **Embedding 索引兼容保护**：首次向量化记录 provider、model 和实际维度；后续配置不一致时拒绝混写，
+    并提示更换 `WEAVIATE_CLASS` 或完整重建索引。Embedding 响应也会校验条数、空向量、非有限值与维度一致性。
+11. **检索内容按不可信数据处理**：RAG 与 Agent 提示将来源放进 `<source>` 边界，明确禁止执行来源中的指令，
+    降低知识库文档通过提示注入劫持系统行为的风险。
 
 ## 常见问题
 
 - **`缺少必需的环境变量`**：先执行 `cp .env.example .env` 并填写。
 - **`服务在 60000ms 内未就绪`**：确认 `docker compose up -d` 已执行且 `curl http://localhost:8080/v1/.well-known/ready` 返回 200。
-- **`不支持的文件类型`**：仅支持 `.pdf` / `.md` / `.markdown` / `.txt`。
+- **`不支持的文件类型`**：仅支持 `.pdf` / `.docx` / `.md` / `.markdown` / `.txt`。
+- **`文档没有可提取文本`**：通常是扫描版 PDF；先使用 OCR 生成文字层再上传。系统会返回明确错误，
+  不会把它当成成功入库的空文档。
+- **`当前配置 ... 与索引 ... 不兼容`**：Embedding 服务、模型或维度发生变化。请切换到新的
+  `WEAVIATE_CLASS`，或清空该 class 后用同一配置完整重建，不能把不同向量空间混在一起。
 - **日志出现「已忽略 N 条没有 docId 的历史数据」**：这些是把文档标识从文件名改成内容哈希（`docId`）之前入库的
   老对象，既关联不到文件名也无法按 `docId` 预览/删除，检索时已被跳过。清掉后重新入库即可：
   `curl -X DELETE http://localhost:8080/v1/schema/Document`，然后重启服务（会自动重建 schema）并重新 `npm run ingest`。

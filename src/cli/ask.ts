@@ -5,12 +5,18 @@ import { logger } from '../logger.js';
 import { answerQuestion, displayName } from '../rag.js';
 import { waitForReady } from '../services/weaviate.js';
 
-/** CLI 问答不感知 project 概念，统一归到这个固定项目下（与 src/ingest.ts 的 CLI_PROJECT_ID 保持一致） */
-const CLI_PROJECT_ID = 'cli';
+/** CLI 入库默认写入公共库，问答必须读取同一个桶；关闭公共库回退后也仍能正常工作。 */
+const CLI_PROJECT_ID = config.retrieval.commonProjectId;
+const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
 
 async function run(question: string): Promise<void> {
   process.stdout.write('\n助手: ');
-  const { sources } = await answerQuestion(question, CLI_PROJECT_ID, (token) => process.stdout.write(token));
+  let answer = '';
+  const { sources } = await answerQuestion(question, CLI_PROJECT_ID, (token) => {
+    answer += token;
+    process.stdout.write(token);
+  }, undefined, history);
+  history.push({ role: 'user', content: question }, { role: 'assistant', content: answer });
   process.stdout.write('\n\n');
   logger.info(`参考来源（Top ${config.retrieval.topK}）:`);
   sources.forEach((s, i) => {

@@ -5,6 +5,7 @@ import type { EditCardState, TraceRow, TurnData } from '@/features/agent/hooks/u
 import { DiffSnippet } from '@/features/agent/components/DiffSnippet';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ChunkCard } from '@/components/chunks/ChunkCard';
 import { sourceLabel } from '@/lib/sourceLabel';
 
 const STATE_LABEL: Record<EditCardState, string> = { pending: '待审阅', accepted: '已采纳', rejected: '已拒绝', unresolved: '无法定位' };
@@ -321,18 +322,25 @@ export const TurnCard = memo(function TurnCard({
       {turn.sources.length > 0 && (
         <details open={sourcesOpen} onToggle={(e) => setSourcesOpen((e.target as HTMLDetailsElement).open)} className="sources text-[11.5px] text-ed-text-secondary">
           <summary className="cursor-pointer font-bold text-ed-text-secondary">参考来源（{turn.sources.length}）</summary>
-          {turn.sources.map((s, i) => {
-            const metric = typeof s.score === 'number' ? `得分 ${s.score.toFixed(4)}` : typeof s.distance === 'number' ? `距离 ${s.distance.toFixed(4)}` : '—';
-            return (
-              <div key={i} className="mt-1.5 rounded-lg border border-ed-border bg-ed-panel-soft px-[9px] py-[7px]">
-                <div className="mb-[3px] text-[10.5px] text-ed-text-faint">
-                  [{i + 1}] {sourceLabel(s)} · 块 {s.chunkIndex} · {metric}
-                  {s.stale && <span className="ml-1.5 rounded-full bg-ed-warn-bg px-1.5 py-px font-bold text-ed-warn">来源已更新</span>}
-                </div>
-                <div className="break-words leading-[1.55]">{clip(s.text, 160)}</div>
-              </div>
-            );
-          })}
+          <div className="mt-1.5 flex flex-col gap-2">
+            {turn.sources.map((s, i) => {
+              const metric = typeof s.score === 'number' ? `得分 ${s.score.toFixed(4)}` : typeof s.distance === 'number' ? `距离 ${s.distance.toFixed(4)}` : '—';
+              return (
+                <ChunkCard
+                  key={i}
+                  title={`[${i + 1}] 块 ${s.chunkIndex}`}
+                  text={s.text}
+                  source={{ filename: sourceLabel(s) }}
+                  meta={
+                    <>
+                      <span className="whitespace-nowrap text-[11px] tabular-nums text-ed-text-faint">{metric}</span>
+                      {s.stale && <span className="rounded-full bg-ed-warn-bg px-1.5 py-px text-[11px] font-bold text-ed-warn">来源已更新</span>}
+                    </>
+                  }
+                />
+              );
+            })}
+          </div>
         </details>
       )}
     </div>

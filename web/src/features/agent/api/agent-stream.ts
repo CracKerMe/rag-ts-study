@@ -11,6 +11,8 @@ export interface AgentRunResult {
   /** 是否收到了服务端的 `done` 终止事件——没收到就说明流是被意外截断的（服务端崩溃/
    * 反代空闲超时/网络断开），不能当作正常跑完处理，即使 for-await 循环是"干净"结束的 */
   completed: boolean;
+  /** 服务端已明确发送 error；客户端无需再补一个“连接意外中断”覆盖真实原因 */
+  failed: boolean;
 }
 
 /** 收不到任何事件多久（毫秒）就判定为卡死；比服务端的 idle timeout 更长，
@@ -49,7 +51,7 @@ export function streamAgent(
       });
     } catch (err) {
       if (idleTimedOut) throw new Error('Agent 长时间无响应，已自动中断');
-      if (controller.signal.aborted) return { aborted: true, completed: false };
+      if (controller.signal.aborted) return { aborted: true, completed: false, failed: false };
       throw err;
     }
 
@@ -59,6 +61,7 @@ export function streamAgent(
     }
 
     let sawDone = false;
+    let sawError = false;
     try {
       for await (const raw of readSSELines(res)) {
         resetIdleTimer();
@@ -69,16 +72,17 @@ export function streamAgent(
           continue;
         }
         if (event.type === 'done') sawDone = true;
+        if (event.type === 'error') sawError = true;
         handlers.onEvent(event);
       }
     } catch (err) {
       if (idleTimedOut) throw new Error('Agent 长时间无响应，已自动中断');
-      if (controller.signal.aborted) return { aborted: true, completed: sawDone };
+      if (controller.signal.aborted) return { aborted: true, completed: sawDone, failed: sawError };
       throw err;
     } finally {
       clearTimeout(idleTimer);
     }
-    return { aborted: controller.signal.aborted, completed: sawDone };
+    return { aborted: controller.signal.aborted, completed: sawDone, failed: sawError };
   })();
 
   return { done, abort: () => controller.abort() };

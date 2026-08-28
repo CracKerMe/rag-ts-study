@@ -43,7 +43,7 @@ export const Composer = memo(function Composer({
           ref={inputRef}
           rows={1}
           className="max-h-[168px] min-h-[22px] flex-1 resize-none border-none bg-transparent p-0 text-[13px] leading-[1.6] text-ed-text shadow-none outline-none placeholder:text-ed-text-faint focus-visible:ring-0"
-          placeholder={mode === 'agent' ? '让 Agent 改文档，例如「按知识库口径核对第二节」' : '就这篇文档提问，Agent 不会改动内容'}
+          placeholder={mode === 'agent' ? '例如：把第二节改得更简洁，并保留专有术语' : '例如：这篇文档的核心结论是什么？'}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -68,6 +68,7 @@ export const Composer = memo(function Composer({
             className="send flex-none bg-ed-primary text-white transition-[background,transform] hover:bg-ed-primary-hover active:scale-[0.92] disabled:opacity-45"
             title="发送（↩）"
             aria-label="发送"
+            disabled={!text.trim()}
             onClick={submit}
           >
             <PaperPlaneTiltIcon className="h-4 w-4" weight="bold" aria-hidden="true" />

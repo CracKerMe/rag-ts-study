@@ -4,10 +4,10 @@ import { basename, join } from 'node:path';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { embedder } from './services/embedder.js';
-import { batchInsert, deleteByDocId, ensureSchema, listDocs } from './services/weaviate.js';
+import { ensureSchema, listDocs, replaceDocumentRecords } from './services/weaviate.js';
 import { chunkMarkdown } from './chunker.js';
 import { isSupported, parseDocument } from './services/document.js';
-import { deleteDocument, findDocumentByFilename, getDocument, initDb, renameDocument, upsertDocument } from './services/db.js';
+import { commitDocumentVersion, findDocumentByFilename, getDocument, initDb, renameDocument } from './services/db.js';
 
 export interface IngestResult {
   /** 入库文档的标识：解析后文本的 sha256（向量库里认的就是它） */
@@ -68,6 +68,7 @@ export async function ingestText(
   projectId: string,
   opts: IngestOptions = {},
 ): Promise<IngestResult> {
+  if (!text.trim()) throw new Error(`[ingest] 文档「${filename}」没有可提取文本；扫描版 PDF 请先 OCR 后再上传`);
   const docId = createHash('sha256').update(text).digest('hex');
   const existing = opts.force ? undefined : await findAlive(docId, projectId);
   if (existing) {
@@ -87,10 +88,7 @@ export async function ingestText(
     { chunkSize: config.retrieval.chunkSize, overlap: config.retrieval.chunkOverlap },
     docId,
   );
-  if (chunks.length === 0) {
-    logger.warn(`[ingest] 内容为空，跳过入库: ${filename}`);
-    return { docId, filename, chunks: 0 };
-  }
+  if (chunks.length === 0) throw new Error(`[ingest] 文档「${filename}」分块结果为空，未写入知识库`);
 
   const vectors = await embedInBatches(chunks.map((c) => c.text));
   const records = chunks.map((c, i) => ({
@@ -106,30 +104,21 @@ export async function ingestText(
   // 「同名文件换了内容」= 同一份业务文档的新版本。docId 是内容寻址的，新内容必然是新的
   // docId，所以旧版本的分块不会被自动覆盖，必须显式清掉，否则新旧两版会同时被召回。
   const previous = findDocumentByFilename(projectId, filename);
-  const version = previous && previous.docId !== docId ? previous.version + 1 : 1;
+  const version = previous ? (previous.docId !== docId ? previous.version + 1 : previous.version) : 1;
   if (previous && previous.docId !== docId) {
     logger.info(`[ingest] 「${filename}」内容已变化，清理旧版本 (docId ${previous.docId.slice(0, 12)}…)`);
-    await deleteByDocId(previous.docId, projectId);
-    // 旧版本的映射行留着只会让来源列表多出一条查不到分块的死条目
-    deleteDocument(previous.docId, projectId);
   }
 
-  // force 重建索引时同一 docId 可能已有分块，先清掉，避免新旧向量并存
-  await deleteByDocId(docId, projectId);
-  await batchInsert(records);
+  await replaceDocumentRecords(records, previous?.docId);
   logger.info(`[ingest] 写入 Weaviate 完成: ${records.length} 条 (${basename(filename)} -> docId ${docId.slice(0, 12)}…)`);
 
-  upsertDocument(docId, projectId, filename, version);
+  commitDocumentVersion(docId, projectId, filename, version, previous?.docId);
   return { docId, filename, chunks: records.length };
 }
 
 /** 处理单个文件：解析 -> 分块 -> 向量化 -> 写入 Weaviate */
 export async function ingestFile(filePath: string, projectId = defaultProjectId(), opts: IngestOptions = {}): Promise<IngestResult> {
   const { text } = await parseDocument(filePath);
-  if (!text.trim()) {
-    logger.warn(`[ingest] 文件内容为空，跳过: ${filePath}`);
-    return { docId: '', filename: filePath, chunks: 0 };
-  }
   return ingestText(text, filePath, projectId, opts);
 }
 

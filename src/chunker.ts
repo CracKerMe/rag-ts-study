@@ -106,6 +106,9 @@ function pack(segments: string[], chunkSize: number, overlap: number): string[] 
 
 export function chunkMarkdown(markdown: string, opts: ChunkOptions, docId = ''): Chunk[] {
   const { chunkSize, overlap } = opts;
+  if (!Number.isInteger(chunkSize) || chunkSize <= 0 || !Number.isInteger(overlap) || overlap < 0 || overlap >= chunkSize) {
+    throw new Error(`无效分块参数：chunkSize=${chunkSize}, overlap=${overlap}；必须满足 chunkSize > 0 且 0 <= overlap < chunkSize`);
+  }
   const blocks = splitByHeadings(markdown);
   const paged = markdown.includes('\f');
   const chunks: Chunk[] = [];

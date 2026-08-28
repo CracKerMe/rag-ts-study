@@ -12,7 +12,7 @@ import { fetchCustomActions } from "@/features/custom-actions/api/custom-actions
 import { CustomActionsDialog } from "@/features/custom-actions/components/CustomActionsDialog";
 import { toSelectionAction } from "@/features/custom-actions/lib/to-selection-action";
 import type { CustomQuickAction } from "@/types/agent";
-import { fetchDocument, saveDocument } from "@/features/editor/api/document";
+import { fetchDocument, reindexDocument, saveDocument } from "@/features/editor/api/document";
 import { getCleanHTML } from "@/features/editor/lib/clean-html";
 import { useAgentRail } from "@/features/agent/hooks/useAgentRail";
 import { useAgentRunner } from "@/features/agent/hooks/useAgentRunner";
@@ -35,7 +35,9 @@ import { useProject } from "@/features/projects/hooks/useProject";
 import type { SourcesPanelHandle } from "@/features/sources/components/SourcesPanel";
 import { TopBar } from "@/components/layout/TopBar";
 import { confirmDialog, confirmOpen } from "@/components/overlays/ConfirmHost";
+import { toast } from "@/components/overlays/ToastHost";
 import { MOD } from "@/lib/dom";
+import { turndown } from "@/lib/markdown";
 import { useTheme } from "@/hooks/useTheme";
 
 import "@/app/styles/editor.css";
@@ -63,7 +65,10 @@ export function EditorPage() {
   const reviewRef = useRef<ReviewLayerHandle>(null);
   const sourcesPanelRef = useRef<SourcesPanelHandle>(null);
   const agentInputRef = useRef<HTMLTextAreaElement>(null);
+  const activeProjectRef = useRef(projectId);
+  activeProjectRef.current = projectId;
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reindexTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [docMeta, setDocMeta] = useState({ name: "未导入文档", loaded: false, format: "", chunks: 0 });
   const [status, setStatus] = useState({ running: false, text: "" });
@@ -129,6 +134,19 @@ export function EditorPage() {
           ...(docMeta.loaded ? { source: docMeta.name, format: docMeta.format, chunks: docMeta.chunks } : {}),
         }).catch(() => {});
       }, 1000);
+      if (reindexTimerRef.current) clearTimeout(reindexTimerRef.current);
+      reindexTimerRef.current = setTimeout(() => {
+        if (!editor || !docMeta.loaded || listSuggestions(editor).length > 0) return;
+        const markdown = turndown.turndown(getCleanHTML(editor)).trim();
+        if (!markdown) return;
+        void reindexDocument(projectId, markdown)
+          .then(async (chunks) => {
+            if (activeProjectRef.current !== projectId) return;
+            setDocMeta((current) => ({ ...current, chunks }));
+            await sourcesPanelRef.current?.refresh();
+          })
+          .catch((err) => toast(`正文已保存，但知识库索引更新失败：${err instanceof Error ? err.message : String(err)}`, 'err'));
+      }, 5000);
     },
     onBlur: (event) => {
       completion.cancel();
@@ -139,6 +157,11 @@ export function EditorPage() {
       reviewRef.current?.hide();
     },
   });
+
+  useEffect(() => () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    if (reindexTimerRef.current) clearTimeout(reindexTimerRef.current);
+  }, [projectId]);
 
   const stats = useDocStats(editor, revision);
   const palette = useCommandPalette(editor);
@@ -304,7 +327,7 @@ export function EditorPage() {
         />
 
         {rail.open && <AgentRailResizer handleRef={rail.handleRef} />}
-        {rail.open && (
+        <div className={rail.open ? "contents" : "hidden"}>
           <AgentRail
             ref={sourcesPanelRef}
             projectId={projectId}
@@ -334,7 +357,7 @@ export function EditorPage() {
             onOpenPresetSettings={() => setPresetSettingsOpen(true)}
             onOpenSandbox={() => setSandboxOpen(true)}
           />
-        )}
+        </div>
       </div>
 
       <PresetSettingsDialog

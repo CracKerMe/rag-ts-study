@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { fetchWithRetry, postJson } from '../http.js';
+import { assertEmbeddingIndexConfig, initDb } from './db.js';
 
 export interface Embedder {
   embed(texts: string[]): Promise<number[][]>;
@@ -34,12 +35,23 @@ export function createEmbedder(): Embedder {
     }
 
     const sorted = [...data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-    return sorted.map((item) => {
+    const vectors = sorted.map((item) => {
       if (!Array.isArray(item.embedding)) {
         throw new Error('[embedder] 响应项缺少 embedding 向量');
       }
-      return item.embedding as number[];
+      const vector = item.embedding as number[];
+      if (vector.length === 0 || vector.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+        throw new Error('[embedder] 响应包含空向量或非有限数值');
+      }
+      return vector;
     });
+    const actualDimensions = vectors[0]!.length;
+    if (vectors.some((vector) => vector.length !== actualDimensions)) {
+      throw new Error('[embedder] 同一批响应的向量维度不一致');
+    }
+    initDb();
+    assertEmbeddingIndexConfig(baseUrl.replace(/\/+$/, ''), model, actualDimensions);
+    return vectors;
   }
 
   return {

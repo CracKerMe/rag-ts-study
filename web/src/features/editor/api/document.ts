@@ -34,6 +34,18 @@ export async function saveDocument(
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 }
 
+/** 将用户已经确认的当前正文重新分块并更新知识库索引。 */
+export async function reindexDocument(projectId: string, text: string): Promise<number> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/document/reindex`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string; chunks?: number };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.chunks ?? 0;
+}
+
 /** 导入文档：解析、入库并替换正文，区别于 features/sources/api 里「只入库不改正文」的 ingestSource */
 export async function uploadDocument(projectId: string, file: File): Promise<UploadedDocument> {
   const form = new FormData();

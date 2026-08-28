@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PreviewChunk } from "@/features/sources/api/sources";
 import { fetchSourceChunks } from "@/features/sources/api/sources";
 import { sourceLabel } from "@/lib/sourceLabel";
+import { ChunkCard } from "@/components/chunks/ChunkCard";
 import { toast } from "@/components/overlays/ToastHost";
 import {
   Dialog,
@@ -11,8 +12,8 @@ import {
 } from "@/components/ui/dialog";
 
 /**
- * 「来源」面板点击文件名弹出的只读预览：把该来源的全部分块按标题分组展示。
- * 不做无损拼接——chunk 之间存在字符级重叠，按标题分组、chunk 逐条堆叠更诚实。
+ * 「来源」面板点击文件名弹出的只读预览：把该来源的全部分块以卡片形式展示。
+ * 不做无损拼接——chunk 之间存在字符级重叠，逐条堆叠比拼接更诚实。
  */
 export function SourcePreviewModal({
   source,
@@ -50,19 +51,17 @@ export function SourcePreviewModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source?.docId]);
 
-  const groups: Array<{ heading: string; items: PreviewChunk[] }> = [];
-  for (const chunk of chunks ?? []) {
-    const last = groups[groups.length - 1];
-    if (last && last.heading === chunk.heading) last.items.push(chunk);
-    else groups.push({ heading: chunk.heading, items: [chunk] });
-  }
-
   return (
     <Dialog open={source != null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="flex max-h-[82vh] w-[min(760px,92vw)] flex-col overflow-hidden sm:max-w-[min(760px,92vw)]">
         <DialogHeader>
-          <DialogTitle className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pr-6">
-            {label}
+          <DialogTitle className="flex min-w-0 items-center gap-2 pr-6">
+            <span className="overflow-hidden text-ellipsis whitespace-nowrap">{label}</span>
+            {chunks && chunks.length > 0 && (
+              <span className="flex-none rounded-full bg-ed-panel-sunk px-2 py-0.5 text-[11.5px] font-bold tabular-nums text-ed-text-faint">
+                {chunks.length}
+              </span>
+            )}
           </DialogTitle>
         </DialogHeader>
         <div className="ed-scroll flex-1 overflow-y-auto px-0.5">
@@ -75,21 +74,16 @@ export function SourcePreviewModal({
               这个来源没有可展示的内容。
             </div>
           ) : (
-            groups.map((group, gi) => (
-              <div key={gi} className={gi > 0 ? "mt-[18px]" : ""}>
-                <div className="mb-2 text-[13.5px] font-bold text-ed-text">
-                  {group.heading || "正文"}
-                </div>
-                {group.items.map((chunk, ci) => (
-                  <div
-                    key={ci}
-                    className={`whitespace-pre-wrap break-words py-2.5 text-[13px] leading-[1.75] text-ed-text-secondary ${ci > 0 ? "border-t border-dashed border-ed-border" : ""}`}
-                  >
-                    {chunk.text}
-                  </div>
-                ))}
-              </div>
-            ))
+            <div className="flex flex-col gap-2.5 pb-1">
+              {chunks.map((chunk: PreviewChunk, ci) => (
+                <ChunkCard
+                  key={ci}
+                  title={chunk.heading || "正文"}
+                  text={chunk.text}
+                  source={{ filename: label }}
+                />
+              ))}
+            </div>
           )}
         </div>
       </DialogContent>

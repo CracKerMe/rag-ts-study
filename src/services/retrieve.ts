@@ -3,8 +3,8 @@ import { embedder } from './embedder.js';
 import { rewriteQuery } from './queryRewrite.js';
 import { relevanceOf } from './relevance.js';
 import { reranker } from './reranker.js';
-import { hybridSearch, nearVectorSearch, readScope } from './weaviate.js';
-import { initDb, resolveFilenames } from './db.js';
+import { explicitSourceScope, hybridSearch, nearVectorSearch, readScope } from './weaviate.js';
+import { initDb, listDocumentsIn } from './db.js';
 import { narrowByFilename } from './filenameScope.js';
 import { logger } from '../logger.js';
 import type { RetrievedChunk } from '../types.js';
@@ -17,8 +17,26 @@ import type { RetrievedChunk } from '../types.js';
 export function attachFilenames(chunks: RetrievedChunk[], projectId: string): RetrievedChunk[] {
   if (chunks.length === 0) return chunks;
   initDb();
-  const names = resolveFilenames(readScope(projectId), chunks.map((c) => c.docId));
-  return chunks.map((c) => ({ ...c, filename: names.get(c.docId) ?? '' }));
+  const scope = explicitSourceScope(projectId);
+  const wanted = new Set(chunks.map((c) => c.docId));
+  const rows = listDocumentsIn(scope).filter((row) => wanted.has(row.docId));
+  const metadata = new Map<string, (typeof rows)[number]>();
+  // 当前项目优先于公共库，避免相同内容同时存在于两个桶时展示名随机漂移。
+  for (const owner of scope.slice().reverse()) {
+    for (const row of rows) if (row.projectId === owner) metadata.set(row.docId, row);
+  }
+  const retrievedAt = Date.now();
+  return chunks.map((c) => {
+    const row = metadata.get(c.docId);
+    return {
+      ...c,
+      filename: row?.filename ?? '',
+      sourceProjectId: row?.projectId,
+      sourceVersion: row?.version,
+      retrievedAt,
+      stale: false,
+    };
+  });
 }
 
 /**
@@ -33,19 +51,31 @@ export function attachFilenames(chunks: RetrievedChunk[], projectId: string): Re
  */
 export async function retrieveChunks(query: string, topK: number, projectId: string, docIds?: string[]): Promise<RetrievedChunk[]> {
   if (docIds && docIds.length === 0) return [];
-  const searchQuery = await rewriteQuery(query);
+  const rewrittenQuery = await rewriteQuery(query);
+  // 查询改写本质上是扩召回，不能替换用户原话。模型偶尔会删掉对 BM25 很关键的短词、符号或
+  // 数字（例如 h=8），若只搜改写结果会产生随机漏召回。两路召回取并集，最终仍按原问题精排。
+  const searchQueries = [...new Set([query.trim() || query, rewrittenQuery.trim() || query])];
   const { searchMode, hybridAlpha, minRelevance, filenameScope } = config.retrieval;
   const { enabled, candidateMultiplier } = config.rerank;
-  const candidateLimit = enabled ? Math.max(topK * candidateMultiplier, topK) : topK;
+  // 小语料里 topK*4 往往只有 20 条，答案块可能紧邻高相关块却进不了 rerank 候选池。
+  // 精排开启时至少给 40 条候选，确保跨页/跨分块事实有机会被二次判断。
+  const candidateLimit = enabled ? Math.max(topK * candidateMultiplier, topK, 40) : topK;
 
   // 文件名匹配用用户的原话，不用改写后的 query：改写会把「XX周报」这类专名换掉或丢掉
-  const scoped = filenameScope ? narrowByFilename(query, readScope(projectId), docIds) : { docIds, matches: [] };
+  const filenameProjects = docIds ? explicitSourceScope(projectId) : readScope(projectId);
+  const scoped = filenameScope ? narrowByFilename(query, filenameProjects, docIds) : { docIds, matches: [] };
 
-  const [vector] = await embedder.embed([searchQuery]);
-  const search = (limitedTo: string[] | undefined): Promise<RetrievedChunk[]> =>
-    searchMode === 'hybrid'
-      ? hybridSearch(searchQuery, vector, candidateLimit, hybridAlpha, projectId, limitedTo)
-      : nearVectorSearch(vector, candidateLimit, projectId, limitedTo);
+  const vectors = await embedder.embed(searchQueries);
+  const search = async (limitedTo: string[] | undefined): Promise<RetrievedChunk[]> => {
+    const batches = await Promise.all(
+      searchQueries.map((searchQuery, index) =>
+        searchMode === 'hybrid'
+          ? hybridSearch(searchQuery, vectors[index], candidateLimit, hybridAlpha, projectId, limitedTo)
+          : nearVectorSearch(vectors[index], candidateLimit, projectId, limitedTo),
+      ),
+    );
+    return mergeSearchCandidates(batches.flat());
+  };
 
   let candidates = await search(scoped.docIds);
   // 收窄后一条都没召回：说明文件名虽然对上了，但这份文档里没有能回答该问题的内容。
@@ -62,8 +92,58 @@ export async function retrieveChunks(query: string, topK: number, projectId: str
   const ranked =
     !enabled || candidatesWithRelevance.length === 0
       ? candidatesWithRelevance.slice(0, topK)
-      : await reranker.rerank(searchQuery, candidatesWithRelevance, topK);
+      : await reranker.rerank(query, candidatesWithRelevance, topK);
 
-  const hits = ranked.filter((chunk) => (chunk.retrievalRelevance ?? relevanceOf(chunk)) >= minRelevance);
+  const primary = ranked.filter((chunk) => (chunk.retrievalRelevance ?? relevanceOf(chunk)) >= minRelevance);
+  const hits = expandWithAdjacentChunks(primary, candidatesWithRelevance, topK);
   return attachFilenames(hits, projectId);
+}
+
+/** 合并多路查询召回；同一分块只保留召回相关度更高的那份分数，并按相关度统一排序。 */
+export function mergeSearchCandidates(chunks: RetrievedChunk[]): RetrievedChunk[] {
+  const merged = new Map<string, RetrievedChunk>();
+  for (const chunk of chunks) {
+    const key = `${chunk.docId}#${chunk.chunkIndex}`;
+    const previous = merged.get(key);
+    const relevance = chunk.retrievalRelevance ?? relevanceOf(chunk);
+    const previousRelevance = previous ? previous.retrievalRelevance ?? relevanceOf(previous) : -1;
+    if (!previous || relevance > previousRelevance) merged.set(key, chunk);
+  }
+  return [...merged.values()].sort(
+    (a, b) => (b.retrievalRelevance ?? relevanceOf(b)) - (a.retrievalRelevance ?? relevanceOf(a)),
+  );
+}
+
+/**
+ * 为每个精排命中补一个候选池中最相关的相邻块。很多 PDF 的问题落在说明句、答案落在下一块；
+ * 只返回孤立命中会把答案从上下文窗口边缘切掉。总数仍严格不超过 topK。
+ */
+export function expandWithAdjacentChunks(
+  ranked: RetrievedChunk[],
+  candidates: RetrievedChunk[],
+  topK: number,
+): RetrievedChunk[] {
+  if (ranked.length === 0 || topK <= 0) return [];
+  const byKey = new Map(candidates.map((chunk) => [`${chunk.docId}#${chunk.chunkIndex}`, chunk]));
+  const out: RetrievedChunk[] = [];
+  const seen = new Set<string>();
+  const push = (chunk: RetrievedChunk | undefined) => {
+    if (!chunk || out.length >= topK) return;
+    const key = `${chunk.docId}#${chunk.chunkIndex}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(chunk);
+  };
+  for (const chunk of ranked) {
+    push(chunk);
+    const neighbors = [
+      byKey.get(`${chunk.docId}#${chunk.chunkIndex - 1}`),
+      byKey.get(`${chunk.docId}#${chunk.chunkIndex + 1}`),
+    ]
+      .filter((item): item is RetrievedChunk => Boolean(item))
+      .sort((a, b) => (b.retrievalRelevance ?? relevanceOf(b)) - (a.retrievalRelevance ?? relevanceOf(a)));
+    push(neighbors[0]);
+    if (out.length >= topK) break;
+  }
+  return out;
 }

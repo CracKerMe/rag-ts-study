@@ -17,6 +17,7 @@ import { deleteByDocId, deleteByProject, ensureSchema, listChunksByDocId, listDo
 import { isSupported, parseDocument } from './services/document.js';
 import {
   addMemory,
+  addProjectSource,
   appendMessage,
   createAgentPreset,
   createCustomAction,
@@ -30,6 +31,7 @@ import {
   deleteProject,
   deleteSession,
   getAgentPreset,
+  getDocument,
   getDocumentContent,
   getProject,
   getProposalStats,
@@ -40,22 +42,39 @@ import {
   listAgentPresets,
   listAllMemories,
   listCustomActions,
-  listDocuments,
   listMessages,
   listProjects,
+  listProjectSources,
   listProposals,
   listRejectReasons,
   listSessions,
   maybeRenameSession,
   resolveFilenames,
+  removeProjectSource,
   saveDocumentContent,
   saveProposal,
+  setProjectSourceEnabled,
   updateAgentPreset,
   updateCustomAction,
+  updateDocumentContentChunks,
 } from './services/db.js';
 
 const app = express();
 app.use(express.json({ limit: '8mb' })); // Agent 请求会带上整篇文档的块列表
+
+/** 同一项目的入库/重索引严格按请求到达顺序串行，避免并发替换同名文档时新旧版本互相覆盖。 */
+const ingestTails = new Map<string, Promise<void>>();
+async function enqueueIngest<T>(projectId: string, task: () => Promise<T>): Promise<T> {
+  const previous = ingestTails.get(projectId) ?? Promise.resolve();
+  const run = previous.catch(() => {}).then(task);
+  const tail = run.then(() => undefined, () => undefined);
+  ingestTails.set(projectId, tail);
+  try {
+    return await run;
+  } finally {
+    if (ingestTails.get(projectId) === tail) ingestTails.delete(projectId);
+  }
+}
 
 /** 首页旧 Playground（/ingest、/ask）不接入 Project 概念，统一落在这个固定项目桶下，与 Editor 的各 Project 互相隔离 */
 const COMMON_PROJECT_ID = config.retrieval.commonProjectId;
@@ -177,20 +196,24 @@ app.post('/api/projects/:projectId/upload', upload.single('file'), async (req, r
   try {
     logger.info(`[upload] 收到上传: ${req.file.originalname} (project=${projectId})`);
     const doc = await parseDocument(req.file.path);
-    const ingested = doc.text.trim() ? await ingestText(doc.text, req.file.originalname, projectId) : null;
+    if (!doc.text.trim()) {
+      res.status(422).json({ error: '文档没有可提取文本；扫描版 PDF 请先 OCR 后再上传' });
+      return;
+    }
+    const ingested = await enqueueIngest(projectId, () => ingestText(doc.text, req.file!.originalname, projectId));
     // 内容查重命中时 chunks 是库里已有的分块数，正文照样导入，只是不重复写向量
-    const chunks = ingested?.chunks ?? 0;
+    const chunks = ingested.chunks;
     saveDocumentContent(projectId, { html: doc.html, source: req.file.originalname, format: doc.format, chunks });
     res.json({
       ok: true,
-      docId: ingested?.docId ?? '',
+      docId: ingested.docId,
       filename: req.file.originalname,
       format: doc.format,
       text: doc.text,
       html: doc.html,
       chunks,
-      skipped: ingested?.skipped ?? false,
-      duplicateOf: ingested?.duplicateOf,
+      skipped: ingested.skipped ?? false,
+      duplicateOf: ingested.duplicateOf,
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -224,6 +247,29 @@ app.put('/api/projects/:projectId/document', (req, res) => {
   res.json({ ok: true, document: doc });
 });
 
+app.post('/api/projects/:projectId/document/reindex', async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  if (!text) {
+    res.status(400).json({ error: '正文为空，不能更新知识库索引' });
+    return;
+  }
+  const current = getDocumentContent(projectId);
+  const filename = current?.source?.trim();
+  if (!filename) {
+    res.status(409).json({ error: '当前正文尚未关联来源文件，请先导入文档' });
+    return;
+  }
+  try {
+    const result = await enqueueIngest(projectId, () => ingestText(text, filename, projectId));
+    if (current) updateDocumentContentChunks(projectId, result.chunks);
+    res.json({ ok: true, chunks: result.chunks, docId: result.docId, skipped: result.skipped ?? false });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // 「添加来源 · 本地上传」：上传入库（多格式），不替换编辑器正文
 app.post('/api/projects/:projectId/ingest', upload.single('file'), async (req, res) => {
   const projectId = requireProject(req, res);
@@ -238,7 +284,11 @@ app.post('/api/projects/:projectId/ingest', upload.single('file'), async (req, r
   try {
     logger.info(`[ingest] 收到上传: ${req.file.originalname} (project=${projectId})`);
     const doc = await parseDocument(req.file.path);
-    const result = await ingestText(doc.text, req.file.originalname, projectId);
+    if (!doc.text.trim()) {
+      res.status(422).json({ error: '文档没有可提取文本；扫描版 PDF 请先 OCR 后再上传' });
+      return;
+    }
+    const result = await enqueueIngest(projectId, () => ingestText(doc.text, req.file!.originalname, projectId));
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -256,12 +306,25 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
   try {
     logger.info(`[ingest] 收到上传（旧版 Playground）: ${req.file.originalname}`);
     const doc = await parseDocument(req.file.path);
-    const result = await ingestText(doc.text, req.file.originalname, COMMON_PROJECT_ID);
+    if (!doc.text.trim()) {
+      res.status(422).json({ error: '文档没有可提取文本；扫描版 PDF 请先 OCR 后再上传' });
+      return;
+    }
+    const result = await enqueueIngest(COMMON_PROJECT_ID, () => ingestText(doc.text, req.file!.originalname, COMMON_PROJECT_ID));
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   } finally {
     await rm(req.file.path, { force: true }).catch(() => {});
+  }
+});
+
+app.get('/sources', async (_req, res) => {
+  try {
+    const sources = await listDocs(COMMON_PROJECT_ID);
+    res.json({ ok: true, count: sources.length });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -274,22 +337,79 @@ app.get('/api/projects/:projectId/sources', async (req, res) => {
   const projectId = requireProject(req, res);
   if (!projectId) return;
   try {
-    const docs = await listDocs(projectId);
-    const meta = new Map(listDocuments(projectId).map((d) => [d.docId, d]));
-    const enriched = docs.map((doc) => {
-      const row = meta.get(doc.docId);
-      return {
+    const refs = listProjectSources(projectId);
+    const owners = [...new Set(refs.map((ref) => ref.sourceProjectId))];
+    const summaries = new Map<string, Awaited<ReturnType<typeof listDocs>>[number]>();
+    for (const owner of owners) {
+      for (const doc of await listDocs(owner)) summaries.set(`${owner}:${doc.docId}`, doc);
+    }
+    const enriched = refs.flatMap((ref) => {
+      const doc = summaries.get(`${ref.sourceProjectId}:${ref.docId}`);
+      const row = getDocument(ref.sourceProjectId, ref.docId);
+      if (!doc || !row) {
+        removeProjectSource(projectId, ref.docId);
+        return [];
+      }
+      return [{
         ...doc,
-        // 关联不到映射行（例如手工往向量库塞过数据）时不编造文件名，前端按 docId 兜底展示
-        filename: row?.filename ?? '',
-        version: row?.version ?? 1,
-        updatedAt: row ? new Date(row.updatedAt).toISOString() : doc.createdAt,
-      };
+        filename: row.filename,
+        version: row.version,
+        updatedAt: new Date(row.updatedAt).toISOString(),
+        sourceProjectId: ref.sourceProjectId,
+        enabled: ref.enabled,
+      }];
     });
     res.json({ ok: true, sources: enriched });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// 将公共库/本项目检索到的候选正式挂到当前项目。挂载是业务关系，不复制向量。
+app.post('/api/projects/:projectId/sources/attach', async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const docIds = Array.isArray(req.body?.docIds)
+    ? [...new Set<string>((req.body.docIds as unknown[]).map((value: unknown) => String(value).trim()).filter(Boolean))].slice(0, 100)
+    : [];
+  if (docIds.length === 0) {
+    res.status(400).json({ error: '缺少 docIds 字段' });
+    return;
+  }
+  try {
+    const attached: string[] = [];
+    for (const docId of docIds) {
+      const owner = getDocument(projectId, docId)
+        ? projectId
+        : getDocument(COMMON_PROJECT_ID, docId)
+          ? COMMON_PROJECT_ID
+          : null;
+      if (!owner) continue;
+      addProjectSource(projectId, docId, owner);
+      attached.push(docId);
+    }
+    if (attached.length === 0) {
+      res.status(404).json({ error: '指定来源不存在或不在可挂载范围内' });
+      return;
+    }
+    res.json({ ok: true, attached });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.patch('/api/projects/:projectId/sources/:docId', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  if (typeof req.body?.enabled !== 'boolean') {
+    res.status(400).json({ error: 'enabled 必须是布尔值' });
+    return;
+  }
+  if (!setProjectSourceEnabled(projectId, decodeURIComponent(req.params.docId), req.body.enabled)) {
+    res.status(404).json({ error: '来源未添加到当前项目' });
+    return;
+  }
+  res.json({ ok: true });
 });
 
 // 「检索来源」面板：预览某个来源的全部分块（按标题分组展示，不做无损拼接）
@@ -340,9 +460,19 @@ app.delete('/api/projects/:projectId/sources/:docId', async (req, res) => {
     return;
   }
   try {
-    logger.info(`[sources] 删除来源: docId=${docId} (project=${projectId})`);
-    await deleteByDocId(docId, projectId);
-    deleteDocument(docId, projectId);
+    const ref = listProjectSources(projectId).find((item) => item.docId === docId);
+    if (!ref) {
+      res.status(404).json({ error: '来源不存在' });
+      return;
+    }
+    if (ref.sourceProjectId === projectId) {
+      logger.info(`[sources] 删除项目自有来源: docId=${docId} (project=${projectId})`);
+      await deleteByDocId(docId, projectId);
+      deleteDocument(docId, projectId);
+    } else {
+      logger.info(`[sources] 解除共享来源挂载: docId=${docId} (project=${projectId})`);
+      removeProjectSource(projectId, docId);
+    }
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -581,6 +711,7 @@ function setupSSE(res: express.Response): (payload: unknown) => void {
 // 流式问答（SSE）：旧 Playground 首页专用，不接入 Project，检索公共库桶（COMMON_PROJECT_ID）
 app.post('/ask', async (req, res) => {
   const question = String(req.body?.question ?? '').trim();
+  const history = normalizeHistory(req.body?.history);
   if (!question) {
     res.status(400).json({ error: '缺少 question 字段' });
     return;
@@ -594,7 +725,13 @@ app.post('/ask', async (req, res) => {
 
   const send = setupSSE(res);
   try {
-    const { sources } = await answerQuestion(question, COMMON_PROJECT_ID, (token) => send({ type: 'delta', content: token }), controller.signal);
+    const { sources } = await answerQuestion(
+      question,
+      COMMON_PROJECT_ID,
+      (token) => send({ type: 'delta', content: token }),
+      controller.signal,
+      history,
+    );
     send({ type: 'sources', sources });
     send({ type: 'done' });
   } catch (err) {
@@ -659,7 +796,15 @@ app.post('/api/projects/:projectId/improve', async (req, res) => {
 
   const send = setupSSE(res);
   try {
-    const { sources } = await improveText(text, action, projectId, (token) => send({ type: 'delta', content: token }), controller.signal);
+    const enabledSources = listProjectSources(projectId).filter((source) => source.enabled).map((source) => source.docId);
+    const { sources } = await improveText(
+      text,
+      action,
+      projectId,
+      (token) => send({ type: 'delta', content: token }),
+      controller.signal,
+      enabledSources,
+    );
     send({ type: 'sources', sources });
     send({ type: 'done' });
   } catch (err) {
@@ -686,17 +831,6 @@ function normalizeBlocks(raw: unknown): DocBlock[] {
     });
   }
   return blocks;
-}
-
-/** 「检索来源」面板传来的启用列表：undefined 表示不过滤，非法值一律按未传处理 */
-function normalizeEnabledSources(raw: unknown): string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const seen = new Set<string>();
-  for (const item of raw.slice(0, 200)) {
-    const s = String(item ?? '').trim();
-    if (s) seen.add(s);
-  }
-  return [...seen];
 }
 
 function normalizeHistory(raw: unknown): AgentTurn[] {
@@ -739,7 +873,8 @@ app.post('/api/projects/:projectId/agent', async (req, res) => {
           }
         : null,
     history: normalizeHistory(req.body?.history),
-    enabledSources: normalizeEnabledSources(req.body?.enabledSources),
+    // 来源选择以服务端持久化状态为准，不能因侧栏卸载、旧客户端漏传字段而退回全库。
+    enabledSources: listProjectSources(projectId).filter((source) => source.enabled).map((source) => source.docId),
     presetId: typeof req.body?.presetId === 'string' && req.body.presetId.trim() ? req.body.presetId.trim() : undefined,
     sandbox: req.body?.sandbox === true,
   };
@@ -779,7 +914,7 @@ app.post('/api/projects/:projectId/agent', async (req, res) => {
     );
     if (result.answer.trim() || edits.length > 0) {
       const summary = result.answer.trim() || `提出了 ${edits.length} 处修改建议。`;
-      appendMessage(session.id, 'assistant', summary, turnId);
+      appendMessage(session.id, 'assistant', summary, turnId, result.sources);
     }
   } catch (err) {
     if (!controller.signal.aborted) {

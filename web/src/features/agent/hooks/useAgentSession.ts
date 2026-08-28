@@ -348,7 +348,7 @@ export function useAgentSession() {
    * 在本次会话结束时就已经不可复现（文档本身也没有持久化），恢复成纯文本回答已经
    * 足以让用户接上上次的话题。
    */
-  const restore = useCallback((rows: Array<{ role: 'user' | 'assistant'; content: string; turnId: string | null }>) => {
+  const restore = useCallback((rows: Array<{ role: 'user' | 'assistant'; content: string; turnId: string | null; sources?: SourceChunk[] }>) => {
     const nextMessages: ChatMessage[] = [];
     const nextTurns: Record<string, TurnData> = {};
     const nextHistory: Array<{ role: 'user' | 'assistant'; content: string }> = [];
@@ -358,7 +358,7 @@ export function useAgentSession() {
         nextMessages.push({ id: mid, role: 'user', text: row.content });
       } else {
         const turnId = row.turnId ?? `restored-${mid}`;
-        nextTurns[turnId] = { ...newTurn(turnId), statusKind: 'done', statusText: '完成', answer: row.content, traceOpen: false };
+        nextTurns[turnId] = { ...newTurn(turnId), statusKind: 'done', statusText: '完成', answer: row.content, sources: row.sources ?? [], traceOpen: false };
         nextMessages.push({ id: mid, role: 'turn', turnId });
       }
       nextHistory.push({ role: row.role, content: row.content });
