@@ -19,11 +19,17 @@ export function SourcePreviewModal({
   source,
   projectId,
   onClose,
+  fetchChunks,
 }: {
   /** 预览目标：docId 用来取分块，filename 只用来显示标题 */
   source: { docId: string; filename: string } | null;
   projectId: string;
   onClose: () => void;
+  /**
+   * 自定义取数。Playground 的公共库桶没有项目路由（requireProject 会判 404），
+   * 需要走 /sources/:docId/chunks，故把取数做成可注入；缺省仍是项目版。
+   */
+  fetchChunks?: (docId: string) => Promise<PreviewChunk[]>;
 }) {
   const [chunks, setChunks] = useState<PreviewChunk[] | null>(null);
   const requestId = useRef(0);
@@ -36,7 +42,7 @@ export function SourcePreviewModal({
     const myId = ++requestId.current;
     void (async () => {
       try {
-        const chunks = await fetchSourceChunks(projectId, source.docId);
+        const chunks = await (fetchChunks ? fetchChunks(source.docId) : fetchSourceChunks(projectId, source.docId));
         if (requestId.current !== myId) return;
         setChunks(chunks);
       } catch (err) {

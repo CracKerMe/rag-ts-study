@@ -13,6 +13,10 @@
     {
       "docId": "c0c3a3a98f244d73e135b31745db80ec1cb705786b6c80cf6142ad667fea5d10",
       "filename": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf"
+    },
+    {
+      "docId": "c8ae359abed5bc758032c57e8c64e0068a0598282df31597d432393d8cce7b94",
+      "filename": "技术研发部2026年上半年工作总结0805_v1.docx"
     }
   ],
   "cases": [
@@ -74,7 +78,8 @@
         "chunkIndex": 1,
         "snippet": "本项目拟针对国家部委的相关要求，完成两个阶段的工作建设，一是服务于部委内部研究中心的科研工作，主要建设相关内部研究所需语"
       },
-      "note": "一、总体情况"
+      "note": "一、总体情况 同时作为「意图判断不过度触发」的反向用例：query 点名了文档、范围会收窄到一份，但问的是具体事实，不该切到按目录取正文。",
+      "expectStrategy": "search"
     },
     {
       "id": "20260810 T项目周报.docx#2",
@@ -135,6 +140,85 @@
         "snippet": "第八条 综合管理部应建立明细台账，及时登记礼券购物 卡 (券)礼品的接受、处理及保管等情况，并在每年末进行实 物盘点，确"
       },
       "note": "第四章 台账与报告管理"
+    },
+    {
+      "id": "global#paper-conclusions",
+      "query": "《2608.09867v1.pdf》里有哪些关键结论?",
+      "category": "全局概览",
+      "goldAll": [
+        {
+          "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
+          "filename": "2608.09867v1.pdf",
+          "chunkIndex": 1,
+          "snippet": "Leading large language model providers now conceal their models"
+        },
+        {
+          "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
+          "filename": "2608.09867v1.pdf",
+          "chunkIndex": 100,
+          "snippet": "introduces critical challenges for the future of AI transparency"
+        },
+        {
+          "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
+          "filename": "2608.09867v1.pdf",
+          "chunkIndex": 102,
+          "snippet": "security is only as strong as its weakest link"
+        }
+      ],
+      "expectStrategy": "outline",
+      "note": "回归用例：这条问题曾经召回 5 条全是附录数值表格与参考文献，模型只能答「根据现有资料无法回答」。这份 PDF 入库后 760 块里 631 块是附录、24 块是参考文献，正文仅 102 块，靠 topK 语义召回必然被附录淹没。要求摘要与结论章节同时进上下文。"
+    },
+    {
+      "id": "global#zhoubao-overview",
+      "query": "20260810 T项目周报讲了什么？",
+      "category": "全局概览",
+      "goldAll": [
+        {
+          "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
+          "filename": "20260810 T项目周报.docx",
+          "chunkIndex": 1,
+          "snippet": "本项目拟针对国家部委的相关要求，完成两个阶段的工作建设"
+        },
+        {
+          "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
+          "filename": "20260810 T项目周报.docx",
+          "chunkIndex": 16,
+          "snippet": "主题词分类清单已和杨处对齐初版，已提交后台"
+        }
+      ],
+      "expectStrategy": "outline",
+      "note": "中文 docx 的整体性问法：总体情况与本周进展分处文档首尾，任何一条 topK 都不可能同时覆盖。"
+    },
+    {
+      "id": "global#zongjie-summary",
+      "query": "总结一下技术研发部2026年上半年工作总结的主要内容",
+      "category": "全局概览",
+      "goldAll": [
+        {
+          "docId": "c8ae359abed5bc758032c57e8c64e0068a0598282df31597d432393d8cce7b94",
+          "filename": "技术研发部2026年上半年工作总结0805_v1.docx",
+          "chunkIndex": 1,
+          "snippet": "部门从按前端、后端、算法、测试、运维等职能维度分组"
+        },
+        {
+          "docId": "c8ae359abed5bc758032c57e8c64e0068a0598282df31597d432393d8cce7b94",
+          "filename": "技术研发部2026年上半年工作总结0805_v1.docx",
+          "chunkIndex": 24,
+          "snippet": "上半年共完成数据处理任务161项，覆盖16个项目组"
+        }
+      ],
+      "expectStrategy": "outline",
+      "note": "「总结一下…」句式，用来覆盖与「讲了什么」「关键结论」不同的措辞。"
+    },
+    {
+      "id": "global#library-wide-stays-search",
+      "query": "知识库里都有些什么内容？",
+      "category": "全局概览",
+      "expectedKeywords": [
+        "语料"
+      ],
+      "expectStrategy": "search",
+      "note": "反向用例：问法是整体性的，但没有指向具体文档，检索范围是整个库。此时不该切到按目录取正文——那是「读整个库」，会把无关文档灌进上下文。"
     }
   ]
 }

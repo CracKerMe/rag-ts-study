@@ -65,6 +65,20 @@ export interface Config {
      * 恰好写了同样的字才碰巧命中。
      */
     filenameScope: boolean;
+    /**
+     * 附录类章节（Appendix / 附录 / 补充材料）分块的相关度权重。附录常占据一份文档的绝大
+     * 多数分块（本项目实测：某论文 760 块里 631 块是附录），不降权会按比例挤占 topK。
+     */
+    appendixWeight: number;
+    /** 参考文献、致谢这类结构性非内容章节的相关度权重；1 = 不降权 */
+    boilerplateWeight: number;
+    /**
+     * 「整篇文档讲了什么 / 有哪些关键结论」这类全局性问题，改为按目录取正文时的字符预算。
+     * 超出预算按章节优先级降级（摘要/引言/结论 > 其余正文 > 附录）。
+     */
+    globalContextMaxChars: number;
+    /** 关闭后全局性问题退回普通 topK 检索（行为与本功能上线前一致） */
+    globalContextEnabled: boolean;
   };
   agent: {
     /** Agent 单轮最多的「推理 + 工具」往返步数，防止死循环 */
@@ -183,6 +197,10 @@ export function loadConfig(): Config {
       commonProjectId: optional('COMMON_PROJECT_ID', optional('LEGACY_PROJECT_ID', 'common')),
       commonFallback: optionalBool('COMMON_PROJECT_FALLBACK', optionalBool('LEGACY_PROJECT_FALLBACK', true)),
       filenameScope: optionalBool('FILENAME_SCOPE', true),
+      appendixWeight: optionalFloat('SECTION_APPENDIX_WEIGHT', 0.6),
+      boilerplateWeight: optionalFloat('SECTION_BOILERPLATE_WEIGHT', 0.15),
+      globalContextMaxChars: optionalInt('GLOBAL_CONTEXT_MAX_CHARS', 40_000),
+      globalContextEnabled: optionalBool('GLOBAL_CONTEXT_ENABLED', true),
     },
     agent: {
       maxSteps: optionalInt('AGENT_MAX_STEPS', 8),
@@ -211,6 +229,7 @@ export function loadConfig(): Config {
   positive('EMBED_BATCH_SIZE', cfg.retrieval.embedBatchSize);
   positive('TOP_K', cfg.retrieval.topK);
   positive('RETRIEVAL_TIMEOUT_MS', cfg.retrieval.timeoutMs);
+  positive('GLOBAL_CONTEXT_MAX_CHARS', cfg.retrieval.globalContextMaxChars);
   positive('RERANK_CANDIDATE_MULTIPLIER', cfg.rerank.candidateMultiplier);
   positive('AGENT_MAX_STEPS', cfg.agent.maxSteps);
   positive('AGENT_MAX_BLOCKS', cfg.agent.maxBlocks);
@@ -223,6 +242,10 @@ export function loadConfig(): Config {
   if (cfg.retrieval.hybridAlpha < 0 || cfg.retrieval.hybridAlpha > 1) invalid.push('HYBRID_ALPHA 必须在 0~1 之间');
   if (cfg.retrieval.bm25ZeroHitPenalty < 0 || cfg.retrieval.bm25ZeroHitPenalty > 1) invalid.push('HYBRID_BM25_ZERO_HIT_PENALTY 必须在 0~1 之间');
   if (cfg.retrieval.minRelevance < 0 || cfg.retrieval.minRelevance > 1) invalid.push('MIN_RELEVANCE 必须在 0~1 之间');
+  if (cfg.retrieval.appendixWeight < 0 || cfg.retrieval.appendixWeight > 1) invalid.push('SECTION_APPENDIX_WEIGHT 必须在 0~1 之间');
+  if (cfg.retrieval.boilerplateWeight < 0 || cfg.retrieval.boilerplateWeight > 1) {
+    invalid.push('SECTION_BOILERPLATE_WEIGHT 必须在 0~1 之间');
+  }
 
   if (missing.length > 0) {
     throw new Error(

@@ -7,7 +7,7 @@ import { attachFilenames, mergeSearchCandidates, retrieveChunks } from './servic
 import { matchDocumentsByFilename } from './services/filenameScope.js';
 import { explicitSourceScope, hybridSearch, listChunksByDocId, nearVectorSearch } from './services/weaviate.js';
 import { listDocumentsIn } from './services/db.js';
-import type { RetrievedChunk } from './types.js';
+import type { RetrievedChunk, RetrieveTrace, SearchMode } from './types.js';
 
 /**
  * 喂给 LLM / 展示给用户的来源名：优先用业务侧关联出来的原始文件名，关联不到（文档已删除
@@ -88,6 +88,18 @@ export async function improveText(
   return { improved, sources };
 }
 
+/** 单次问答可覆盖的检索参数；全部缺省时行为与读配置完全一致 */
+export interface AnswerOptions {
+  /** 覆盖 TOP_K */
+  topK?: number;
+  /** 限定检索范围到这些文档；空数组表示用户关闭了全部来源，直接不召回 */
+  docIds?: string[];
+  /** 覆盖 SEARCH_MODE */
+  searchMode?: SearchMode;
+  /** 采集本次召回的过程快照 */
+  onTrace?: (trace: RetrieveTrace) => void;
+}
+
 /**
  * 召回问答链路：Query 向量化 -> 向量库 Top-K 检索（向量 或 向量+BM25 混合）-> 组装 Prompt -> LLM 流式回答。
  */
@@ -97,9 +109,15 @@ export async function answerQuestion(
   onToken?: (token: string) => void,
   signal?: AbortSignal,
   history: Array<Pick<ChatMessage, 'role' | 'content'>> = [],
+  options?: AnswerOptions,
 ): Promise<RagAnswer> {
-  const { topK } = config.retrieval;
-  const sources = await retrieveChunks(question, topK, projectId);
+  const topK = options?.topK ?? config.retrieval.topK;
+  const sources = await retrieveChunks(question, topK, projectId, options?.docIds, signal, {
+    searchMode: options?.searchMode,
+    onTrace: options?.onTrace,
+    // 只有问答链路允许切到「按目录取正文」：用户问的是问题，不是在编辑一段正文
+    allowOutline: true,
+  });
 
   const context = sources
     .map((c, i) => `<source id="${i + 1}" name=${JSON.stringify(displayName(c))} chunk="${c.chunkIndex}">\n${c.text}\n</source>`)

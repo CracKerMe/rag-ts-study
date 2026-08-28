@@ -1,3 +1,5 @@
+import type { RetrieveStrategy } from '../types.js';
+
 /**
  * 标准答案所在的分块（gold chunk）。评测用例的 ground truth 不是人工写的关键词，
  * 而是「这个问题应该召回哪一块已入库内容」——所以它天然绑定目标项目的真实语料。
@@ -20,6 +22,20 @@ export interface EvalCase {
   category?: string;
   /** 首选判定依据：命中该分块即算召回正确 */
   gold?: GoldChunk;
+  /**
+   * 全局性问题（「整篇讲了什么」「有哪些关键结论」）的判定依据：这些分块必须**全部**
+   * 出现在召回结果里，不看名次只看覆盖。
+   *
+   * 这类问题不能沿用 gold 那套「第一个命中的名次」：正确答案本来就散落在多个章节，
+   * 而「按目录取正文」策略是按原文顺序返回的，名次只反映章节在文中的位置、与召回质量无关。
+   * 拿它算 MRR 只会得到一个看着很差、其实没有含义的数字。
+   */
+  goldAll?: GoldChunk[];
+  /**
+   * 断言本轮应当走哪条检索策略。用来守住两个方向的回归：全局性问题没能切到按目录取正文，
+   * 以及普通问题被误判成全局、把整篇文档灌进上下文。
+   */
+  expectStrategy?: RetrieveStrategy;
   /** 兜底判定依据（手写用例常用）：某个分块正文需同时包含全部关键词 */
   expectedKeywords?: string[];
   note?: string;
@@ -46,7 +62,13 @@ export interface EvalCaseResult {
   rank: number | null;
   hit: boolean;
   /** 判定所依据的方式，便于排查用例本身是否失效 */
-  matchedBy: 'gold' | 'keywords' | null;
+  matchedBy: 'gold' | 'keywords' | 'coverage' | null;
+  /** goldAll 用例的覆盖情况：要求的分块召回了几块 */
+  coverage?: { covered: number; total: number };
+  /** 本轮实际走的检索策略（取自 trace） */
+  strategy?: RetrieveStrategy | null;
+  /** 声明了 expectStrategy 时，实际策略是否与预期一致 */
+  strategyOk?: boolean;
   /** 期望召回的文档（gold 用例才有），展示成「文件名」，取不到时退回 docId 前缀 */
   goldSource: string | null;
   topSource: string | null;
@@ -55,7 +77,10 @@ export interface EvalCaseResult {
 export interface CategoryMetrics {
   total: number;
   hitRate: number;
+  /** MRR 只在「按名次判定」的用例上计算；覆盖类用例没有有意义的名次，不参与 */
   mrr: number;
+  /** 参与 MRR 计算的用例数；为 0 时 mrr 无意义 */
+  ranked: number;
 }
 
 export interface EvalReport {

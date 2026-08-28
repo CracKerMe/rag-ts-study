@@ -155,6 +155,27 @@ export interface ProposalHistoryItem {
 }
 
 /** 与 src/services/weaviate.ts DocSummary（+ sqlite 里的文件名与版本号）保持一致 */
+/** 检索模式：纯向量 或 向量+BM25 混合（与 src/types.ts 的 SearchMode 保持一致） */
+export type SearchMode = 'vector' | 'hybrid';
+
+/** 与 src/types.ts 的 RetrieveTrace 保持一致：单次召回的过程快照 */
+export interface RetrieveTrace {
+  rewrittenQuery: string;
+  searchMode: SearchMode;
+  topK: number;
+  candidates: number;
+  reranked: boolean;
+  filenameMatched: number;
+  dropped: number;
+  hits: number;
+  retrieveMs: number;
+  /** search = 常规 topK 检索；outline = 全局性问题按目录取正文 */
+  strategy?: RetrieveStrategy;
+}
+
+/** 与 src/types.ts 的 RetrieveStrategy 保持一致 */
+export type RetrieveStrategy = 'search' | 'outline';
+
 export interface SourceDoc {
   docId: string;
   /** 原始文件名，后端关联查询后给出 */

@@ -153,3 +153,39 @@ export function narrowByFilename(
   );
   return { docIds: scoped, matches };
 }
+
+/** 剥掉文件名后残留的空壳标点：《》「」引号括号本来是包着文件名的，留着只会干扰分词 */
+const EMPTY_WRAPPERS = /[《》〈〉「」『』“”"'（）()\[\]【】]/g;
+
+/** 剩下的内容还够不够检索：至少要有两个有信息量的字符，否则等于把 query 删空了 */
+function hasSearchableContent(text: string): boolean {
+  const informative = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}a-zA-Z0-9]/gu);
+  return (informative?.length ?? 0) >= 2;
+}
+
+/**
+ * 把已经用于收窄检索范围的文件名片段从 query 里剔掉。
+ *
+ * 文件名一旦命中就已经完成了它的使命——检索范围被限定到那几份文档了。此时若还把它留在
+ * 检索式里，就是纯噪声：像「2608.09867v1」这种编号会主导 embedding，让 query 向量偏向
+ * 「数字密集」的分块（附录里的数值表格、带年份与页码的参考文献），真正回答问题的正文
+ * 反而排不进 topK；BM25 那一路同样会被这些数字带偏。
+ *
+ * 剥完若没剩下可检索的内容（用户就只打了个文件名），退回原 query——那种问法本来就只能靠
+ * 文件名定位，没有别的语义可用。
+ */
+export function stripFilenameMentions(query: string, matches: FilenameMatch[]): string {
+  if (matches.length === 0) return query;
+
+  let out = query;
+  for (const { matched } of matches) {
+    // matched 取自小写化后的 query，原串大小写可能不同，按位置逐个剔除而不是直接 replace
+    for (;;) {
+      const at = out.toLowerCase().indexOf(matched);
+      if (at < 0) break;
+      out = `${out.slice(0, at)} ${out.slice(at + matched.length)}`;
+    }
+  }
+  const stripped = out.replace(EXTENSION_IN_TEXT, ' ').replace(EMPTY_WRAPPERS, ' ').replace(/\s+/g, ' ').trim();
+  return hasSearchableContent(stripped) ? stripped : query;
+}

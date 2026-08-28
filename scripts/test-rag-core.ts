@@ -12,7 +12,11 @@ process.env.LLM_MODEL ||= 'test-llm';
 process.env.COMMON_PROJECT_FALLBACK = 'false';
 
 const { chunkMarkdown } = await import('../src/chunker.js');
-const { expandWithAdjacentChunks, mergeSearchCandidates } = await import('../src/services/retrieve.js');
+const { expandWithAdjacentChunks, mergeSearchCandidates, relevanceFloor } = await import('../src/services/retrieve.js');
+const { stripFilenameMentions } = await import('../src/services/filenameScope.js');
+const { sectionKindOf, sectionWeightOf } = await import('../src/services/sections.js');
+const { selectWithinBudget } = await import('../src/services/globalContext.js');
+const { judgeCase } = await import('../src/eval/metrics.js');
 const { explicitSourceScope, readScope } = await import('../src/services/weaviate.js');
 const {
   addProjectSource,
@@ -132,5 +136,130 @@ assert.deepEqual(listDocumentSnapshots('project-a'), [], '删除项目时同步�
 assert.deepEqual(getCompletionStats('project-a', 0), { shown: 0, accepted: 0, dismissed: 0, acceptanceRate: 0 }, '删除项目时同步清理续写埋点');
 assert.equal(getStyleGuide('project-a'), '', '删除项目时同步清理写作风格');
 assert.deepEqual(listGlossaryTerms('project-a'), [], '删除项目时同步清理术语表');
+
+// ---- 文件名片段剔除：命中文件名只用于收窄范围，不该继续污染检索式 ----
+const arxivMatch = [{ docId: 'd1', filename: '2608.09867v1.pdf', matched: '2608.09867v1' }];
+assert.equal(
+  stripFilenameMentions('《2608.09867v1.pdf》里有哪些关键结论?', arxivMatch),
+  '里有哪些关键结论?',
+  '文件名、后缀与包裹它的书名号一并剔除',
+);
+assert.equal(
+  stripFilenameMentions('arXiv:2608.09867v1 关键结论', arxivMatch),
+  'arXiv: 关键结论',
+  '改写后被补成 arXiv 形式的编号同样剔除',
+);
+assert.equal(
+  stripFilenameMentions('2608.09867v1.pdf', arxivMatch),
+  '2608.09867v1.pdf',
+  'query 只有文件名时无从剥起，退回原文',
+);
+assert.equal(stripFilenameMentions('这篇论文的结论', []), '这篇论文的结论', '没有文件名命中就原样返回');
+
+// ---- 相关度阈值按检索模式换算 ----
+const pool = [{ text: '', docId: 'd', filename: '', chunkIndex: 0, metadata: '', score: 0.02 }];
+assert.equal(relevanceFloor('vector', 0.05, pool), 0.05, 'vector 模式用绝对阈值');
+assert.equal(
+  relevanceFloor('hybrid', 0.05, pool),
+  0.001,
+  'hybrid 模式的融合分只有相对意义，阈值按最佳候选折算，避免整批误杀',
+);
+assert.equal(relevanceFloor('hybrid', 0.05, []), 0, '没有候选时不至于抛错');
+
+// ---- 章节属性识别：附录/参考文献不该按分块数比例挤占 topK ----
+const chunkWith = (headingPath: string[], text = 'x') => ({
+  text,
+  docId: 'd',
+  filename: '',
+  chunkIndex: 0,
+  metadata: JSON.stringify({ heading: headingPath.at(-1) ?? '', headingPath }),
+});
+assert.equal(sectionKindOf(chunkWith(['6 Conclusion'])), 'content', '带编号的正文章节');
+assert.equal(sectionKindOf(chunkWith(['五、语料加工和清洗'])), 'content', '中文公文编号的正文章节');
+assert.equal(sectionKindOf(chunkWith(['References'])), 'boilerplate', '参考文献属结构性非内容');
+assert.equal(sectionKindOf(chunkWith(['参考文献'])), 'boilerplate', '中文参考文献同样识别');
+assert.equal(sectionKindOf(chunkWith(['Appendix'])), 'appendix', '附录单独一档');
+assert.equal(
+  sectionKindOf(chunkWith(['Appendix', 'A.1 威胁模型'])),
+  'appendix',
+  '属性由最外层章节决定，子标题本身看不出来',
+);
+assert.equal(sectionKindOf(chunkWith([])), 'content', '没有标题信息时按正文处理，不误伤');
+assert.equal(sectionKindOf({ metadata: '不是 JSON' }), 'content', 'metadata 损坏时按正文处理');
+assert.ok(
+  sectionWeightOf(chunkWith(['1 Introduction'])) > sectionWeightOf(chunkWith(['Appendix'])) &&
+    sectionWeightOf(chunkWith(['Appendix'])) > sectionWeightOf(chunkWith(['References'])),
+  '权重次序：正文 > 附录 > 参考文献',
+);
+
+// ---- 全局上下文：预算内按章节优先级挑，最终仍按原文顺序返回 ----
+const doc = [
+  { ...chunkWith(['Abstract'], 'a'.repeat(10)), chunkIndex: 0 },
+  { ...chunkWith(['2 方法'], 'b'.repeat(10)), chunkIndex: 1 },
+  { ...chunkWith(['References'], 'c'.repeat(10)), chunkIndex: 2 },
+  { ...chunkWith(['9 结论'], 'd'.repeat(10)), chunkIndex: 3 },
+];
+assert.deepEqual(
+  selectWithinBudget(doc, 20).map((c) => c.chunkIndex),
+  [0, 3],
+  '预算只够两块时，摘要与结论优先于正文中段和参考文献',
+);
+assert.deepEqual(
+  selectWithinBudget(doc, 40).map((c) => c.chunkIndex),
+  [0, 1, 2, 3],
+  '预算充足时全收，且按 chunkIndex 还原阅读顺序',
+);
+assert.deepEqual(selectWithinBudget(doc, 5), [], '预算装不下任何一块时返回空，由调用方退回普通检索');
+
+// ---- 评测判定：全局性问题按「覆盖」判，普通问题按「名次」判 ----
+const evalChunk = (chunkIndex: number, text: string) => ({
+  text,
+  docId: 'doc-1',
+  filename: 'a.pdf',
+  chunkIndex,
+  metadata: '',
+});
+const globalCase = {
+  id: 'g1',
+  query: '这篇论文有哪些关键结论？',
+  goldAll: [
+    { docId: 'doc-1', chunkIndex: 1 },
+    { docId: 'doc-1', chunkIndex: 9 },
+  ],
+  expectStrategy: 'outline' as const,
+};
+const outlineTrace = {
+  rewrittenQuery: '',
+  searchMode: 'hybrid' as const,
+  topK: 5,
+  candidates: 3,
+  reranked: false,
+  filenameMatched: 1,
+  dropped: 0,
+  hits: 3,
+  retrieveMs: 1,
+  strategy: 'outline' as const,
+};
+const covered = judgeCase(globalCase, [evalChunk(1, 'a'), evalChunk(5, 'b'), evalChunk(9, 'c')], outlineTrace);
+assert.equal(covered.hit, true, '要求的分块全部召回即算命中');
+assert.equal(covered.rank, null, '覆盖型用例不产生名次');
+assert.deepEqual(covered.coverage, { covered: 2, total: 2 }, '覆盖数如实记录');
+
+const partial = judgeCase(globalCase, [evalChunk(1, 'a'), evalChunk(5, 'b')], outlineTrace);
+assert.equal(partial.hit, false, '少召回一块就算未命中');
+assert.deepEqual(partial.coverage, { covered: 1, total: 2 }, '部分覆盖也要记下来，便于看差多少');
+
+const wrongStrategy = judgeCase(globalCase, [evalChunk(1, 'a'), evalChunk(9, 'c')], {
+  ...outlineTrace,
+  strategy: 'search',
+});
+assert.equal(wrongStrategy.hit, false, '内容碰巧都召回了，但检索策略与预期不符，仍算未命中');
+assert.equal(wrongStrategy.strategyOk, false, '策略不符要单独标出来，便于区分是策略问题还是召回问题');
+
+const rankedCase = { id: 'r1', query: '负责人是谁？', gold: { docId: 'doc-1', chunkIndex: 5 } };
+const rankedResult = judgeCase(rankedCase, [evalChunk(1, 'a'), evalChunk(5, 'b')]);
+assert.equal(rankedResult.rank, 2, '名次型用例仍按 Top-K 里第一个命中的位置计名次');
+assert.equal(rankedResult.coverage, undefined, '名次型用例不产生覆盖率');
+assert.equal(rankedResult.strategyOk, undefined, '没声明 expectStrategy 就不做策略断言');
 
 console.log('RAG 核心状态测试全部通过 ✓');

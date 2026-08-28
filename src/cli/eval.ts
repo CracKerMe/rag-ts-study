@@ -7,6 +7,7 @@ import { datasetPathFor, loadDataset, saveDataset } from '../eval/dataset.js';
 import { applyDriftFix, checkGoldLiveness, type LivenessReport } from '../eval/liveness.js';
 import { buildReport, judgeCase } from '../eval/metrics.js';
 import type { EvalCaseResult, EvalReport } from '../eval/types.js';
+import type { RetrieveTrace } from '../types.js';
 import { retrieveChunks } from '../services/retrieve.js';
 import { waitForReady } from '../services/weaviate.js';
 
@@ -40,20 +41,36 @@ function printReport(report: EvalReport): void {
   );
 
   for (const r of report.results) {
-    console.log(`  ${r.hit ? `✅ #${r.rank}` : '❌ 未命中'}  [${r.category}] ${r.query}`);
+    // 覆盖型用例没有名次，标注「覆盖 n/m」；名次型仍显示 #名次
+    const mark = r.hit ? `✅ ${r.coverage ? `覆盖 ${r.coverage.covered}/${r.coverage.total}` : `#${r.rank}`}` : '❌ 未命中';
+    const strategy = r.strategyOk === undefined ? '' : ` ｜策略 ${r.strategy ?? '（无）'}${r.strategyOk ? '' : ' ⚠️'}`;
+    console.log(`  ${mark}  [${r.category}] ${r.query}${strategy}`);
     if (!r.hit) {
-      console.log(`        期望来源: ${r.goldSource ?? '（按关键词判定）'}｜实际 Top1: ${r.topSource ?? '（无结果）'}`);
+      if (r.strategyOk === false) {
+        console.log(`        检索策略与预期不符：实际 ${r.strategy ?? '（无）'}`);
+      }
+      if (r.coverage && r.coverage.covered < r.coverage.total) {
+        console.log(`        只覆盖到 ${r.coverage.covered}/${r.coverage.total} 块期望内容｜来源: ${r.goldSource}`);
+      } else if (!r.coverage) {
+        console.log(`        期望来源: ${r.goldSource ?? '（按关键词判定）'}｜实际 Top1: ${r.topSource ?? '（无结果）'}`);
+      }
     }
   }
 
   console.log('\n按类别汇总：');
   const width = Math.max(...Object.keys(report.byCategory).map((c) => c.length), 4);
   for (const [category, m] of Object.entries(report.byCategory)) {
-    console.log(`  ${category.padEnd(width)}  命中率 ${pct(m.hitRate)}（${m.total} 条）  MRR ${m.mrr.toFixed(3)}`);
+    // MRR 只在名次型用例上有意义，标出它是拿几条算的，避免和命中率的条数混淆
+    const mrr = m.ranked ? `MRR ${m.mrr.toFixed(3)}（${m.ranked} 条按名次）` : 'MRR —（无名次型用例）';
+    console.log(`  ${category.padEnd(width)}  命中率 ${pct(m.hitRate)}（${m.total} 条）  ${mrr}`);
   }
 
   const stale = report.staleCases ? `，另有 ${report.staleCases} 条因 gold 失效未参与计算` : '';
-  console.log(`\n总体：命中率 ${pct(report.hitRate)}（${report.total} 条${stale}）  MRR ${report.mrr.toFixed(3)}\n`);
+  const ranked = report.results.filter((r) => !r.coverage).length;
+  console.log(
+    `\n总体：命中率 ${pct(report.hitRate)}（${report.total} 条${stale}）  ` +
+      `${ranked ? `MRR ${report.mrr.toFixed(3)}（${ranked} 条按名次）` : 'MRR —'}\n`,
+  );
 }
 
 /** 存活性检查结果。ok 的那部分不用逐条列，只在有问题时说话 */
@@ -223,8 +240,16 @@ async function main(): Promise<void> {
   for (let round = 0; round < repeat; round++) {
     const results: EvalCaseResult[] = [];
     for (const evalCase of cases) {
-      const chunks = await retrieveChunks(evalCase.query, config.retrieval.topK, project.id);
-      results.push(judgeCase(evalCase, chunks));
+      let trace: RetrieveTrace | undefined;
+      // allowOutline 与问答链路保持一致：不打开的话「全局性问题按目录取正文」这条路径
+      // 在评测里根本不会被走到，相关用例等于没测
+      const chunks = await retrieveChunks(evalCase.query, config.retrieval.topK, project.id, undefined, undefined, {
+        allowOutline: true,
+        onTrace: (t) => {
+          trace = t;
+        },
+      });
+      results.push(judgeCase(evalCase, chunks, trace));
     }
     reports.push(buildReport(results, meta));
   }

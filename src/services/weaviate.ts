@@ -557,3 +557,48 @@ export async function listAllChunksByDocId(docId: string, projectId: string): Pr
   }
   return all;
 }
+
+/**
+ * 取整份文档的全部分块（含 docId 与 metadata），按 chunkIndex 升序。
+ *
+ * 与 listChunksByDocId 的区别：那个是给「来源预览」用的展示结构（剥掉了标题前缀、不含
+ * docId/metadata），这里要的是能直接进检索链路的 RetrievedChunk——「整篇文档讲了什么」
+ * 这类全局性问题不走向量召回，而是按目录挑章节，需要完整的结构信息。
+ */
+export async function listDocumentChunks(
+  docId: string,
+  projectId: string,
+  signal?: AbortSignal,
+): Promise<RetrievedChunk[]> {
+  const { className } = config.weaviate;
+  const where = buildWhere(explicitSourceScope(projectId), [docId]);
+  const all: RetrievedChunk[] = [];
+
+  for (let offset = 0; ; offset += CHUNK_PAGE_SIZE) {
+    const query = `{ Get { ${className} (${where} sort: [{ path: ["chunkIndex"], order: asc }] limit: ${CHUNK_PAGE_SIZE} offset: ${offset}) { text docId chunkIndex metadata } } }`;
+    const res = await wFetch(`${baseUrl()}/v1/graphql`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ query }),
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(`[weaviate] GraphQL 查询失败 (HTTP ${res.status}): ${await res.text().catch(() => '')}`);
+    }
+    const json = (await res.json()) as { errors?: unknown; data?: { Get?: Record<string, unknown[]> } };
+    if (json?.errors) throw new Error(`[weaviate] GraphQL 错误: ${JSON.stringify(json.errors)}`);
+
+    const items = dropLegacy((json?.data?.Get?.[className] ?? []) as Array<Record<string, unknown>>);
+    for (const it of items) {
+      all.push({
+        text: (it.text as string) ?? '',
+        docId: (it.docId as string) ?? '',
+        filename: '',
+        chunkIndex: (it.chunkIndex as number) ?? -1,
+        metadata: (it.metadata as string) ?? '',
+      });
+    }
+    if (items.length < CHUNK_PAGE_SIZE) break;
+  }
+  return all;
+}

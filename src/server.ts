@@ -94,6 +94,8 @@ async function enqueueIngest<T>(projectId: string, task: () => Promise<T>): Prom
 
 /** 首页旧 Playground（/ingest、/ask）不接入 Project 概念，统一落在这个固定项目桶下，与 Editor 的各 Project 互相隔离 */
 const COMMON_PROJECT_ID = config.retrieval.commonProjectId;
+/** /ask 允许前端调到的 topK 上限：再大只会把无关分块塞进上下文，还成倍拉长 LLM 延迟 */
+const MAX_ASK_TOP_K = 20;
 
 // TanStack Router 前端生产构建；API 与 SPA 同源部署。
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -462,10 +464,69 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
   }
 });
 
+/**
+ * Playground 知识库面板：列出公共库桶里的全部文档。公共桶没有 projects 行、也没有
+ * project_sources 挂载记录，走不了 /api/projects/:id/sources（会被 requireProject 判 404），
+ * 所以这里单独实现一份——向量库按 docId 聚合出分块数，文件名/版本/更新时间再从 SQLite 关联查出。
+ * count 字段保留，老前端只读它。
+ */
 app.get('/sources', async (_req, res) => {
   try {
-    const sources = await listDocs(COMMON_PROJECT_ID);
-    res.json({ ok: true, count: sources.length });
+    const summaries = await listDocs(COMMON_PROJECT_ID);
+    const sources = summaries.flatMap((doc) => {
+      const row = getDocument(COMMON_PROJECT_ID, doc.docId);
+      // SQLite 里没有映射（历史脏数据、或删除只删了一半）：没有文件名就没法展示，跳过
+      if (!row) return [];
+      return [{
+        ...doc,
+        filename: row.filename,
+        version: row.version,
+        updatedAt: new Date(row.updatedAt).toISOString(),
+        sourceProjectId: COMMON_PROJECT_ID,
+      }];
+    });
+    res.json({ ok: true, count: sources.length, sources });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Playground 来源预览：列出某份文档的全部分块（返回体与项目版逐字段一致，前端复用同一个弹窗）
+app.get('/sources/:docId/chunks', async (req, res) => {
+  const docId = decodeURIComponent(req.params.docId ?? '').trim();
+  if (!docId) {
+    res.status(400).json({ error: '缺少 docId 参数' });
+    return;
+  }
+  try {
+    const chunks = await listChunksByDocId(docId, COMMON_PROJECT_ID);
+    const filename = resolveFilenames([COMMON_PROJECT_ID], [docId]).get(docId) ?? '';
+    res.json({ ok: true, docId, filename, chunks });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+/**
+ * Playground 删除来源。公共桶里的文档都是自有的（没有「挂载别人的来源」这回事），
+ * 所以直接删向量 + 删业务行，没有项目版里解除挂载的分支。
+ * 这也是目前唯一能清理公共库的入口——在此之前文档进了 common 就再也删不掉。
+ */
+app.delete('/sources/:docId', async (req, res) => {
+  const docId = decodeURIComponent(req.params.docId ?? '').trim();
+  if (!docId) {
+    res.status(400).json({ error: '缺少 docId 参数' });
+    return;
+  }
+  if (!getDocument(COMMON_PROJECT_ID, docId)) {
+    res.status(404).json({ error: '来源不存在' });
+    return;
+  }
+  try {
+    logger.info(`[sources] 删除公共库来源: docId=${docId}`);
+    await deleteByDocId(docId, COMMON_PROJECT_ID);
+    deleteDocument(docId, COMMON_PROJECT_ID);
+    res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -882,6 +943,14 @@ app.post('/ask', async (req, res) => {
     res.status(400).json({ error: '缺少 question 字段' });
     return;
   }
+  // 检索参数由前端逐次传入（Playground 的「检索设置」）。全部可选，缺省沿用 config。
+  // docIds 缺省 undefined = 全库；显式传空数组表示用户关掉了所有来源，retrieveChunks 会直接短路返回空。
+  const docIds = Array.isArray(req.body?.docIds)
+    ? [...new Set((req.body.docIds as unknown[]).map((value) => String(value).trim()).filter(Boolean))].slice(0, 200)
+    : undefined;
+  const rawTopK = Number(req.body?.topK);
+  const topK = Number.isFinite(rawTopK) ? Math.min(Math.max(Math.trunc(rawTopK), 1), MAX_ASK_TOP_K) : undefined;
+  const searchMode = req.body?.searchMode === 'hybrid' || req.body?.searchMode === 'vector' ? req.body.searchMode : undefined;
 
   // 客户端关标签页/断网时同步中止上游 LLM 请求——不然整段生成会跑到底，白烧一份 token
   // 却没人接收。挂在 res 而不是 req 上，理由同 /agent：req 在 body 读完后很快自己触发
@@ -897,6 +966,7 @@ app.post('/ask', async (req, res) => {
       (token) => send({ type: 'delta', content: token }),
       controller.signal,
       history,
+      { docIds, topK, searchMode, onTrace: (trace) => send({ type: 'trace', trace }) },
     );
     send({ type: 'sources', sources });
     send({ type: 'done' });

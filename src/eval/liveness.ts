@@ -1,6 +1,6 @@
 import { listAllChunksByDocId, listDocs } from '../services/weaviate.js';
 import { matchSnippet } from './match.js';
-import type { EvalCase, EvalDataset } from './types.js';
+import type { EvalCase, EvalDataset, GoldChunk } from './types.js';
 
 /**
  * gold 分块在当前知识库里的存活状态。
@@ -45,8 +45,24 @@ export interface LivenessReport {
   noGold: GoldCheck[];
 }
 
-function classify(evalCase: EvalCase, chunks: { chunkIndex: number; text: string }[] | null): GoldCheck {
-  const gold = evalCase.gold;
+/** 一条用例声明的全部 gold 分块（gold 与 goldAll 二者取其一，覆盖型用例可能跨多份文档） */
+function goldsOf(evalCase: EvalCase): GoldChunk[] {
+  if (evalCase.goldAll?.length) return evalCase.goldAll;
+  return evalCase.gold ? [evalCase.gold] : [];
+}
+
+/** 状态由重到轻；一条用例里只要有一块出问题，整条用例就按最严重的那块论 */
+const SEVERITY: GoldStatus[] = ['source-missing', 'content-missing', 'resplit', 'drifted', 'ok', 'no-gold'];
+
+function worst(checks: GoldCheck[]): GoldCheck {
+  return checks.slice().sort((a, b) => SEVERITY.indexOf(a.status) - SEVERITY.indexOf(b.status))[0]!;
+}
+
+function classifyOne(
+  evalCase: EvalCase,
+  gold: GoldChunk | undefined,
+  chunks: { chunkIndex: number; text: string }[] | null,
+): GoldCheck {
   const base = { id: evalCase.id, query: evalCase.query, goldSource: gold ? (gold.filename || gold.docId) : null };
 
   if (!gold) return { ...base, status: 'no-gold' };
@@ -77,6 +93,16 @@ function classify(evalCase: EvalCase, chunks: { chunkIndex: number; text: string
   return { ...base, status: 'content-missing', recordedIndex: gold.chunkIndex };
 }
 
+/** 逐块检查一条用例声明的所有 gold，取最严重的状态作为该用例的结论 */
+function classify(
+  evalCase: EvalCase,
+  chunksByDocId: Map<string, { chunkIndex: number; text: string }[] | null>,
+): GoldCheck {
+  const golds = goldsOf(evalCase);
+  if (golds.length === 0) return classifyOne(evalCase, undefined, null);
+  return worst(golds.map((gold) => classifyOne(evalCase, gold, chunksByDocId.get(gold.docId) ?? null)));
+}
+
 /**
  * 逐条核对数据集里的 gold 分块在目标项目下是否仍然存在。
  * 按文档分组批量拉取分块，每个文档只查一次库。
@@ -87,14 +113,14 @@ function classify(evalCase: EvalCase, chunks: { chunkIndex: number; text: string
 export async function checkGoldLiveness(dataset: EvalDataset, projectId: string): Promise<LivenessReport> {
   const liveDocIds = new Set((await listDocs(projectId)).map((doc) => doc.docId));
 
-  const goldDocIds = [...new Set(dataset.cases.map((c) => c.gold?.docId).filter((s): s is string => Boolean(s)))];
+  const goldDocIds = [...new Set(dataset.cases.flatMap((c) => goldsOf(c).map((g) => g.docId)))];
   const chunksByDocId = new Map<string, { chunkIndex: number; text: string }[] | null>();
 
   for (const docId of goldDocIds) {
     chunksByDocId.set(docId, liveDocIds.has(docId) ? await listAllChunksByDocId(docId, projectId) : null);
   }
 
-  const checks = dataset.cases.map((c) => classify(c, c.gold ? (chunksByDocId.get(c.gold.docId) ?? null) : null));
+  const checks = dataset.cases.map((c) => classify(c, chunksByDocId));
 
   return {
     checks,
@@ -116,7 +142,9 @@ export function applyDriftFix(dataset: EvalDataset, report: LivenessReport): num
   let fixed = 0;
   for (const c of dataset.cases) {
     const drift = byId.get(c.id);
-    if (drift && c.gold && drift.actualIndex !== undefined) {
+    // 覆盖型用例（goldAll）不自动修：报告里只带回「最严重的那一块」的实际序号，
+    // 套到其余几块上会把正确的序号改错。这类用例靠 snippet 判定，漂移不影响结果。
+    if (drift && c.gold && !c.goldAll?.length && drift.actualIndex !== undefined) {
       c.gold.chunkIndex = drift.actualIndex;
       fixed++;
     }

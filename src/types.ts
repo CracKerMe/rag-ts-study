@@ -42,7 +42,8 @@ export interface RetrievedChunk {
   score?: number;
   /**
    * rerank 前的归一化召回相关度（0~1）。交叉编码器的 score 与召回分数不共享刻度，
-   * 因此启用 rerank 后仍以此字段判断是否达到最小召回阈值。
+   * 因此启用 rerank 后仍以此字段判断是否达到最小召回阈值。章节权重（services/sections.ts）
+   * 刻意不计入这里：它只影响排序，不该影响「相关不相关」的判断。
    */
   retrievalRelevance?: number;
   /** 向量与文档元数据实际所属的项目桶（项目自身或公共库） */
@@ -60,3 +61,39 @@ export interface PdfParseResult {
   text: string;
   meta?: unknown;
 }
+
+/** 检索模式：纯向量 或 向量+BM25 混合 */
+export type SearchMode = 'vector' | 'hybrid';
+
+/**
+ * 单次召回的过程快照。Playground 用它把「RAG 到底做了什么」摊开给用户看：
+ * 改写后的 query、候选池规模、被相关度阈值丢掉多少条、耗时。
+ * 只在调用方显式传入 onTrace 时才采集，默认链路零开销。
+ */
+export interface RetrieveTrace {
+  /** 查询改写后的 query；未改写时与原问题相同 */
+  rewrittenQuery: string;
+  searchMode: SearchMode;
+  topK: number;
+  /** 召回候选池大小（rerank 之前、去重之后） */
+  candidates: number;
+  /** 本次是否走了交叉编码器精排 */
+  reranked: boolean;
+  /** 被文件名匹配收窄命中的文档数 */
+  filenameMatched: number;
+  /** 被最小相关度阈值剔除的分块数 */
+  dropped: number;
+  /** 最终返回给上游的分块数 */
+  hits: number;
+  /** 召回总耗时（毫秒） */
+  retrieveMs: number;
+  /**
+   * 本轮走的检索策略：
+   * - search：常规「向量/混合检索 -> 精排 -> topK」
+   * - outline：全局性问题（「整篇讲了什么」）按目录直接取正文，不做 topK 截断
+   */
+  strategy: RetrieveStrategy;
+}
+
+/** 见 RetrieveTrace.strategy */
+export type RetrieveStrategy = 'search' | 'outline';
