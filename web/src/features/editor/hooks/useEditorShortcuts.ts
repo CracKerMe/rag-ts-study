@@ -20,6 +20,8 @@ export interface EditorShortcutDeps {
   closePalette: () => void;
   toggleAgentRail: () => void;
   cancelCompletion: () => void;
+  triggerCompletion: () => void;
+  regenerateCompletion: () => void;
   agentRunning: () => boolean;
   stopAgent: () => void;
 }
@@ -77,6 +79,17 @@ export function useEditorShortcuts(deps: EditorShortcutDeps): void {
       if (isModKey(e) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         d.agentInputRef.current?.focus();
+        return;
+      }
+      // ⌥\：立即触发一次续写，不必等停手；⌥]：丢掉当前这条，换一个
+      if (e.altKey && !isModKey(e) && e.key === '\\') {
+        e.preventDefault();
+        d.triggerCompletion();
+        return;
+      }
+      if (e.altKey && !isModKey(e) && e.key === ']') {
+        e.preventDefault();
+        d.regenerateCompletion();
         return;
       }
       if (e.key !== 'Escape') return;

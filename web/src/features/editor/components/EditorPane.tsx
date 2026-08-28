@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import type { CompletionPhase } from "@/features/editor/extensions/inline-completion";
+import type { CompletionSpeed } from "@/features/editor/hooks/useInlineCompletion";
 import type { SelectionAction } from "@/features/editor/lib/selection-actions";
 import { ReviewLayer, type ReviewLayerHandle } from "@/features/editor/components/ReviewLayer";
 import { SelectionBubble, type SelectionBubbleHandle } from "@/features/editor/components/SelectionBubble";
@@ -14,7 +15,18 @@ export interface EditorPaneProps {
   reviewRef: React.RefObject<ReviewLayerHandle | null>;
   bubbleRef: React.RefObject<SelectionBubbleHandle | null>;
   stats: { blocks: number; words: number; format: string; chunks: number };
-  completion: { enabled: boolean; phase: CompletionPhase; onToggle: () => void };
+  completion: {
+    enabled: boolean;
+    phase: CompletionPhase;
+    useKnowledge: boolean;
+    speed: CompletionSpeed;
+    projectId: string;
+    onToggle: () => void;
+    onToggleKnowledge: () => void;
+    onSpeedChange: (speed: CompletionSpeed) => void;
+    lintEnabled: boolean;
+    onToggleLint: () => void;
+  };
   onSetLink: () => void;
   onInsertImage: () => void;
   onAskAI: () => void;
@@ -93,8 +105,11 @@ export function EditorPane({
         words={stats.words}
         format={stats.format}
         chunks={stats.chunks}
-        completion={{ enabled: completion.enabled, phase: completion.phase }}
+        completion={completion}
         onToggleCompletion={completion.onToggle}
+        onToggleCompletionKnowledge={completion.onToggleKnowledge}
+        onCompletionSpeedChange={completion.onSpeedChange}
+        onToggleLint={completion.onToggleLint}
       />
     </section>
   );

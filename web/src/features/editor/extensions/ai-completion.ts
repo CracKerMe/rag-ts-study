@@ -1,12 +1,28 @@
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { addCitationMark, type CitationSource } from '@/features/editor/extensions/citation';
 
 export interface Completion {
   /** 待插入的续写文本 */
   text: string;
   /** 插入位置（触发时的光标位置） */
   pos: number;
+  /** 有依据时才非空；采纳后会给插入的文字打上引用锚点，供悬停查看具体来源 */
+  sources?: CitationSource[];
+}
+
+/**
+ * 找出续写文本里「值得先接受的一小段」的切分点：优先切到第一个空格（英文按词）
+ * 或第一个中/英文标点（中文按小句）之后，两者都没有就整段一起接受——
+ * 短续写本来也没必要拆。
+ */
+function firstAcceptChunk(text: string): string {
+  const punctIdx = text.search(/[，。！？；、,.!?;]/);
+  const spaceIdx = text.indexOf(' ');
+  const cuts = [punctIdx >= 0 ? punctIdx + 1 : -1, spaceIdx >= 0 ? spaceIdx + 1 : -1].filter((n) => n > 0);
+  if (cuts.length === 0) return text;
+  return text.slice(0, Math.min(...cuts));
 }
 
 export const aiCompletionPluginKey = new PluginKey<Completion | null>('aiCompletion');
@@ -51,9 +67,38 @@ export const AiCompletion = Extension.create({
           const pos = Math.min(current.pos, state.doc.content.size);
           if (dispatch) {
             tr.insertText(current.text, pos);
-            tr.setSelection(TextSelection.near(tr.doc.resolve(pos + current.text.length)));
+            const end = pos + current.text.length;
+            if (current.sources?.length) addCitationMark(tr, state.schema, pos, end, current.sources);
+            tr.setSelection(TextSelection.near(tr.doc.resolve(end)));
             // 同一个事务里清掉，避免"已插入但幽灵还在"的一帧闪烁
             dispatch(tr.setMeta(aiCompletionPluginKey, null).setMeta('aiCompletionAccepted', true));
+          }
+          return true;
+        },
+
+      /**
+       * ⌘→：只接受续写的第一小段（一个词 / 一个短句），剩余部分继续以幽灵文字展示。
+       * 全部接受完的那一次仍然打上 aiCompletionAccepted，语义上和一次性 Tab 采纳等价。
+       */
+      acceptCompletionPartial:
+        () =>
+        ({ tr, state, dispatch }) => {
+          const current = aiCompletionPluginKey.getState(state);
+          if (!current) return false;
+          const chunk = firstAcceptChunk(current.text);
+          const rest = current.text.slice(chunk.length);
+          const pos = Math.min(current.pos, state.doc.content.size);
+          if (dispatch) {
+            tr.insertText(chunk, pos);
+            const newPos = pos + chunk.length;
+            if (current.sources?.length) addCitationMark(tr, state.schema, pos, newPos, current.sources);
+            tr.setSelection(TextSelection.near(tr.doc.resolve(newPos)));
+            if (rest) {
+              tr.setMeta(aiCompletionPluginKey, { text: rest, pos: newPos, sources: current.sources });
+            } else {
+              tr.setMeta(aiCompletionPluginKey, null).setMeta('aiCompletionAccepted', true);
+            }
+            dispatch(tr);
           }
           return true;
         },
@@ -64,6 +109,9 @@ export const AiCompletion = Extension.create({
     return {
       // 返回 false 时快捷键继续下传：没有续写时 Tab 仍然是列表缩进
       Tab: () => this.editor.commands.acceptCompletion(),
+      // 没有续写时让出默认的「移到行尾」行为——只在幽灵文字展示时才拦截
+      'Mod-ArrowRight': () =>
+        currentCompletion(this.editor) ? this.editor.commands.acceptCompletionPartial() : false,
       // Escape 不在这里拦：它由 main.ts 的"逐层收起"统一排序，
       // 两处都处理会导致同一次 Esc 既关幽灵文字又顺手收起别的浮层
     };
@@ -101,12 +149,11 @@ export const AiCompletion = Extension.create({
                 // 点一下也算采纳——比强迫用户去够 Tab 更直觉
                 span.addEventListener('mousedown', (e) => {
                   e.preventDefault();
-                  view.dispatch(
-                    view.state.tr
-                      .insertText(current.text, pos)
-                      .setMeta(aiCompletionPluginKey, null)
-                      .setMeta('aiCompletionAccepted', true),
-                  );
+                  const clickTr = view.state.tr.insertText(current.text, pos);
+                  if (current.sources?.length) {
+                    addCitationMark(clickTr, view.state.schema, pos, pos + current.text.length, current.sources);
+                  }
+                  view.dispatch(clickTr.setMeta(aiCompletionPluginKey, null).setMeta('aiCompletionAccepted', true));
                   view.focus();
                 });
                 return span;
@@ -132,6 +179,7 @@ declare module '@tiptap/core' {
       setCompletion: (completion: Completion) => ReturnType;
       clearCompletion: () => ReturnType;
       acceptCompletion: () => ReturnType;
+      acceptCompletionPartial: () => ReturnType;
     };
   }
 }

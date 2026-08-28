@@ -171,6 +171,23 @@
   color: var(--color-ed-text-faint);
 }
 
+/* 引用锚点：标出续写/改写里实际参考了知识库的那段文字，悬停用原生 title 展示来源 */
+.ProseMirror .citation-anchor {
+  border-bottom: 1px dotted var(--color-ed-primary);
+  cursor: help;
+}
+
+/* 后台校对：警告/建议两档，都只做提示性下划线，不改变文字外观，避免和正文抢注意力 */
+.ProseMirror .lint-underline {
+  cursor: help;
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.ProseMirror .lint-underline.lint-warning { text-decoration-color: var(--color-ed-danger, #e0574c); }
+.ProseMirror .lint-underline.lint-suggestion { text-decoration-color: var(--color-ed-text-faint); }
+
 /* ---------- 自定义滚动条 ---------- */
 .ed-scroll {
   scrollbar-width: thin;

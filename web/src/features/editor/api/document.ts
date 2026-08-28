@@ -46,6 +46,49 @@ export async function reindexDocument(projectId: string, text: string): Promise<
   return data.chunks ?? 0;
 }
 
+export interface DocumentSnapshotSummary {
+  id: number;
+  source: string | null;
+  format: string | null;
+  chunks: number;
+  label: string | null;
+  createdAt: number;
+}
+
+/** 版本历史：列出该项目的自动/手动快照（不含正文，正文按需单独取） */
+export async function fetchSnapshots(projectId: string): Promise<DocumentSnapshotSummary[]> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/document/snapshots`);
+  const data = (await res.json().catch(() => ({}))) as { error?: string; snapshots?: DocumentSnapshotSummary[] };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.snapshots ?? [];
+}
+
+/** 手动保存一个命名版本（不受自动快照的数量上限约束） */
+export async function createSnapshot(projectId: string, label?: string): Promise<DocumentSnapshotSummary> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/document/snapshots`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string; snapshot?: DocumentSnapshotSummary };
+  if (!res.ok || !data.snapshot) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.snapshot;
+}
+
+/** 回退到某个版本：服务端会先把「回退前」的当下状态另存一份，再把正文替换回目标版本 */
+export async function restoreSnapshot(projectId: string, id: number): Promise<SavedDocument> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/document/snapshots/${id}/restore`, { method: 'POST' });
+  const data = (await res.json().catch(() => ({}))) as { error?: string; document?: SavedDocument };
+  if (!res.ok || !data.document) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.document;
+}
+
+export async function deleteSnapshot(projectId: string, id: number): Promise<void> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/document/snapshots/${id}`, { method: 'DELETE' });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+}
+
 /** 导入文档：解析、入库并替换正文，区别于 features/sources/api 里「只入库不改正文」的 ingestSource */
 export async function uploadDocument(projectId: string, file: File): Promise<UploadedDocument> {
   const form = new FormData();

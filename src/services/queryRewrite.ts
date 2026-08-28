@@ -16,7 +16,7 @@ const SYSTEM_PROMPT = [
  * 默认关闭（QUERY_REWRITE_ENABLED），因为会给每次检索多加一轮 LLM 请求延迟；
  * 改写失败或返回空内容时静默回退到原始 query，不阻塞检索链路。
  */
-export async function rewriteQuery(query: string): Promise<string> {
+export async function rewriteQuery(query: string, signal?: AbortSignal): Promise<string> {
   if (!config.queryRewrite.enabled) return query;
   const trimmed = query.trim();
   if (!trimmed) return query;
@@ -26,9 +26,10 @@ export async function rewriteQuery(query: string): Promise<string> {
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: trimmed },
     ];
-    const rewritten = (await complete(messages, { maxTokens: 200, temperature: 0 })).trim();
+    const rewritten = (await complete(messages, { maxTokens: 200, temperature: 0, signal })).trim();
     return rewritten || query;
   } catch (err) {
+    if (signal?.aborted) throw err;
     logger.error(`[queryRewrite] 改写失败，回退到原始 query: ${err instanceof Error ? err.message : String(err)}`);
     return query;
   }

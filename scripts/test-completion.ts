@@ -37,6 +37,9 @@ const { default: StarterKit } = await import("@tiptap/starter-kit");
 const { AiCompletion, currentCompletion } = await import(
   "../web/src/features/editor/extensions/ai-completion.js"
 );
+const { Citation } = await import(
+  "../web/src/features/editor/extensions/citation.js"
+);
 const { completionContextAt } = await import(
   "../web/src/features/editor/extensions/inline-completion.js"
 );
@@ -57,7 +60,7 @@ function section(title: string): void {
 
 const editor = new Editor({
   element: document.getElementById("root")!,
-  extensions: [StarterKit, AiCompletion],
+  extensions: [StarterKit, AiCompletion, Citation],
   content:
     "<h2>第二季度复盘</h2>" +
     "<p>本季度营收同比增长 12%，增量主要来自华东区</p>" +
@@ -147,6 +150,30 @@ assert(
 assert(
   editor.commands.acceptCompletion() === false,
   "没有续写时 acceptCompletion 返回 false —— Tab 交还给列表缩进",
+);
+
+section("引用锚点");
+const para3 = rangeOf("paragraph", 0);
+const sources = [{ docId: "d1", filename: "周报.md", chunkIndex: 0, snippet: "华东区增量数据……" }];
+editor.commands.setTextSelection(para3.to);
+editor.commands.setCompletion({ text: "，环比持平。", pos: para3.to, sources });
+editor.commands.acceptCompletion();
+editor.commands.setTextSelection(para3.to + 1);
+assert(
+  editor.isActive("citation"),
+  "有依据的续写被采纳后，插入的文字带上了引用标记",
+);
+const html = editor.getHTML();
+assert(html.includes("citation-anchor"), "引用标记渲染成了 citation-anchor 节点");
+assert(/d1/.test(html), "引用标记里带着来源的 docId");
+
+const para4 = rangeOf("paragraph", 0);
+editor.commands.setTextSelection(para4.to);
+editor.commands.setCompletion({ text: "，同比持平。", pos: para4.to });
+editor.commands.acceptCompletion();
+assert(
+  !editor.isActive("citation"),
+  "没有依据的续写被采纳后，不带引用标记",
 );
 
 section("模型输出清洗");

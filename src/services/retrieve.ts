@@ -49,9 +49,15 @@ export function attachFilenames(chunks: RetrievedChunk[], projectId: string): Re
  * 与其把这些内容喂给 LLM 制造幻觉，不如直接丢弃——上游据此展示"（无相关资料）"。但 rerank
  * 服务的分数刻度与向量/混合检索不同，不能拿来与该阈值直接比较，故在 rerank 前保留召回相关度。
  */
-export async function retrieveChunks(query: string, topK: number, projectId: string, docIds?: string[]): Promise<RetrievedChunk[]> {
+export async function retrieveChunks(
+  query: string,
+  topK: number,
+  projectId: string,
+  docIds?: string[],
+  signal?: AbortSignal,
+): Promise<RetrievedChunk[]> {
   if (docIds && docIds.length === 0) return [];
-  const rewrittenQuery = await rewriteQuery(query);
+  const rewrittenQuery = await rewriteQuery(query, signal);
   // 查询改写本质上是扩召回，不能替换用户原话。模型偶尔会删掉对 BM25 很关键的短词、符号或
   // 数字（例如 h=8），若只搜改写结果会产生随机漏召回。两路召回取并集，最终仍按原问题精排。
   const searchQueries = [...new Set([query.trim() || query, rewrittenQuery.trim() || query])];
@@ -65,13 +71,13 @@ export async function retrieveChunks(query: string, topK: number, projectId: str
   const filenameProjects = docIds ? explicitSourceScope(projectId) : readScope(projectId);
   const scoped = filenameScope ? narrowByFilename(query, filenameProjects, docIds) : { docIds, matches: [] };
 
-  const vectors = await embedder.embed(searchQueries);
+  const vectors = await embedder.embed(searchQueries, signal);
   const search = async (limitedTo: string[] | undefined): Promise<RetrievedChunk[]> => {
     const batches = await Promise.all(
       searchQueries.map((searchQuery, index) =>
         searchMode === 'hybrid'
-          ? hybridSearch(searchQuery, vectors[index], candidateLimit, hybridAlpha, projectId, limitedTo)
-          : nearVectorSearch(vectors[index], candidateLimit, projectId, limitedTo),
+          ? hybridSearch(searchQuery, vectors[index], candidateLimit, hybridAlpha, projectId, limitedTo, signal)
+          : nearVectorSearch(vectors[index], candidateLimit, projectId, limitedTo, signal),
       ),
     );
     return mergeSearchCandidates(batches.flat());
@@ -92,7 +98,7 @@ export async function retrieveChunks(query: string, topK: number, projectId: str
   const ranked =
     !enabled || candidatesWithRelevance.length === 0
       ? candidatesWithRelevance.slice(0, topK)
-      : await reranker.rerank(query, candidatesWithRelevance, topK);
+      : await reranker.rerank(query, candidatesWithRelevance, topK, signal);
 
   const primary = ranked.filter((chunk) => (chunk.retrievalRelevance ?? relevanceOf(chunk)) >= minRelevance);
   const hits = expandWithAdjacentChunks(primary, candidatesWithRelevance, topK);

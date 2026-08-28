@@ -15,6 +15,8 @@ import Color from '@tiptap/extension-color';
 import Highlight from '@tiptap/extension-highlight';
 import { AiCompletion } from '@/features/editor/extensions/ai-completion';
 import { AiSuggestion } from '@/features/editor/extensions/ai-suggestion';
+import { Citation } from '@/features/editor/extensions/citation';
+import { BackgroundLint } from '@/features/editor/extensions/background-lint';
 import { $$ } from '@/lib/dom';
 
 export interface EditorHooks {
@@ -49,6 +51,8 @@ export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
       }),
       AiSuggestion,
       AiCompletion,
+      Citation,
+      BackgroundLint,
     ],
     content: '<p></p>',
     onSelectionUpdate: hooks.onSelectionUpdate,

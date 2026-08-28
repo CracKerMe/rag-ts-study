@@ -14,6 +14,7 @@ const API_PREFIXES = [
   '/health',
   '/improve',
   '/ingest',
+  '/lint',
   '/memories',
   '/proposals',
   '/sources',

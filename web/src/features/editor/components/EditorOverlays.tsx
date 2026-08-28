@@ -3,6 +3,9 @@ import type { SelectionAction, SelectionContext } from "@/features/editor/lib/se
 import { AddSourceModal } from "@/features/sources/components/AddSourceModal";
 import { CommandPalette } from "@/features/editor/components/CommandPalette";
 import { HelpModal } from "@/features/editor/components/HelpModal";
+import { GlossaryModal } from "@/features/editor/components/GlossaryModal";
+import { VersionHistoryModal } from "@/features/editor/components/VersionHistoryModal";
+import type { SavedDocument } from "@/features/editor/api/document";
 import { SourcePreviewModal } from "@/features/sources/components/SourcePreviewModal";
 import { ConfirmHost } from "@/components/overlays/ConfirmHost";
 import { ToastHost } from "@/components/overlays/ToastHost";
@@ -19,6 +22,8 @@ export interface EditorOverlaysProps {
     onManageCustomActions?: () => void;
   };
   help: { open: boolean; onClose: () => void };
+  versionHistory: { open: boolean; onClose: () => void; onRestored: (doc: SavedDocument) => void };
+  glossary: { open: boolean; onClose: () => void };
   addSource: {
     open: boolean;
     enabledDocIds: () => string[];
@@ -43,6 +48,8 @@ export function EditorOverlays({
   projectId,
   palette,
   help,
+  versionHistory,
+  glossary,
   addSource,
   preview,
   dragActive,
@@ -61,6 +68,13 @@ export function EditorOverlays({
         onManageCustomActions={palette.onManageCustomActions}
       />
       <HelpModal open={help.open} onClose={help.onClose} />
+      <VersionHistoryModal
+        open={versionHistory.open}
+        projectId={projectId}
+        onClose={versionHistory.onClose}
+        onRestored={versionHistory.onRestored}
+      />
+      <GlossaryModal open={glossary.open} projectId={projectId} onClose={glossary.onClose} />
       <AddSourceModal
         open={addSource.open}
         projectId={projectId}

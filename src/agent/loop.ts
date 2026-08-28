@@ -1,7 +1,7 @@
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { streamChatWithTools, type ChatMessage } from '../services/llm.js';
-import { getAgentPreset, getDefaultAgentPreset, recentMemories } from '../services/db.js';
+import { buildProjectContextPrompt, getAgentPreset, getDefaultAgentPreset, recentMemories } from '../services/db.js';
 import { executeTool, toolsForRequest, type ToolContext } from './tools.js';
 import type { AgentEvent, AgentPreset, AgentRequest, DocBlock } from './types.js';
 
@@ -79,6 +79,9 @@ function personaAndRules(req: AgentRequest, preset: AgentPreset): string {
 /** 结构化上下文（大纲/记忆/选区）：机制性依赖，恒定拼接，不受预设自定义提示词影响 */
 function structuralContext(req: AgentRequest): string {
   const parts: string[] = ['## 当前文档大纲', `共 ${req.blocks.length} 块：`, outline(req.blocks)];
+
+  const projectContext = buildProjectContextPrompt(req.projectId);
+  if (projectContext) parts.push('', '## 项目术语与风格约定（改写/新增内容须遵守）', projectContext);
 
   const memories = recentMemories();
   if (memories.length > 0) {

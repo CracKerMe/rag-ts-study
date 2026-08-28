@@ -9,6 +9,7 @@ import { logger } from './logger.js';
 import { ingestText } from './ingest.js';
 import { answerQuestion, improveText, searchSources } from './rag.js';
 import { completeInline } from './complete.js';
+import { lintParagraph } from './lint.js';
 import { runAgent } from './agent/loop.js';
 import { TOOL_CATALOG } from './agent/tools.js';
 import type { AgentEvent, AgentMode, AgentRequest, AgentTurn, DocBlock, EditProposal } from './agent/types.js';
@@ -16,32 +17,43 @@ import { config } from './config.js';
 import { deleteByDocId, deleteByProject, ensureSchema, listChunksByDocId, listDocs, readScope, waitForReady } from './services/weaviate.js';
 import { isSupported, parseDocument } from './services/document.js';
 import {
+  addGlossaryTerm,
   addMemory,
   addProjectSource,
   appendMessage,
   createAgentPreset,
   createCustomAction,
+  createDocumentSnapshot,
   createProject,
   createSession,
   decideProposal,
   deleteAgentPreset,
   deleteCustomAction,
   deleteDocument,
+  deleteDocumentSnapshot,
+  deleteGlossaryTerm,
   deleteMemory,
   deleteProject,
   deleteSession,
   getAgentPreset,
+  getCompletionStats,
   getDocument,
   getDocumentContent,
+  getDocumentSnapshot,
+  findDocumentByFilename,
   getProject,
   getProposalStats,
   getProposalStatsByDay,
   getProposalStatsByPreset,
   getSession,
+  getStyleGuide,
   initDb,
+  latestDocumentSnapshotHtml,
   listAgentPresets,
   listAllMemories,
   listCustomActions,
+  listDocumentSnapshots,
+  listGlossaryTerms,
   listMessages,
   listProjects,
   listProjectSources,
@@ -50,13 +62,17 @@ import {
   listSessions,
   maybeRenameSession,
   resolveFilenames,
+  recordCompletionEvent,
   removeProjectSource,
   saveDocumentContent,
   saveProposal,
   setProjectSourceEnabled,
+  setStyleGuide,
   updateAgentPreset,
   updateCustomAction,
   updateDocumentContentChunks,
+  updateGlossaryTerm,
+  type CompletionEvent,
 } from './services/db.js';
 
 const app = express();
@@ -244,17 +260,132 @@ app.put('/api/projects/:projectId/document', (req, res) => {
     format: typeof req.body?.format === 'string' ? req.body.format : undefined,
     chunks: typeof req.body?.chunks === 'number' ? req.body.chunks : undefined,
   });
+  maybeAutoSnapshot(projectId, doc);
   res.json({ ok: true, document: doc });
+});
+
+/** 自动快照最短间隔：自动保存本身是高频防抖调用，不加节流的话版本历史会被同一次编辑撑爆 */
+const AUTO_SNAPSHOT_MIN_INTERVAL_MS = 5 * 60 * 1000;
+
+/** 内容和上一条快照没变，或者离上一条太近时跳过——只在「隔了一阵子且内容确实变了」时才留痕 */
+function maybeAutoSnapshot(projectId: string, doc: { html: string; source: string | null; format: string | null; chunks: number }): void {
+  if (!doc.html.trim()) return;
+  const latest = latestDocumentSnapshotHtml(projectId);
+  if (latest && (Date.now() - latest.createdAt < AUTO_SNAPSHOT_MIN_INTERVAL_MS || latest.html === doc.html)) return;
+  createDocumentSnapshot(projectId, doc);
+}
+
+// ---------- 正文版本历史：自动快照（节流）+ 手动命名快照，供误删/想回退时找回 ----------
+
+app.get('/api/projects/:projectId/document/snapshots', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  res.json({ ok: true, snapshots: listDocumentSnapshots(projectId) });
+});
+
+app.post('/api/projects/:projectId/document/snapshots', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const current = getDocumentContent(projectId);
+  if (!current) {
+    res.status(409).json({ error: '当前项目还没有正文，无法保存版本' });
+    return;
+  }
+  const label = typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 60) || undefined : undefined;
+  const snapshot = createDocumentSnapshot(projectId, current, label);
+  res.json({ ok: true, snapshot });
+});
+
+app.get('/api/projects/:projectId/document/snapshots/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const id = Number(req.params.id);
+  const snapshot = getDocumentSnapshot(projectId, id);
+  if (!snapshot) {
+    res.status(404).json({ error: '版本不存在' });
+    return;
+  }
+  res.json({ ok: true, snapshot });
+});
+
+app.post('/api/projects/:projectId/document/snapshots/:id/restore', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const id = Number(req.params.id);
+  const snapshot = getDocumentSnapshot(projectId, id);
+  if (!snapshot) {
+    res.status(404).json({ error: '版本不存在' });
+    return;
+  }
+  // 回退前先把「回退之前」的当下状态也存一份，误点恢复了还能再退回来
+  const current = getDocumentContent(projectId);
+  if (current) createDocumentSnapshot(projectId, current, '恢复前自动保存');
+  const doc = saveDocumentContent(projectId, {
+    html: snapshot.html,
+    source: snapshot.source,
+    format: snapshot.format,
+    chunks: snapshot.chunks,
+  });
+  res.json({ ok: true, document: doc });
+});
+
+app.delete('/api/projects/:projectId/document/snapshots/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  deleteDocumentSnapshot(projectId, Number(req.params.id));
+  res.json({ ok: true });
+});
+
+// ---------- 项目术语表 + 写作风格：注入续写与 Agent 的系统提示，保证专有名词与语气一致 ----------
+
+app.get('/api/projects/:projectId/glossary', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  res.json({ ok: true, styleGuide: getStyleGuide(projectId), terms: listGlossaryTerms(projectId) });
+});
+
+app.put('/api/projects/:projectId/glossary/style', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const content = typeof req.body?.content === 'string' ? req.body.content.slice(0, 4000) : '';
+  setStyleGuide(projectId, content);
+  res.json({ ok: true });
+});
+
+app.post('/api/projects/:projectId/glossary/terms', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const term = String(req.body?.term ?? '').trim().slice(0, 100);
+  const definition = String(req.body?.definition ?? '').trim().slice(0, 500);
+  if (!term) {
+    res.status(400).json({ error: '缺少 term 字段' });
+    return;
+  }
+  const row = addGlossaryTerm(randomUUID(), projectId, term, definition);
+  res.json({ ok: true, term: row });
+});
+
+app.put('/api/projects/:projectId/glossary/terms/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const patch: { term?: string; definition?: string } = {};
+  if (typeof req.body?.term === 'string') patch.term = req.body.term.trim().slice(0, 100);
+  if (typeof req.body?.definition === 'string') patch.definition = req.body.definition.trim().slice(0, 500);
+  updateGlossaryTerm(req.params.id, projectId, patch);
+  res.json({ ok: true });
+});
+
+app.delete('/api/projects/:projectId/glossary/terms/:id', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  deleteGlossaryTerm(req.params.id, projectId);
+  res.json({ ok: true });
 });
 
 app.post('/api/projects/:projectId/document/reindex', async (req, res) => {
   const projectId = requireProject(req, res);
   if (!projectId) return;
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-  if (!text) {
-    res.status(400).json({ error: '正文为空，不能更新知识库索引' });
-    return;
-  }
   const current = getDocumentContent(projectId);
   const filename = current?.source?.trim();
   if (!filename) {
@@ -262,6 +393,18 @@ app.post('/api/projects/:projectId/document/reindex', async (req, res) => {
     return;
   }
   try {
+    if (!text) {
+      const existing = findDocumentByFilename(projectId, filename);
+      if (existing) {
+        await enqueueIngest(projectId, async () => {
+          await deleteByDocId(existing.docId, projectId);
+          deleteDocument(existing.docId, projectId);
+        });
+      }
+      updateDocumentContentChunks(projectId, 0);
+      res.json({ ok: true, chunks: 0 });
+      return;
+    }
     const result = await enqueueIngest(projectId, () => ingestText(text, filename, projectId));
     if (current) updateDocumentContentChunks(projectId, result.chunks);
     res.json({ ok: true, chunks: result.chunks, docId: result.docId, skipped: result.skipped ?? false });
@@ -663,6 +806,29 @@ app.get('/api/projects/:projectId/proposals', (req, res) => {
   res.json({ ok: true, proposals: listProposals(projectId, limit) });
 });
 
+const COMPLETION_EVENTS: CompletionEvent[] = ['shown', 'accepted', 'dismissed'];
+
+// 行内自动续写埋点：曝光/采纳/放弃。前端 fire-and-forget 上报，用于设置面板里展示采纳率，
+// 后续也可用来做「连续被忽略就自动拉长触发间隔」之类的自适应。
+app.post('/api/projects/:projectId/completion-events', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const event = req.body?.event;
+  if (!COMPLETION_EVENTS.includes(event)) {
+    res.status(400).json({ error: `event 必须是 ${COMPLETION_EVENTS.join('/')} 之一` });
+    return;
+  }
+  recordCompletionEvent(projectId, event, !!req.body?.grounded);
+  res.json({ ok: true });
+});
+
+app.get('/api/projects/:projectId/stats/completions', (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const sinceMs = parseSince(req.query.since) ?? Date.now() - 30 * 24 * 60 * 60 * 1000;
+  res.json({ ok: true, stats: getCompletionStats(projectId, sinceMs) });
+});
+
 // 用户在审阅层 Accept/Reject 一处提案后回调：Reject 附带的理由会作为长期记忆注入后续对话，
 // 让 Agent 下次别再犯同样的问题，而不是每次都要用户重新解释一遍。
 app.post('/proposals/:id/decision', (req, res) => {
@@ -751,10 +917,18 @@ app.post('/ask', async (req, res) => {
 app.post('/complete', async (req, res) => {
   const before = String(req.body?.before ?? '');
   const heading = String(req.body?.heading ?? '').trim() || undefined;
+  const projectId = String(req.body?.projectId ?? '').trim() || undefined;
+  const useKnowledge = req.body?.useKnowledge !== false;
   if (before.trim().length < 4) {
-    res.json({ text: '' });
+    res.json({ text: '', sources: [] });
     return;
   }
+
+  // projectId 是前端顺手带上的，不存在也不算错误请求——退化为不接知识库的纯续写即可
+  const knowledge =
+    useKnowledge && projectId && getProject(projectId)
+      ? { projectId, docIds: listProjectSources(projectId).filter((s) => s.enabled).map((s) => s.docId) }
+      : undefined;
 
   /**
    * 用户继续打字时前端会 abort 这次 fetch，这里同步掐断上游 LLM 请求，
@@ -772,11 +946,44 @@ app.post('/complete', async (req, res) => {
   });
 
   try {
-    const text = await completeInline({ before, heading, signal: controller.signal });
-    if (!res.writableEnded) res.json({ text });
+    const { text, sources } = await completeInline({ before, heading, signal: controller.signal, knowledge, projectId });
+    if (!res.writableEnded) {
+      res.json({
+        text,
+        sources: sources.map((c) => ({
+          docId: c.docId,
+          filename: c.filename,
+          chunkIndex: c.chunkIndex,
+          snippet: c.text.slice(0, 120),
+        })),
+      });
+    }
   } catch (err) {
     if (controller.signal.aborted) return;
     logger.error(`[complete] ${err instanceof Error ? err.message : String(err)}`);
+    if (!res.writableEnded) res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// 后台增量校对：编辑器停手一段时间后对当前段落跑一次，独立于 /complete 的续写链路
+app.post('/lint', async (req, res) => {
+  const text = String(req.body?.text ?? '');
+  const heading = String(req.body?.heading ?? '').trim() || undefined;
+  const projectId = String(req.body?.projectId ?? '').trim() || undefined;
+  if (text.trim().length < 20) {
+    res.json({ issues: [] });
+    return;
+  }
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  try {
+    const issues = await lintParagraph({ text, heading, projectId, signal: controller.signal });
+    if (!res.writableEnded) res.json({ issues });
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    logger.error(`[lint] ${err instanceof Error ? err.message : String(err)}`);
     if (!res.writableEnded) res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });

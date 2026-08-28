@@ -16,13 +16,22 @@ const { expandWithAdjacentChunks, mergeSearchCandidates } = await import('../src
 const { explicitSourceScope, readScope } = await import('../src/services/weaviate.js');
 const {
   addProjectSource,
+  addGlossaryTerm,
   appendMessage,
   commitDocumentVersion,
+  createDocumentSnapshot,
   createProject,
   createSession,
+  deleteProject,
+  getCompletionStats,
+  getStyleGuide,
   initDb,
+  listDocumentSnapshots,
+  listGlossaryTerms,
   listMessages,
   listProjectSources,
+  recordCompletionEvent,
+  setStyleGuide,
   setProjectSourceEnabled,
   upsertDocument,
 } = await import('../src/services/db.js');
@@ -113,5 +122,15 @@ assert.equal(refs.some((r) => r.docId === 'common-v1'), false, '旧 docId 挂载
 
 const restored = listMessages(session.id);
 assert.equal(restored[0]?.sources[0]?.stale, true, '历史引用在来源更新后标记为 stale');
+
+createDocumentSnapshot('project-a', { html: '<p>版本正文</p>' }, '删除测试');
+recordCompletionEvent('project-a', 'shown', true);
+setStyleGuide('project-a', '正式语气');
+addGlossaryTerm('term-a', 'project-a', 'RAG', '检索增强生成');
+deleteProject('project-a');
+assert.deepEqual(listDocumentSnapshots('project-a'), [], '删除项目时同步清理正文快照');
+assert.deepEqual(getCompletionStats('project-a', 0), { shown: 0, accepted: 0, dismissed: 0, acceptanceRate: 0 }, '删除项目时同步清理续写埋点');
+assert.equal(getStyleGuide('project-a'), '', '删除项目时同步清理写作风格');
+assert.deepEqual(listGlossaryTerms('project-a'), [], '删除项目时同步清理术语表');
 
 console.log('RAG 核心状态测试全部通过 ✓');

@@ -51,6 +51,8 @@ export function TopBar({
   onExportMd,
   onExportHtml,
   onScanDocument,
+  onOpenVersionHistory,
+  onOpenGlossary,
   theme,
   onCycleTheme,
 }: {
@@ -64,6 +66,8 @@ export function TopBar({
   onExportMd: () => void;
   onExportHtml: () => void;
   onScanDocument: () => void;
+  onOpenVersionHistory: () => void;
+  onOpenGlossary: () => void;
   theme: ThemePref;
   onCycleTheme: () => void;
 }) {
@@ -116,6 +120,8 @@ export function TopBar({
             { key: 'upload', content: '导入文档…', onSelect: () => fileInputRef.current?.click() },
             { key: 'add-source', content: '添加知识库来源…', onSelect: onAddSource },
             { key: 'scan', content: 'AI 审阅全文…', onSelect: onScanDocument },
+            { key: 'version-history', content: '版本历史…', onSelect: onOpenVersionHistory },
+            { key: 'glossary', content: '术语表与风格…', onSelect: onOpenGlossary },
             { key: 'export-md', content: '导出为 Markdown', onSelect: onExportMd },
             { key: 'export-html', content: '导出为 HTML', onSelect: onExportHtml },
           ]}

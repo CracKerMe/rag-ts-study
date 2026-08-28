@@ -3,8 +3,8 @@ import { fetchWithRetry, postJson } from '../http.js';
 import { assertEmbeddingIndexConfig, initDb } from './db.js';
 
 export interface Embedder {
-  embed(texts: string[]): Promise<number[][]>;
-  embedOne(text: string): Promise<number[]>;
+  embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
+  embedOne(text: string, signal?: AbortSignal): Promise<number[]>;
 }
 
 export function createEmbedder(): Embedder {
@@ -12,7 +12,7 @@ export function createEmbedder(): Embedder {
   const url = `${baseUrl.replace(/\/+$/, '')}/embeddings`;
   const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
 
-  async function embed(texts: string[]): Promise<number[][]> {
+  async function embed(texts: string[], signal?: AbortSignal): Promise<number[][]> {
     if (texts.length === 0) return [];
 
     const body: Record<string, unknown> = { model, input: texts };
@@ -20,7 +20,7 @@ export function createEmbedder(): Embedder {
     if (dimensions && /^text-embedding-3/i.test(model)) body.dimensions = dimensions;
 
     const res = await fetchWithRetry(() =>
-      postJson(url, headers, body, `Embedding（${texts.length} 条）`, { timeoutMs: config.retrieval.timeoutMs }),
+      postJson(url, headers, body, `Embedding（${texts.length} 条）`, { timeoutMs: config.retrieval.timeoutMs, signal }),
     );
     const json = (await res.json()) as { data?: Array<{ index?: number; embedding?: unknown }> };
     const data = json?.data;
@@ -56,7 +56,7 @@ export function createEmbedder(): Embedder {
 
   return {
     embed,
-    embedOne: async (text: string) => (await embed([text]))[0],
+    embedOne: async (text: string, signal?: AbortSignal) => (await embed([text], signal))[0],
   };
 }
 

@@ -117,6 +117,38 @@ export function initDb(): Database.Database {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_custom_actions_project ON custom_quick_actions(project_id);
+    CREATE TABLE IF NOT EXISTS completion_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      event TEXT NOT NULL,
+      grounded INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_completion_events_project ON completion_events(project_id, created_at);
+    CREATE TABLE IF NOT EXISTS document_snapshots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      html TEXT NOT NULL,
+      source TEXT,
+      format TEXT,
+      chunks INTEGER NOT NULL DEFAULT 0,
+      label TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_document_snapshots_project ON document_snapshots(project_id, created_at);
+    CREATE TABLE IF NOT EXISTS project_style_guide (
+      project_id TEXT PRIMARY KEY,
+      content TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS glossary_terms (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      term TEXT NOT NULL,
+      definition TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_glossary_terms_project ON glossary_terms(project_id);
   `);
   return db;
 }
@@ -189,6 +221,10 @@ export function deleteProject(id: string): void {
     database.prepare('DELETE FROM document_content WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM agent_presets WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM custom_quick_actions WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM completion_events WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM document_snapshots WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM project_style_guide WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM glossary_terms WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
   });
   tx(id);
@@ -944,4 +980,178 @@ export function updateCustomAction(
 
 export function deleteCustomAction(id: string): void {
   d().prepare('DELETE FROM custom_quick_actions WHERE id = ?').run(id);
+}
+
+// ---------- completion_events（行内自动续写的曝光/采纳/放弃埋点，用于自适应与效果观测） ----------
+
+export type CompletionEvent = 'shown' | 'accepted' | 'dismissed';
+
+export function recordCompletionEvent(projectId: string, event: CompletionEvent, grounded: boolean): void {
+  d()
+    .prepare('INSERT INTO completion_events (project_id, event, grounded, created_at) VALUES (?, ?, ?, ?)')
+    .run(projectId, event, grounded ? 1 : 0, Date.now());
+}
+
+export interface CompletionStats {
+  shown: number;
+  accepted: number;
+  dismissed: number;
+  acceptanceRate: number;
+}
+
+/** 只统计最近 sinceMs 内的曝光，太老的样本对「当前该不该更保守」没有参考价值 */
+export function getCompletionStats(projectId: string, sinceMs: number): CompletionStats {
+  const row = d()
+    .prepare(
+      `SELECT
+         SUM(CASE WHEN event = 'shown' THEN 1 ELSE 0 END) as shown,
+         SUM(CASE WHEN event = 'accepted' THEN 1 ELSE 0 END) as accepted,
+         SUM(CASE WHEN event = 'dismissed' THEN 1 ELSE 0 END) as dismissed
+       FROM completion_events WHERE project_id = ? AND created_at >= ?`,
+    )
+    .get(projectId, sinceMs) as { shown: number | null; accepted: number | null; dismissed: number | null };
+  const shown = row.shown ?? 0;
+  const accepted = row.accepted ?? 0;
+  const dismissed = row.dismissed ?? 0;
+  return { shown, accepted, dismissed, acceptanceRate: shown > 0 ? accepted / shown : 0 };
+}
+
+// ---------- document_snapshots（正文版本历史：自动快照 + 手动命名快照） ----------
+
+/** 自动快照最多保留这么多条，命名（手动）快照不受此上限约束 */
+const AUTO_SNAPSHOT_CAP = 50;
+
+export interface DocumentSnapshotListRow {
+  id: number;
+  source: string | null;
+  format: string | null;
+  chunks: number;
+  label: string | null;
+  createdAt: number;
+}
+
+export interface DocumentSnapshotRow extends DocumentSnapshotListRow {
+  html: string;
+}
+
+export function createDocumentSnapshot(
+  projectId: string,
+  input: { html: string; source?: string | null; format?: string | null; chunks?: number },
+  label?: string,
+): DocumentSnapshotRow {
+  const now = Date.now();
+  const row = {
+    projectId,
+    html: input.html,
+    source: input.source ?? null,
+    format: input.format ?? null,
+    chunks: input.chunks ?? 0,
+    label: label?.trim() || null,
+    createdAt: now,
+  };
+  const info = d()
+    .prepare(
+      'INSERT INTO document_snapshots (project_id, html, source, format, chunks, label, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run(row.projectId, row.html, row.source, row.format, row.chunks, row.label, row.createdAt);
+  // 只裁剪没打标签的自动快照，手动保存的版本用户自己管理，永不被自动清理
+  d()
+    .prepare(
+      `DELETE FROM document_snapshots WHERE project_id = ? AND label IS NULL AND id NOT IN (
+         SELECT id FROM document_snapshots WHERE project_id = ? AND label IS NULL ORDER BY created_at DESC LIMIT ?
+       )`,
+    )
+    .run(projectId, projectId, AUTO_SNAPSHOT_CAP);
+  return { id: Number(info.lastInsertRowid), ...row };
+}
+
+/** 最近一条快照的 html，供自动快照前判断"内容有没有变"，避免每次自动保存都白存一份重复的 */
+export function latestDocumentSnapshotHtml(projectId: string): { html: string; createdAt: number } | undefined {
+  return d()
+    .prepare('SELECT html, created_at as createdAt FROM document_snapshots WHERE project_id = ? ORDER BY created_at DESC LIMIT 1')
+    .get(projectId) as { html: string; createdAt: number } | undefined;
+}
+
+export function listDocumentSnapshots(projectId: string): DocumentSnapshotListRow[] {
+  return d()
+    .prepare(
+      'SELECT id, source, format, chunks, label, created_at as createdAt FROM document_snapshots WHERE project_id = ? ORDER BY created_at DESC',
+    )
+    .all(projectId) as DocumentSnapshotListRow[];
+}
+
+export function getDocumentSnapshot(projectId: string, id: number): DocumentSnapshotRow | undefined {
+  return d()
+    .prepare(
+      'SELECT id, html, source, format, chunks, label, created_at as createdAt FROM document_snapshots WHERE project_id = ? AND id = ?',
+    )
+    .get(projectId, id) as DocumentSnapshotRow | undefined;
+}
+
+export function deleteDocumentSnapshot(projectId: string, id: number): void {
+  d().prepare('DELETE FROM document_snapshots WHERE project_id = ? AND id = ?').run(projectId, id);
+}
+
+// ---------- project_style_guide + glossary_terms（项目级写作风格与术语表，注入续写/Agent 的系统提示） ----------
+
+export function getStyleGuide(projectId: string): string {
+  const row = d().prepare('SELECT content FROM project_style_guide WHERE project_id = ?').get(projectId) as
+    | { content: string }
+    | undefined;
+  return row?.content ?? '';
+}
+
+export function setStyleGuide(projectId: string, content: string): void {
+  d()
+    .prepare(
+      `INSERT INTO project_style_guide (project_id, content, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
+    )
+    .run(projectId, content, Date.now());
+}
+
+export interface GlossaryTermRow {
+  id: string;
+  term: string;
+  definition: string;
+  createdAt: number;
+}
+
+export function listGlossaryTerms(projectId: string): GlossaryTermRow[] {
+  return d()
+    .prepare('SELECT id, term, definition, created_at as createdAt FROM glossary_terms WHERE project_id = ? ORDER BY term ASC')
+    .all(projectId) as GlossaryTermRow[];
+}
+
+export function addGlossaryTerm(id: string, projectId: string, term: string, definition: string): GlossaryTermRow {
+  const createdAt = Date.now();
+  d()
+    .prepare('INSERT INTO glossary_terms (id, project_id, term, definition, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, projectId, term, definition, createdAt);
+  return { id, term, definition, createdAt };
+}
+
+export function updateGlossaryTerm(id: string, projectId: string, patch: { term?: string; definition?: string }): void {
+  if (patch.term !== undefined) d().prepare('UPDATE glossary_terms SET term = ? WHERE id = ? AND project_id = ?').run(patch.term, id, projectId);
+  if (patch.definition !== undefined)
+    d().prepare('UPDATE glossary_terms SET definition = ? WHERE id = ? AND project_id = ?').run(patch.definition, id, projectId);
+}
+
+export function deleteGlossaryTerm(id: string, projectId: string): void {
+  d().prepare('DELETE FROM glossary_terms WHERE id = ? AND project_id = ?').run(id, projectId);
+}
+
+/**
+ * 拼出注入续写 / Agent 系统提示的项目上下文块；风格与术语表都为空时返回空串，
+ * 调用方按空串跳过注入，不给提示词平添一段没用的空标题。
+ */
+export function buildProjectContextPrompt(projectId: string): string {
+  const style = getStyleGuide(projectId).trim();
+  const terms = listGlossaryTerms(projectId);
+  const parts: string[] = [];
+  if (style) parts.push(`写作风格要求：\n${style}`);
+  if (terms.length > 0) {
+    parts.push(`项目术语表（术语的写法与含义须与此保持一致）：\n${terms.map((t) => `- ${t.term}：${t.definition}`).join('\n')}`);
+  }
+  return parts.join('\n\n');
 }

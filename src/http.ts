@@ -2,6 +2,13 @@ import { logger } from './logger.js';
 
 export interface HttpOptions {
   timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+function requestSignal(opts: HttpOptions): AbortSignal | undefined {
+  const timeout = opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined;
+  if (opts.signal && timeout) return AbortSignal.any([opts.signal, timeout]);
+  return opts.signal ?? timeout;
 }
 
 async function ensureOk(res: Response, context: string): Promise<Response> {
@@ -24,7 +31,7 @@ export async function postJson(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
-    signal: opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined,
+    signal: requestSignal(opts),
   });
   return ensureOk(res, context);
 }
@@ -40,7 +47,7 @@ export async function postForm(
     method: 'POST',
     headers,
     body: form,
-    signal: opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined,
+    signal: requestSignal(opts),
   });
   return ensureOk(res, context);
 }

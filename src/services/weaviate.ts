@@ -19,7 +19,9 @@ function headers(): Record<string, string> {
  * `waitForReady` 是例外——它本来就是"轮询直到就绪"的设计，不需要再套一层重试。
  */
 function wFetch(url: string, init: RequestInit): Promise<Response> {
-  return fetchWithRetry(() => fetch(url, { ...init, signal: AbortSignal.timeout(config.retrieval.timeoutMs) }));
+  const timeout = AbortSignal.timeout(config.retrieval.timeoutMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetchWithRetry(() => fetch(url, { ...init, signal }));
 }
 
 export interface UpsertRecord {
@@ -257,7 +259,13 @@ function dropLegacy(items: Array<Record<string, unknown>>): Array<Record<string,
 }
 
 /** 向量相似度检索 Top-K；传入 docIds 时只在这些文档范围内检索，空数组直接返回空结果 */
-export async function nearVectorSearch(vector: number[], limit: number, projectId: string, docIds?: string[]): Promise<RetrievedChunk[]> {
+export async function nearVectorSearch(
+  vector: number[],
+  limit: number,
+  projectId: string,
+  docIds?: string[],
+  signal?: AbortSignal,
+): Promise<RetrievedChunk[]> {
   if (docIds && docIds.length === 0) return [];
   const { className } = config.weaviate;
   const where = buildWhere(queryScope(projectId, docIds), docIds);
@@ -267,6 +275,7 @@ export async function nearVectorSearch(vector: number[], limit: number, projectI
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ query }),
+    signal,
   });
   if (!res.ok) {
     throw new Error(`[weaviate] GraphQL 查询失败 (HTTP ${res.status}): ${await res.text().catch(() => '')}`);
@@ -290,7 +299,13 @@ export async function nearVectorSearch(vector: number[], limit: number, projectI
 }
 
 /** 纯 BM25 关键词检索：仅用于识别"真正命中关键词"的分块，给 hybridSearch 的零命中降权做依据 */
-async function bm25HitKeys(queryText: string, limit: number, projectId: string, docIds?: string[]): Promise<Set<string>> {
+async function bm25HitKeys(
+  queryText: string,
+  limit: number,
+  projectId: string,
+  docIds?: string[],
+  signal?: AbortSignal,
+): Promise<Set<string>> {
   const { className } = config.weaviate;
   const bm25 = { query: queryText, properties: ['text'] };
   const where = buildWhere(queryScope(projectId, docIds), docIds);
@@ -300,6 +315,7 @@ async function bm25HitKeys(queryText: string, limit: number, projectId: string, 
     method: 'POST',
     headers: headers(),
     body: JSON.stringify({ query }),
+    signal,
   });
   if (!res.ok) {
     throw new Error(`[weaviate] GraphQL 查询失败 (HTTP ${res.status}): ${await res.text().catch(() => '')}`);
@@ -328,6 +344,7 @@ export async function hybridSearch(
   alpha: number,
   projectId: string,
   docIds?: string[],
+  signal?: AbortSignal,
 ): Promise<RetrievedChunk[]> {
   if (docIds && docIds.length === 0) return [];
   const { className } = config.weaviate;
@@ -345,8 +362,9 @@ export async function hybridSearch(
       method: 'POST',
       headers: headers(),
       body: JSON.stringify({ query }),
+      signal,
     }),
-    bm25HitKeys(queryText, Math.max(limit * 3, 30), projectId, docIds),
+    bm25HitKeys(queryText, Math.max(limit * 3, 30), projectId, docIds, signal),
   ]);
   if (!res.ok) {
     throw new Error(`[weaviate] GraphQL 查询失败 (HTTP ${res.status}): ${await res.text().catch(() => '')}`);

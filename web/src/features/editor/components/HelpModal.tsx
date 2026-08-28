@@ -14,6 +14,9 @@ const ROWS: Array<{ label: string; keys: string[] }> = [
   { label: "拒绝当前改动", keys: [MOD, "⌫"] },
   { label: "聚焦 Agent 输入框", keys: [MOD, "J"] },
   { label: "采纳自动续写", keys: ["Tab"] },
+  { label: "只采纳续写的一小段", keys: [MOD, "→"] },
+  { label: "手动触发自动续写", keys: ["⌥", "\\"] },
+  { label: "换一条自动续写", keys: ["⌥", "]"] },
   { label: "收起 / 展开 Agent 面板", keys: [MOD, "\\"] },
   { label: "在改动之间跳转", keys: ["⇧", "⌥", "↑/↓"] },
 ];

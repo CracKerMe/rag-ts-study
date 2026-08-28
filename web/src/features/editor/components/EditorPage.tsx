@@ -12,7 +12,7 @@ import { fetchCustomActions } from "@/features/custom-actions/api/custom-actions
 import { CustomActionsDialog } from "@/features/custom-actions/components/CustomActionsDialog";
 import { toSelectionAction } from "@/features/custom-actions/lib/to-selection-action";
 import type { CustomQuickAction } from "@/types/agent";
-import { fetchDocument, reindexDocument, saveDocument } from "@/features/editor/api/document";
+import { fetchDocument, reindexDocument, saveDocument, type SavedDocument } from "@/features/editor/api/document";
 import { getCleanHTML } from "@/features/editor/lib/clean-html";
 import { useAgentRail } from "@/features/agent/hooks/useAgentRail";
 import { useAgentRunner } from "@/features/agent/hooks/useAgentRunner";
@@ -31,6 +31,7 @@ import { useDocStats } from "@/features/editor/hooks/useDocStats";
 import { useEditorInstance } from "@/features/editor/hooks/useEditorInstance";
 import { useEditorShortcuts } from "@/features/editor/hooks/useEditorShortcuts";
 import { useInlineCompletion } from "@/features/editor/hooks/useInlineCompletion";
+import { useBackgroundLint } from "@/features/editor/hooks/useBackgroundLint";
 import { useProject } from "@/features/projects/hooks/useProject";
 import type { SourcesPanelHandle } from "@/features/sources/components/SourcesPanel";
 import { TopBar } from "@/components/layout/TopBar";
@@ -73,6 +74,8 @@ export function EditorPage() {
   const [docMeta, setDocMeta] = useState({ name: "未导入文档", loaded: false, format: "", chunks: 0 });
   const [status, setStatus] = useState({ running: false, text: "" });
   const [helpOpen, setHelpOpen] = useState(false);
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [previewSource, setPreviewSource] = useState<{ docId: string; filename: string } | null>(null);
   const [mode, setMode] = useState<AgentMode>("agent");
@@ -119,11 +122,13 @@ export function EditorPage() {
       bubbleRef.current?.refresh(agent.runningRef.current);
       chips.sync();
       completion.schedule();
+      lint.schedule(false);
     },
     onTransaction: () => {},
     onUpdate: () => {
       chips.sync();
       completion.schedule();
+      lint.schedule(true);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
         if (!editor) return;
@@ -172,9 +177,23 @@ export function EditorPage() {
   // 正文里同时存在原文和新文时，拿它当续写上下文只会得到胡言乱语，所以有待审阅的 diff 就不续写
   const completion = useInlineCompletion(
     editor,
+    projectId,
     () =>
       !!editor &&
       editor.isFocused &&
+      !agent.runningRef.current &&
+      !palette.openRef.current &&
+      !confirmOpen() &&
+      !addSourceOpen &&
+      listSuggestions(editor).length === 0,
+  );
+
+  // 后台校对与续写共用同一套闸门：Agent 在跑、浮层打开、有待审阅 diff 时都不该悄悄发起新请求
+  const lint = useBackgroundLint(
+    editor,
+    projectId,
+    () =>
+      !!editor &&
       !agent.runningRef.current &&
       !palette.openRef.current &&
       !confirmOpen() &&
@@ -278,6 +297,8 @@ export function EditorPage() {
     closePalette: palette.hide,
     toggleAgentRail: rail.toggle,
     cancelCompletion: completion.cancel,
+    triggerCompletion: completion.trigger,
+    regenerateCompletion: completion.regenerate,
     agentRunning: () => agent.runningRef.current,
     stopAgent: agent.stop,
   });
@@ -295,6 +316,8 @@ export function EditorPage() {
         onExportMd={() => void docIo.exportMd()}
         onExportHtml={() => void docIo.exportHtml()}
         onScanDocument={() => agent.run(SCAN_PROMPT, "ask")}
+        onOpenVersionHistory={() => setVersionHistoryOpen(true)}
+        onOpenGlossary={() => setGlossaryOpen(true)}
         theme={theme}
         onCycleTheme={cycleTheme}
       />
@@ -311,7 +334,14 @@ export function EditorPage() {
           completion={{
             enabled: completion.enabled,
             phase: completion.phase,
+            useKnowledge: completion.useKnowledge,
+            speed: completion.speed,
+            projectId,
             onToggle: () => completion.setEnabled(!completion.enabled),
+            onToggleKnowledge: () => completion.setUseKnowledge(!completion.useKnowledge),
+            onSpeedChange: completion.setSpeed,
+            lintEnabled: lint.enabled,
+            onToggleLint: () => lint.setEnabled(!lint.enabled),
           }}
           onSetLink={() => {
             if (editor) void docIo.setLink(editor);
@@ -391,6 +421,29 @@ export function EditorPage() {
           onManageCustomActions: () => setCustomActionsOpen(true),
         }}
         help={{ open: helpOpen, onClose: () => setHelpOpen(false) }}
+        versionHistory={{
+          open: versionHistoryOpen,
+          onClose: () => setVersionHistoryOpen(false),
+          onRestored: (doc: SavedDocument) => {
+            if (!editor) return;
+            const html = doc.html || "<p></p>";
+            editor.commands.setContent(html, false);
+            setDocMeta({ name: doc.source ?? "未命名文档", loaded: true, format: doc.format ?? "", chunks: doc.chunks });
+            stats.refresh();
+            chips.sync();
+            if (doc.source) {
+              const markdown = turndown.turndown(html).trim();
+              void reindexDocument(projectId, markdown)
+                .then(async (chunks) => {
+                  if (activeProjectRef.current !== projectId) return;
+                  setDocMeta((current) => ({ ...current, chunks }));
+                  await sourcesPanelRef.current?.refresh();
+                })
+                .catch((err) => toast(`版本已恢复，但知识库索引更新失败：${err instanceof Error ? err.message : String(err)}`, "err"));
+            }
+          },
+        }}
+        glossary={{ open: glossaryOpen, onClose: () => setGlossaryOpen(false) }}
         addSource={{
           open: addSourceOpen,
           enabledDocIds: () => sourcesPanelRef.current?.enabledDocIds() ?? [],
