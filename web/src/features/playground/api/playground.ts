@@ -1,5 +1,5 @@
 import type { PreviewChunk } from '@/features/sources/api/sources';
-import type { RetrieveTrace, SearchMode, SourceChunk, SourceDoc } from '@/types/agent';
+import type { RetrieveTrace, SearchMode, SourceChunk, SourceDoc, Trajectory, TrajectoryEvent, TrajectoryHeader } from '@/types/agent';
 
 /**
  * Playground 走的是「公共库桶」（服务端的 COMMON_PROJECT_ID）专属的一组 legacy 路由：
@@ -44,11 +44,18 @@ export type AskStreamEvent =
   | { type: 'delta'; content?: string }
   | { type: 'trace'; trace?: RetrieveTrace }
   | { type: 'sources'; sources?: SourceChunk[] }
+  /** 轨迹会话头：本轮归属的会话、轮次 id 与血缘，随后才是逐条事件 */
+  | { type: 'trajectory_header'; header?: TrajectoryHeader; turnId?: string }
+  | { type: 'trajectory'; event?: TrajectoryEvent }
   | { type: 'done' }
   | { type: 'error'; message?: string };
 
 export interface AskOptions {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  /** 轨迹会话 id：让同一浏览器里的多轮追加进同一个 JSONL，缺省时由服务端新建并回传 */
+  sessionId?: string;
+  /** 重新生成时传被重跑那轮的 turnId，落进轨迹血缘（lineage.reason = 'regenerate'） */
+  parentTurnId?: string | null;
   /** 限定检索范围；undefined 表示全库，[] 表示用户关掉了所有来源 */
   docIds?: string[];
   topK?: number;
@@ -58,11 +65,11 @@ export interface AskOptions {
 
 /** 流式问答：返回原始 Response，调用方自己拿 readSSELines 逐行解析 —— 这里不该替调用方决定怎么消费流 */
 export async function askQuestion(question: string, options: AskOptions = {}): Promise<Response> {
-  const { history = [], docIds, topK, searchMode, signal } = options;
+  const { history = [], docIds, topK, searchMode, sessionId, parentTurnId, signal } = options;
   const res = await fetch('/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question, history, docIds, topK, searchMode }),
+    body: JSON.stringify({ question, history, docIds, topK, searchMode, sessionId, parentTurnId }),
     signal,
   });
   if (!res.ok) {
@@ -70,4 +77,14 @@ export async function askQuestion(question: string, options: AskOptions = {}): P
     throw new Error(data.error || `HTTP ${res.status}`);
   }
   return res;
+}
+
+/** 读回一条完整轨迹（含服务端落盘的历史轮次），比浏览器里留的那份更全 */
+export async function fetchTrajectory(sessionId: string): Promise<Trajectory> {
+  return readJson<Trajectory>(await fetch(`/trajectories/${encodeURIComponent(sessionId)}`));
+}
+
+/** JSONL 下载地址：直接指向服务端落盘文件，不在前端二次拼装，避免与真正的日志出现偏差 */
+export function trajectoryDownloadUrl(sessionId: string): string {
+  return `/trajectories/${encodeURIComponent(sessionId)}?format=jsonl`;
 }

@@ -12,6 +12,7 @@ import { completeInline } from './complete.js';
 import { lintParagraph } from './lint.js';
 import { runAgent } from './agent/loop.js';
 import { TOOL_CATALOG } from './agent/tools.js';
+import { TrajectoryRecorder, listTrajectories, persistTrajectory, readTrajectory, readTrajectoryRaw } from './agent/trajectory.js';
 import type { AgentEvent, AgentMode, AgentRequest, AgentTurn, DocBlock, EditProposal } from './agent/types.js';
 import { config } from './config.js';
 import { deleteByDocId, deleteByProject, ensureSchema, listChunksByDocId, listDocs, readScope, waitForReady } from './services/weaviate.js';
@@ -959,6 +960,21 @@ app.post('/ask', async (req, res) => {
   res.on('close', () => controller.abort());
 
   const send = setupSSE(res);
+
+  // 轨迹：会话 id 由前端持有（localStorage），首轮缺省时服务端新建并随 header 事件回传。
+  // startSeq 让同一会话的多轮 seq 连续；regenerate 时前端带上被重跑那轮的 turnId 作为血缘父节点。
+  const sessionId = /^[A-Za-z0-9_-]{1,64}$/.test(String(req.body?.sessionId ?? '')) ? String(req.body.sessionId) : undefined;
+  const parentTurnId = String(req.body?.parentTurnId ?? '').trim() || null;
+  const previous = sessionId ? readTrajectory(sessionId) : null;
+  const trajectory = new TrajectoryRecorder({
+    sessionId,
+    workspace: COMMON_PROJECT_ID,
+    parentTurnId,
+    startSeq: previous?.events.at(-1)?.seq ?? 0,
+    onEvent: (event) => send({ type: 'trajectory', event }),
+  });
+  send({ type: 'trajectory_header', header: trajectory.header, turnId: trajectory.turnId });
+
   try {
     const { sources } = await answerQuestion(
       question,
@@ -966,15 +982,51 @@ app.post('/ask', async (req, res) => {
       (token) => send({ type: 'delta', content: token }),
       controller.signal,
       history,
-      { docIds, topK, searchMode, onTrace: (trace) => send({ type: 'trace', trace }) },
+      { docIds, topK, searchMode, trajectory, onTrace: (trace) => send({ type: 'trace', trace }) },
     );
     send({ type: 'sources', sources });
     send({ type: 'done' });
   } catch (err) {
-    if (!controller.signal.aborted) send({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+    const message = err instanceof Error ? err.message : String(err);
+    // 中止也要留痕：轨迹的价值就在于「这轮为什么没答完」事后还查得到
+    trajectory.record('error', { message, aborted: controller.signal.aborted }, 'log-only');
+    if (!controller.signal.aborted) send({ type: 'error', message });
   } finally {
+    persistTrajectory(trajectory.snapshot());
     res.end();
   }
+});
+
+/** 轨迹列表：按最近更新排序，供「轨迹」面板/离线分析挑会话 */
+app.get('/trajectories', (_req, res) => {
+  res.json({ trajectories: listTrajectories() });
+});
+
+/**
+ * 读回一条轨迹。默认返回结构化 JSON；?format=jsonl 时原样吐出落盘的 JSONL，
+ * 便于直接 `curl -O` 拿去做离线评测或重放。
+ */
+app.get('/trajectories/:sessionId', (req, res) => {
+  const sessionId = String(req.params.sessionId);
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(sessionId)) {
+    res.status(400).json({ error: '非法的 sessionId' });
+    return;
+  }
+  if (req.query.format === 'jsonl') {
+    const raw = readTrajectoryRaw(sessionId);
+    if (raw === null) {
+      res.status(404).json({ error: '轨迹不存在' });
+      return;
+    }
+    res.type('application/x-ndjson').set('Content-Disposition', `attachment; filename="${sessionId}.jsonl"`).send(raw);
+    return;
+  }
+  const trajectory = readTrajectory(sessionId);
+  if (!trajectory) {
+    res.status(404).json({ error: '轨迹不存在' });
+    return;
+  }
+  res.json(trajectory);
 });
 
 // Agent Editor 改进（SSE）：选中文本 + 指令 -> 召回 -> LLM 流式改写
@@ -1247,6 +1299,7 @@ async function bootstrap(): Promise<void> {
     logger.info('  - 上传入库: POST /upload 或 /ingest (multipart, 字段 file)');
     logger.info('  - 检索来源: GET /sources · DELETE /sources/:docId');
     logger.info('  - 流式问答: POST /ask');
+    logger.info('  - 问答轨迹: GET /trajectories, GET /trajectories/:sessionId[?format=jsonl]');
     logger.info('  - 行内续写: POST /complete');
     logger.info('  - 编辑器改进: POST /improve (SSE)');
     logger.info('  - Agent 主循环: POST /agent (SSE, 工具调用)');

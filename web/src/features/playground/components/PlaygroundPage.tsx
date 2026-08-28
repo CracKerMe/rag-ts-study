@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRightIcon,
   CaretDownIcon,
@@ -11,11 +11,12 @@ import {
 } from '@phosphor-icons/react'
 import { KnowledgePanel } from '@/features/playground/components/KnowledgePanel'
 import { ChatPanel } from '@/features/playground/components/ChatPanel'
+import { TrajectoryPanel, turnsOf } from '@/features/playground/components/TrajectoryPanel'
 import { RetrievalSettingsButton, RetrievalSettingsDialog } from '@/features/playground/components/RetrievalSettings'
 import { usePlaygroundSources } from '@/features/playground/hooks/usePlaygroundSources'
 import { usePlaygroundChat } from '@/features/playground/hooks/usePlaygroundChat'
 import { fetchSourceChunks } from '@/features/playground/api/playground'
-import { loadRetrieval, saveRetrieval, type RetrievalSettings } from '@/features/playground/storage'
+import { loadRetrieval, loadTrajectorySession, saveRetrieval, type RetrievalSettings } from '@/features/playground/storage'
 import { SourcePreviewModal } from '@/features/sources/components/SourcePreviewModal'
 import { ToastHost } from '@/components/overlays/ToastHost'
 import { ConfirmHost, confirmDialog } from '@/components/overlays/ConfirmHost'
@@ -42,6 +43,10 @@ export function PlaygroundPage() {
   const ThemeIcon = THEME_ICON[theme]
   const askContext = { docIds: library.askDocIds, retrieval }
 
+  // 轨迹侧栏在第一次提问后才出现：没有对话时它只会是一块空面板，白占掉三分之一屏宽
+  const turns = useMemo(() => turnsOf(chat.messages, chat.live), [chat.messages, chat.live])
+  const showTrajectory = turns.length > 0
+
   async function clearChat() {
     if (chat.messages.length === 0) return
     const ok = await confirmDialog({ title: '清空对话', body: '当前会话的全部问答与来源都会被清除，无法恢复。', okLabel: '清空', danger: true })
@@ -50,7 +55,7 @@ export function PlaygroundPage() {
 
   return (
     <main className="ed-canvas min-h-screen text-ed-text antialiased">
-      <div className="mx-auto max-w-[1200px] px-5 pb-12 pt-6">
+      <div className={`mx-auto px-5 pb-12 pt-6 transition-[max-width] duration-300 ${showTrajectory ? 'max-w-[1560px]' : 'max-w-[1200px]'}`}>
         <header className="flex flex-wrap items-center gap-3 py-2 pb-5">
           <div className="grid h-9 w-9 flex-none place-items-center rounded-lg bg-[image:var(--ed-grad)] text-lg font-bold text-white shadow-[0_4px_14px_rgba(109,91,252,0.35)]">R</div>
           <div className="mr-auto">
@@ -81,7 +86,11 @@ export function PlaygroundPage() {
           </Button>
         </header>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[320px_minmax(0,1fr)] lg:items-start">
+        <div
+          className={`grid grid-cols-1 gap-4 lg:items-start ${
+            showTrajectory ? 'lg:grid-cols-[300px_minmax(0,1fr)_360px]' : 'lg:grid-cols-[320px_minmax(0,1fr)]'
+          }`}
+        >
           <div className="lg:contents">
             <button
               type="button"
@@ -122,6 +131,8 @@ export function PlaygroundPage() {
             onRegenerate={(id) => chat.regenerate(id, askContext)}
             onPreview={setPreview}
           />
+
+          {showTrajectory ? <TrajectoryPanel turns={turns} sessionId={loadTrajectorySession()} /> : null}
         </div>
       </div>
 

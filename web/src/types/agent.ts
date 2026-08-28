@@ -173,6 +173,51 @@ export interface RetrieveTrace {
   strategy?: RetrieveStrategy;
 }
 
+/* ------------------------------------------------------------ 问答轨迹 ---- */
+
+/** 与 src/agent/trajectory.ts 的 TrajectorySurface 保持一致 */
+export type TrajectorySurface = 'current' | 'shadowed' | 'log-only';
+
+/** 与 src/agent/trajectory.ts 的 TrajectoryEventType 保持一致（封闭事件表） */
+export type TrajectoryEventType =
+  | 'turn_start'
+  | 'user_message'
+  | 'system_prompt'
+  | 'history_injection'
+  | 'query_rewrite'
+  | 'retrieval'
+  | 'context_injection'
+  | 'model_request'
+  | 'reasoning'
+  | 'assistant_message'
+  | 'usage'
+  | 'compaction'
+  | 'turn_end'
+  | 'error';
+
+export interface TrajectoryEvent {
+  seq: number;
+  ts: number;
+  turnId: string;
+  type: TrajectoryEventType;
+  surface: TrajectorySurface;
+  payload: Record<string, unknown>;
+}
+
+export interface TrajectoryHeader {
+  version: number;
+  sessionId: string;
+  workspace: string;
+  createdAt: number;
+  lineage: { parentTurnId: string | null; reason: 'root' | 'regenerate' };
+  seedBoundary: number;
+}
+
+export interface Trajectory {
+  header: TrajectoryHeader;
+  events: TrajectoryEvent[];
+}
+
 /** 与 src/types.ts 的 RetrieveStrategy 保持一致 */
 export type RetrieveStrategy = 'search' | 'outline';
 

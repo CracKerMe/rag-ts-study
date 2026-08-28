@@ -36,6 +36,8 @@ export interface StreamOptions {
    * 单独回调出来，UI 才能在长时间"思考"期间显示进展，而不是一片空白。
    */
   onReasoning?: (token: string) => void;
+  /** 上游返回 usage 时回调（需要网关支持 stream_options.include_usage）；轨迹据此记录 token 消耗 */
+  onUsage?: (usage: TokenUsage) => void;
   signal?: AbortSignal;
   /** 覆盖 config.llm.* 里的对应字段；缺省沿用全局配置。供 Agent 预设按项目定制模型/参数使用 */
   model?: string | null;
@@ -74,20 +76,34 @@ async function ensureOk(res: Response): Promise<void> {
 export async function streamChat(messages: ChatMessage[], opts: StreamOptions = {}): Promise<string> {
   const { url, headers } = endpoint();
   const { model, temperature, maxTokens } = config.llm;
-  const body = { model, messages, stream: true, temperature, max_tokens: maxTokens };
+  // include_usage 让上游在流末尾多发一条只带 usage 的 chunk（choices 为空数组）：
+  // 不订阅 onUsage 的调用方读不到它，行为与之前完全一致。
+  const body = { model, messages, stream: true, temperature, max_tokens: maxTokens, stream_options: { include_usage: true } };
 
   const res = await fetchWithRetry(() => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: opts.signal }));
   await ensureOk(res);
 
   let full = '';
   for await (const data of readSSE(res, config.agent.llmIdleTimeoutMs)) {
-    let json: unknown;
+    let json: {
+      choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
     try {
       json = JSON.parse(data);
     } catch {
       continue;
     }
-    const delta = (json as { choices?: Array<{ delta?: { content?: string } }> })?.choices?.[0]?.delta?.content;
+    if (json?.usage) {
+      opts.onUsage?.({
+        promptTokens: json.usage.prompt_tokens ?? 0,
+        completionTokens: json.usage.completion_tokens ?? 0,
+        totalTokens: json.usage.total_tokens ?? 0,
+      });
+    }
+    const reasoning = json?.choices?.[0]?.delta?.reasoning_content;
+    if (typeof reasoning === 'string' && reasoning) opts.onReasoning?.(reasoning);
+    const delta = json?.choices?.[0]?.delta?.content;
     if (typeof delta === 'string' && delta) {
       full += delta;
       opts.onToken?.(delta);

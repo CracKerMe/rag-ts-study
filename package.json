@@ -27,7 +27,8 @@
     "test:completion": "tsx --tsconfig scripts/tsconfig.json scripts/test-completion.ts",
     "test:tools-sync": "tsx --tsconfig scripts/tsconfig.json scripts/test-tools-sync.ts",
     "test:rag-core": "tsx --tsconfig scripts/tsconfig.json scripts/test-rag-core.ts",
-    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core"
+    "test:trajectory": "tsx --tsconfig scripts/tsconfig.json scripts/test-trajectory.ts",
+    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:trajectory"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",

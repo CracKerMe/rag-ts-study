@@ -34,6 +34,7 @@ rag-ts-study/
 │   ├── agent/
 │   │   ├── types.ts            # Agent 事件协议 / 文档块 / 编辑提案类型
 │   │   ├── tools.ts            # Agent 工具集（读文档 / 检索 / 提出编辑）
+│   │   ├── trajectory.ts       # 问答轨迹：追加式事件日志 + JSONL 落盘/读回
 │   │   └── loop.ts             # Agent 主循环（LLM ↔ 工具 多轮往返）
 │   ├── eval/
 │   │   ├── types.ts            # 评测用例 / 数据集 / 报告类型
@@ -208,6 +209,35 @@ curl -N -X POST http://localhost:3000/ask \
 ```
 
 SSE 响应格式：`{"type":"delta","content":"..."}` 逐 token，随后 `{"type":"sources",...}`，最后 `{"type":"done"}`。
+流里还夹着一条 `{"type":"trajectory_header",...}` 与逐条 `{"type":"trajectory","event":{...}}`，见下一节。
+
+### 8. 问答轨迹（Trajectory）
+
+Playground 每一轮问答都会产出一份**追加式事件日志**，形态参照 DeepSeek Harness 的 session log：
+事件带全局递增的 `seq`、封闭的 `type`，以及一个 `surface` 字段标明它与模型上下文的关系——
+
+| surface | 含义 |
+| --- | --- |
+| `current` | 本轮真的进了模型上下文（system prompt、保留的历史、注入的资料、最终回答） |
+| `shadowed` | 曾属于上下文但被压缩/截断替换掉（例如超出 `AGENT_MAX_HISTORY_TURNS` 的历史轮次） |
+| `log-only` | 从未进入上下文的观测数据（查询改写、召回指标、token 用量、耗时、推理内容） |
+
+压缩用 `{ op: 'replace', start, end }` **遮蔽**而不是删除条目，因此「这条资料到底进没进 prompt」
+「被谁替换掉的」事后仍然可查。会话级元信息（格式版本、工作区、血缘、seed 边界）单独放在
+首行 header 里；**重新生成**会把被重跑那轮的 `turnId` 记成 `lineage.parentTurnId`，
+在日志里表现为一次 fork，而不是凭空多出一轮。
+
+落盘为一个会话一个 JSONL 文件（`data/trajectories/<sessionId>.jsonl`，首行 header），
+可直接 `tail` / `grep` / 手工修，也可拿去做离线评测与重放：
+
+```bash
+curl http://localhost:3000/trajectories                       # 列出全部会话轨迹
+curl "http://localhost:3000/trajectories/<sessionId>?format=jsonl" -O   # 下载原始 JSONL
+```
+
+前端在 Playground 右侧常驻一块**轨迹面板**：提问的瞬间就开始逐条出事件（比第一个 token 早得多），
+按 surface 筛选、按轮次切换、逐条展开看原始 payload，并可一键导出 JSONL。
+自测见 `pnpm test:trajectory`。
 
 ## Agent Editor（AI Native 文档工作台）
 
@@ -330,7 +360,9 @@ Agent 的每一步都会实时呈现在右侧：调用了哪个工具、参数�
 | `POST /api/projects/:projectId/agent` | **Agent 主入口（SSE）**，入参 `{ message, mode, blocks, selection?, history? }` |
 | `POST /complete` | **行内续写**，入参 `{ before, heading? }`，返回 `{ text }`；不检索知识库，客户端断开即中断上游 LLM 请求 |
 | `POST /api/projects/:projectId/improve` | 旧版一次性改写（SSE），保留兼容，入参 `{ text, action }` |
-| `POST /ask` | 知识库流式问答（SSE） |
+| `POST /ask` | 知识库流式问答（SSE），入参可带 `sessionId` / `parentTurnId` 以延续或分叉轨迹 |
+| `GET /trajectories` | 列出已落盘的问答轨迹（按最近更新排序） |
+| `GET /trajectories/:sessionId` | 读回一条轨迹；`?format=jsonl` 直接下载原始 JSONL |
 
 `/agent` 的 SSE 事件（定义见 `src/agent/types.ts`）：
 

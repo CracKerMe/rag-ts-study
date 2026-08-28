@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { SourceChunk, RetrieveTrace } from '@/types/agent';
+import type { SourceChunk, RetrieveTrace, TrajectoryEvent, TrajectoryHeader } from '@/types/agent';
 import { askQuestion } from '@/features/playground/api/playground';
 import type { ChatMessage } from '@/features/playground/storage';
-import { clearSession, loadSession, saveSession } from '@/features/playground/storage';
+import { clearSession, loadSession, loadTrajectorySession, saveSession, saveTrajectorySession } from '@/features/playground/storage';
 import type { RetrievalSettings } from '@/features/playground/storage';
 import { readSSELines } from '@/lib/sse';
 
@@ -21,6 +21,12 @@ interface AskContext {
 export function usePlaygroundChat() {
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadSession());
   const [busy, setBusy] = useState(false);
+  /**
+   * 正在进行的这一轮的轨迹。单独一份 state 而不是每来一条事件就写回 messages：
+   * 侧边栏要在提问的瞬间就开始出事件（比第一个 token 早得多），而消息列表在流式期间
+   * 每帧都在重渲染，把轨迹塞进去会让两件事互相拖累。
+   */
+  const [live, setLive] = useState<{ messageId: number; events: TrajectoryEvent[] } | null>(null);
   const nextId = useRef(0);
   const abort = useRef<AbortController | null>(null);
   const latest = useRef(messages);
@@ -44,7 +50,7 @@ export function usePlaygroundChat() {
   }
 
   const run = useCallback(
-    async (question: string, history: ReturnType<typeof historyOf>, assistantId: number, context: AskContext) => {
+    async (question: string, history: ReturnType<typeof historyOf>, assistantId: number, context: AskContext, parentTurnId?: string | null) => {
       const controller = new AbortController();
       abort.current = controller;
       setBusy(true);
@@ -59,9 +65,18 @@ export function usePlaygroundChat() {
         if (!frame) frame = requestAnimationFrame(flush);
       };
 
+      // 轨迹逐条到达，先攒着；和 delta 一样不逐条 setState，否则每条事件都要整表重渲染。
+      // 声明在 try 之外：中止/出错时也要把已经收到的那部分留给消息。
+      const trajectory: TrajectoryEvent[] = [];
+      let turnId: string | undefined;
+      // 请求还没发出去就先亮出面板：让用户看到"这一轮开始了"，而不是对着空面板等
+      setLive({ messageId: assistantId, events: [] });
+
       try {
         const response = await askQuestion(question, {
           history,
+          sessionId: loadTrajectorySession(),
+          parentTurnId,
           docIds: context.docIds,
           topK: context.retrieval.topK,
           searchMode: context.retrieval.searchMode,
@@ -71,7 +86,16 @@ export function usePlaygroundChat() {
         let trace: RetrieveTrace | undefined;
         let completed = false;
         for await (const line of readSSELines(response)) {
-          let data: { type?: string; content?: string; message?: string; sources?: SourceChunk[]; trace?: RetrieveTrace };
+          let data: {
+            type?: string;
+            content?: string;
+            message?: string;
+            sources?: SourceChunk[];
+            trace?: RetrieveTrace;
+            event?: TrajectoryEvent;
+            header?: TrajectoryHeader;
+            turnId?: string;
+          };
           try {
             data = JSON.parse(line);
           } catch {
@@ -81,27 +105,53 @@ export function usePlaygroundChat() {
             answer += data.content ?? '';
             schedule();
           } else if (data.type === 'trace') trace = data.trace;
+          else if (data.type === 'trajectory_header') {
+            // 首轮由服务端新建会话 id，记下来之后每轮都追加进同一份 JSONL
+            if (data.header?.sessionId) saveTrajectorySession(data.header.sessionId);
+            turnId = data.turnId;
+          } else if (data.type === 'trajectory' && data.event) {
+            trajectory.push(data.event);
+            // 一轮十几条事件，逐条 setState 的代价可以忽略；换来的是事件真的"边发生边出现"
+            setLive({ messageId: assistantId, events: [...trajectory] });
+          }
           else if (data.type === 'sources') sources = data.sources ?? [];
           else if (data.type === 'error') throw new Error(data.message || '回答生成失败');
           else if (data.type === 'done') completed = true;
         }
         if (!completed) throw new Error('连接意外中断，本轮回答可能不完整');
         if (frame) cancelAnimationFrame(frame);
-        updateMessage(assistantId, { sources, trace, status: undefined, text: answer.trim() ? answer : '（未生成回答）' });
+        updateMessage(assistantId, {
+          sources,
+          trace,
+          trajectory,
+          turnId,
+          status: undefined,
+          text: answer.trim() ? answer : '（未生成回答）',
+        });
       } catch (error) {
         if (frame) cancelAnimationFrame(frame);
         // 用户主动停止：已经打出来的内容是有价值的，留着并标记「已停止」，不要报错吓人。
         // fetch 与 reader.read() 在 abort 时抛的都是 AbortError。
+        // 轨迹要保留：一轮为什么中断/出错，正是最该有据可查的时候
         if (controller.signal.aborted) {
-          updateMessage(assistantId, { status: 'aborted', text: answer.trim() ? answer : '（已停止，未生成内容）' });
+          updateMessage(assistantId, {
+            status: 'aborted',
+            trajectory,
+            turnId,
+            text: answer.trim() ? answer : '（已停止，未生成内容）',
+          });
         } else {
           updateMessage(assistantId, {
             status: 'error',
+            trajectory,
+            turnId,
             text: `出错了：${error instanceof Error ? error.message : String(error)}`,
           });
         }
       } finally {
         if (abort.current === controller) abort.current = null;
+        // 收尾交给消息自己持有的那份轨迹，避免同一轮在面板里出现两个来源
+        setLive((current) => (current?.messageId === assistantId ? null : current));
         setBusy(false);
       }
     },
@@ -135,8 +185,16 @@ export function usePlaygroundChat() {
       const question = current[index - 1];
       if (question?.role !== 'user') return;
       const history = historyOf(current.slice(0, index - 1));
-      setMessages(current.map((message) => (message.id === assistantMessageId ? { ...message, text: '', sources: undefined, trace: undefined, status: 'streaming' as const } : message)));
-      void run(question.text, history, assistantMessageId, context);
+      // 重跑那轮的 turnId 作为新轨迹的血缘父节点：日志里能看出这是一次 fork，而不是凭空多出一轮
+      const parentTurnId = current[index]?.turnId ?? null;
+      setMessages(
+        current.map((message) =>
+          message.id === assistantMessageId
+            ? { ...message, text: '', sources: undefined, trace: undefined, trajectory: undefined, turnId: undefined, status: 'streaming' as const }
+            : message,
+        ),
+      );
+      void run(question.text, history, assistantMessageId, context, parentTurnId);
     },
     [run],
   );
@@ -146,8 +204,9 @@ export function usePlaygroundChat() {
   const clear = useCallback(() => {
     abort.current?.abort();
     setMessages([]);
+    setLive(null);
     clearSession();
   }, []);
 
-  return { messages, busy, ask, regenerate, stop, clear };
+  return { messages, busy, live, ask, regenerate, stop, clear };
 }

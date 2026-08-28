@@ -8,6 +8,7 @@ import { matchDocumentsByFilename } from './services/filenameScope.js';
 import { explicitSourceScope, hybridSearch, listChunksByDocId, nearVectorSearch } from './services/weaviate.js';
 import { listDocumentsIn } from './services/db.js';
 import type { RetrievedChunk, RetrieveTrace, SearchMode } from './types.js';
+import { preview, type TrajectoryRecorder } from './agent/trajectory.js';
 
 /**
  * 喂给 LLM / 展示给用户的来源名：优先用业务侧关联出来的原始文件名，关联不到（文档已删除
@@ -98,6 +99,26 @@ export interface AnswerOptions {
   searchMode?: SearchMode;
   /** 采集本次召回的过程快照 */
   onTrace?: (trace: RetrieveTrace) => void;
+  /**
+   * 采集本轮完整轨迹（模型看到了什么、什么被丢弃/遮蔽）。传入即开启，
+   * 不传则整条链路零开销——轨迹会把 system prompt 与上下文资料摘要落到日志里，
+   * 不该对没要它的调用方默默生效。
+   */
+  trajectory?: TrajectoryRecorder;
+}
+
+/** 单条来源在轨迹里的登记形态：不抄正文，只留定位信息与长度 */
+function injectedSource(chunk: RetrievedChunk, index: number) {
+  return {
+    index: index + 1,
+    docId: chunk.docId,
+    filename: displayName(chunk),
+    chunkIndex: chunk.chunkIndex,
+    relevance: chunk.retrievalRelevance,
+    score: chunk.score,
+    distance: chunk.distance,
+    ...preview(chunk.text, 200),
+  };
 }
 
 /**
@@ -112,9 +133,27 @@ export async function answerQuestion(
   options?: AnswerOptions,
 ): Promise<RagAnswer> {
   const topK = options?.topK ?? config.retrieval.topK;
+  const trajectory = options?.trajectory;
+  const startedAt = Date.now();
+
+  trajectory?.record('turn_start', {
+    question,
+    topK,
+    searchMode: options?.searchMode ?? config.retrieval.searchMode,
+    scopedDocIds: options?.docIds?.length ?? null,
+  }, 'log-only');
+  trajectory?.record('user_message', { role: 'user', ...preview(question) });
+
   const sources = await retrieveChunks(question, topK, projectId, options?.docIds, signal, {
     searchMode: options?.searchMode,
-    onTrace: options?.onTrace,
+    onTrace: (trace) => {
+      options?.onTrace?.(trace);
+      // 改写与召回都是"为了组装上下文"的中间过程，本身从没进过模型上下文
+      if (trace.rewrittenQuery.trim() !== question.trim()) {
+        trajectory?.record('query_rewrite', { original: question, rewritten: trace.rewrittenQuery }, 'log-only');
+      }
+      trajectory?.record('retrieval', { ...trace }, 'log-only');
+    },
     // 只有问答链路允许切到「按目录取正文」：用户问的是问题，不是在编辑一段正文
     allowOutline: true,
   });
@@ -124,17 +163,60 @@ export async function answerQuestion(
     .join('\n\n');
 
   const messages: ChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }];
-  for (const turn of history.slice(-config.agent.maxHistoryTurns)) {
+  trajectory?.record('system_prompt', { role: 'system', ...preview(SYSTEM_PROMPT, 1200) });
+
+  // 历史轮次：先把客户端给的整段历史登记下来，再把超出窗口的部分遮蔽掉。
+  // 直接只记「留下的那几轮」会让日志看起来像客户端根本没发过更早的历史。
+  const kept = history.slice(-config.agent.maxHistoryTurns);
+  const droppedCount = history.length - kept.length;
+  const historyStartSeq = (trajectory?.lastSeq ?? 0) + 1;
+  for (const turn of history) {
+    if ((turn.role !== 'user' && turn.role !== 'assistant') || !turn.content.trim()) continue;
+    trajectory?.record('history_injection', { role: turn.role, ...preview(turn.content, 200) });
+  }
+  if (trajectory && droppedCount > 0) {
+    trajectory.shadow(historyStartSeq, historyStartSeq + droppedCount - 1, `超出 maxHistoryTurns=${config.agent.maxHistoryTurns} 的 ${droppedCount} 轮历史未进入本次请求`);
+  }
+  // 恢复出来的历史属于"继承"，边界之后才是本轮现场产生的事件
+  trajectory?.markSeedBoundary();
+
+  for (const turn of kept) {
     if ((turn.role === 'user' || turn.role === 'assistant') && turn.content.trim()) {
       messages.push({ role: turn.role, content: turn.content.slice(0, 4000) });
     }
   }
-  messages.push({
-    role: 'user',
-    content: `以下是针对当前问题检索到的上下文资料：\n\n${context || '（无相关资料）'}\n\n当前问题：${question}\n\n请结合对话历史回答：`,
+  const userContent = `以下是针对当前问题检索到的上下文资料：\n\n${context || '（无相关资料）'}\n\n当前问题：${question}\n\n请结合对话历史回答：`;
+  messages.push({ role: 'user', content: userContent });
+
+  trajectory?.record('context_injection', {
+    sources: sources.map(injectedSource),
+    injected: sources.length,
+    chars: context.length,
+    empty: sources.length === 0,
+  });
+  trajectory?.record('model_request', {
+    model: config.llm.model,
+    temperature: config.llm.temperature,
+    maxTokens: config.llm.maxTokens,
+    messages: messages.map((m) => ({ role: m.role, chars: m.content.length })),
+    promptChars: messages.reduce((sum, m) => sum + m.content.length, 0),
   });
 
-  const answer = await streamChat(messages, { onToken, signal });
+  let reasoning = '';
+  const answer = await streamChat(messages, {
+    onToken,
+    signal,
+    onReasoning: (token) => {
+      reasoning += token;
+    },
+    onUsage: (usage) => trajectory?.record('usage', { ...usage }, 'log-only'),
+  });
+
+  // 推理内容不会随下一轮再发回模型，它只是本轮的观测数据
+  if (reasoning) trajectory?.record('reasoning', { ...preview(reasoning, 1200) }, 'log-only');
+  trajectory?.record('assistant_message', { role: 'assistant', ...preview(answer) });
+  trajectory?.record('turn_end', { durationMs: Date.now() - startedAt, answerChars: answer.length, sources: sources.length }, 'log-only');
+
   return { answer, sources };
 }
 
