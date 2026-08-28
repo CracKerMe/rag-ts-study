@@ -14,6 +14,7 @@ export function initDb(): Database.Database {
   mkdirSync(dirname(config.sqlite.path), { recursive: true });
   db = new Database(config.sqlite.path);
   db.pragma('journal_mode = WAL');
+  dropLegacyDocumentsTable();
   db.exec(`
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
@@ -50,12 +51,14 @@ export function initDb(): Database.Database {
       decided_at INTEGER
     );
     CREATE TABLE IF NOT EXISTS documents (
-      source TEXT NOT NULL,
+      doc_id TEXT NOT NULL,
       project_id TEXT NOT NULL,
+      filename TEXT NOT NULL DEFAULT '',
       version INTEGER NOT NULL DEFAULT 1,
       updated_at INTEGER NOT NULL,
-      PRIMARY KEY (source, project_id)
+      PRIMARY KEY (doc_id, project_id)
     );
+    CREATE INDEX IF NOT EXISTS idx_documents_filename ON documents(project_id, filename);
     CREATE TABLE IF NOT EXISTS document_content (
       project_id TEXT PRIMARY KEY,
       source TEXT,
@@ -100,6 +103,20 @@ export function initDb(): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_custom_actions_project ON custom_quick_actions(project_id);
   `);
   return db;
+}
+
+/**
+ * documents 表从「以文件名为主键」迁到「以 docId(解析后文本的 sha256) 为主键」。
+ * 老表里存的是文件名 + content_hash，而 Weaviate 侧的老对象根本没有 docId 属性、
+ * 已经检索不到，留着这些行只会让查重命中一份取不出分块的幽灵文档。直接丢弃重建，
+ * 让用户重新入库一次（老 class 里的残留对象可整体删除 class 后重建）。
+ */
+function dropLegacyDocumentsTable(): void {
+  if (!db) return;
+  const cols = db.prepare("PRAGMA table_info(documents)").all() as Array<{ name: string }>;
+  if (cols.length === 0 || !cols.some((c) => c.name === 'source')) return;
+  db.exec('DROP TABLE documents');
+  console.warn('[db] documents 表已从「文件名主键」迁移到「docId 主键」，旧记录已清空，请重新入库文档');
 }
 
 /** SQLite 的 `ALTER TABLE ADD COLUMN` 没有 `IF NOT EXISTS`，这里先查 `PRAGMA table_info` 再决定是否加列，保证幂等 */
@@ -396,46 +413,107 @@ export function listRejectReasons(projectId: string, limit = 30): RejectReasonRo
     .all(projectId, limit) as RejectReasonRow[];
 }
 
-// ---------- documents（版本号用于给引用来源打「已更新」标记） ----------
+// ---------- documents（docId <-> 原始文件名的映射；版本号用于给引用来源打「已更新」标记） ----------
 
+/**
+ * 向量库里只存 docId（解析后文本的 sha256），文件名这类业务属性一律落在这张表里，
+ * 由接口层按 docId 关联查出来给前端展示。这样同一份内容换个文件名重复上传不会在索引里
+ * 分叉，重名文件也不会互相覆盖。
+ */
 export interface DocumentRow {
-  source: string;
+  /** 解析后文本的 sha256 */
+  docId: string;
   projectId: string;
+  /** 原始文件名，仅供展示 */
+  filename: string;
   version: number;
   updatedAt: number;
 }
 
-/** 每次成功入库（新建或重新入库同名来源）调用一次，版本号 +1 */
-export function touchDocument(source: string, projectId: string): DocumentRow {
-  const database = d();
-  const existing = database
-    .prepare('SELECT source, project_id as projectId, version, updated_at as updatedAt FROM documents WHERE source = ? AND project_id = ?')
-    .get(source, projectId) as DocumentRow | undefined;
+const DOCUMENT_COLUMNS = 'doc_id as docId, project_id as projectId, filename, version, updated_at as updatedAt';
+
+export function getDocument(projectId: string, docId: string): DocumentRow | null {
+  const row = d()
+    .prepare(`SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE project_id = ? AND doc_id = ?`)
+    .get(projectId, docId) as DocumentRow | undefined;
+  return row ?? null;
+}
+
+/**
+ * 按文件名找同一项目下的既有文档。docId 是内容寻址的，改一个字就是另一个 docId，
+ * 所以「同一份文件的新版本」只能靠业务侧的文件名来认——入库时用它决定是新增还是换版本。
+ */
+export function findDocumentByFilename(projectId: string, filename: string): DocumentRow | null {
+  const row = d()
+    .prepare(`SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE project_id = ? AND filename = ? ORDER BY updated_at DESC LIMIT 1`)
+    .get(projectId, filename) as DocumentRow | undefined;
+  return row ?? null;
+}
+
+/**
+ * 记录一次成功入库：新文档 version 从 1 开始；version 由调用方传入，用于把被替换掉的
+ * 旧版本文档的版本号延续下来（见 ingest 的「同名文件换新内容」分支）。
+ */
+export function upsertDocument(docId: string, projectId: string, filename: string, version = 1): DocumentRow {
   const now = Date.now();
-  if (existing) {
-    const version = existing.version + 1;
-    database.prepare('UPDATE documents SET version = ?, updated_at = ? WHERE source = ? AND project_id = ?').run(version, now, source, projectId);
-    return { source, projectId, version, updatedAt: now };
-  }
-  database.prepare('INSERT INTO documents (source, project_id, version, updated_at) VALUES (?, ?, 1, ?)').run(source, projectId, now);
-  return { source, projectId, version: 1, updatedAt: now };
+  d()
+    .prepare(
+      `INSERT INTO documents (doc_id, project_id, filename, version, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(doc_id, project_id) DO UPDATE SET filename = excluded.filename, version = excluded.version, updated_at = excluded.updated_at`,
+    )
+    .run(docId, projectId, filename, version, now);
+  return { docId, projectId, filename, version, updatedAt: now };
+}
+
+/** 只改文件名（同一份内容换个文件名重新上传时，不动索引，只更新展示名） */
+export function renameDocument(docId: string, projectId: string, filename: string): void {
+  d()
+    .prepare('UPDATE documents SET filename = ?, updated_at = ? WHERE doc_id = ? AND project_id = ?')
+    .run(filename, Date.now(), docId, projectId);
 }
 
 export function listDocuments(projectId: string): DocumentRow[] {
   return d()
-    .prepare('SELECT source, project_id as projectId, version, updated_at as updatedAt FROM documents WHERE project_id = ?')
+    .prepare(`SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE project_id = ?`)
     .all(projectId) as DocumentRow[];
 }
 
-export function getDocumentVersion(source: string, projectId: string): number {
-  const row = d().prepare('SELECT version FROM documents WHERE source = ? AND project_id = ?').get(source, projectId) as
+/** 跨多个项目桶列文档（传检索的读取范围，见 weaviate.readScope），供文件名匹配用 */
+export function listDocumentsIn(projectIds: string[]): DocumentRow[] {
+  if (projectIds.length === 0) return [];
+  return d()
+    .prepare(`SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE project_id IN (${projectIds.map(() => '?').join(', ')})`)
+    .all(...projectIds) as DocumentRow[];
+}
+
+/**
+ * 检索结果回填文件名用的批量关联查询。projectIds 传的是读取范围（见 weaviate.readScope）：
+ * 召回可能来自公共库桶，只查当前项目会让这部分结果显示不出文件名。
+ */
+export function resolveFilenames(projectIds: string[], docIds: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (docIds.length === 0 || projectIds.length === 0) return out;
+  const unique = [...new Set(docIds)];
+  const rows = d()
+    .prepare(
+      `SELECT doc_id as docId, filename FROM documents
+       WHERE project_id IN (${projectIds.map(() => '?').join(', ')})
+         AND doc_id IN (${unique.map(() => '?').join(', ')})`,
+    )
+    .all(...projectIds, ...unique) as Array<{ docId: string; filename: string }>;
+  for (const row of rows) if (!out.has(row.docId)) out.set(row.docId, row.filename);
+  return out;
+}
+
+export function getDocumentVersion(docId: string, projectId: string): number {
+  const row = d().prepare('SELECT version FROM documents WHERE doc_id = ? AND project_id = ?').get(docId, projectId) as
     | { version: number }
     | undefined;
   return row?.version ?? 1;
 }
 
-export function deleteDocument(source: string, projectId: string): void {
-  d().prepare('DELETE FROM documents WHERE source = ? AND project_id = ?').run(source, projectId);
+export function deleteDocument(docId: string, projectId: string): void {
+  d().prepare('DELETE FROM documents WHERE doc_id = ? AND project_id = ?').run(docId, projectId);
 }
 
 // ---------- document_content（编辑器正文：项目当前打开的主文档，独立于 Weaviate 里的检索分块） ----------

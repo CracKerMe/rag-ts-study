@@ -3,6 +3,7 @@ import { TrashIcon } from "@phosphor-icons/react";
 import { motion } from "framer-motion";
 import { StaggerItem, StaggerList, staggerItemVariants } from "@/components/motion/StaggerList";
 import type { SourceHit } from "@/types/agent";
+import { sourceLabel } from "@/lib/sourceLabel";
 import { ingestSource, searchSources } from "@/features/sources/api/sources";
 import { toast } from "@/components/overlays/ToastHost";
 import { Button } from "@/components/ui/button";
@@ -40,15 +41,16 @@ function formatSize(bytes: number): string {
 export function AddSourceModal({
   open,
   projectId,
-  enabledSourceNames,
+  enabledDocIds,
   onClose,
   onAdd,
 }: {
   open: boolean;
   projectId: string;
-  enabledSourceNames: () => string[];
+  /** 当前已启用的来源，元素是 docId */
+  enabledDocIds: () => string[];
   onClose: () => void;
-  onAdd: (sources: string[]) => void | Promise<void>;
+  onAdd: (docIds: string[]) => void | Promise<void>;
 }) {
   const [pane, setPane] = useState<"search" | "upload">("search");
   const [query, setQuery] = useState("");
@@ -66,7 +68,7 @@ export function AddSourceModal({
 
   useEffect(() => {
     if (!open) return;
-    setEnabled(new Set(enabledSourceNames()));
+    setEnabled(new Set(enabledDocIds()));
     setHits([]);
     setPicked(new Set());
     setFiles([]);
@@ -158,19 +160,21 @@ export function AddSourceModal({
         ),
       );
       try {
-        const { source, chunks } = await ingestSource(projectId, item.file);
+        const { docId, filename, chunks, skipped, duplicateOf } = await ingestSource(
+          projectId,
+          item.file,
+        );
+        const message = skipped
+          ? duplicateOf && duplicateOf !== filename
+            ? `已跳过 · 与「${duplicateOf}」内容相同`
+            : `已跳过 · 内容未变化（${chunks} 块）`
+          : `已入库 · ${chunks} 块`;
         setFiles((prev) =>
           prev.map((f) =>
-            f.key === item.key
-              ? {
-                  ...f,
-                  state: "done",
-                  message: `已入库 · ${chunks} 块`,
-                }
-              : f,
+            f.key === item.key ? { ...f, state: "done", message } : f,
           ),
         );
-        added.push(source);
+        added.push(docId);
       } catch (err) {
         failed++;
         const message = err instanceof Error ? err.message : String(err);
@@ -254,11 +258,13 @@ export function AddSourceModal({
                   </div>
                 ) : (
                   hits.map((hit) => {
-                    const already = enabled.has(hit.source);
-                    const checked = already || picked.has(hit.source);
+                    const already = enabled.has(hit.docId);
+                    const checked = already || picked.has(hit.docId);
+                    // 勾选/去重都认 docId，展示才用后端关联出来的文件名
+                    const label = sourceLabel(hit);
                     return (
                       <motion.label
-                        key={hit.source}
+                        key={hit.docId}
                         variants={staggerItemVariants}
                         className={`hit-row flex cursor-pointer items-start gap-2.5 rounded-lg border border-ed-border px-[11px] py-2.5 transition-all duration-200 ease-out hover:-translate-y-px hover:border-ed-border-strong hover:shadow-[0_6px_18px_rgba(24,30,60,0.08)] ${already ? "bg-ed-panel-soft" : "bg-ed-panel"}`}
                       >
@@ -266,12 +272,12 @@ export function AddSourceModal({
                           className="mt-0.5"
                           checked={checked}
                           disabled={already}
-                          aria-label={`添加「${hit.source}」到当前来源`}
+                          aria-label={`添加「${label}」到当前来源`}
                           onCheckedChange={(v) => {
                             setPicked((prev) => {
                               const next = new Set(prev);
-                              if (v) next.add(hit.source);
-                              else next.delete(hit.source);
+                              if (v) next.add(hit.docId);
+                              else next.delete(hit.docId);
                               return next;
                             });
                           }}
@@ -280,10 +286,18 @@ export function AddSourceModal({
                           <div className="flex items-center gap-2">
                             <span
                               className="overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] font-semibold text-ed-text"
-                              title={hit.source}
+                              title={label}
                             >
-                              {hit.source}
+                              {label}
                             </span>
+                            {hit.matchedFilename && (
+                              <span
+                                className="flex-none rounded-full bg-ed-primary-soft px-[7px] py-px text-[10.5px] font-semibold text-ed-primary"
+                                title={`文件名匹配到「${hit.matchedFilename}」`}
+                              >
+                                文件名匹配
+                              </span>
+                            )}
                             {already && (
                               <span className="flex-none rounded-full bg-ed-border px-[7px] py-px text-[10.5px] font-semibold text-ed-text-faint">
                                 已在来源中
@@ -291,7 +305,10 @@ export function AddSourceModal({
                             )}
                           </div>
                           <div className="mt-0.5 text-[11px] text-ed-text-faint">
-                            命中 {hit.hits} 块 · 相关度 {hit.score.toFixed(2)}
+                            {/* hits 为 0 表示正文没召回到，仅靠文件名进的候选，此时相关度没有意义 */}
+                            {hit.hits === 0
+                              ? "按文件名匹配 · 下方为文档开头"
+                              : `命中 ${hit.hits} 块 · 相关度 ${hit.score.toFixed(2)}`}
                             {hit.heading ? ` · ${hit.heading}` : ""}
                           </div>
                           <div className="mt-[5px] whitespace-pre-wrap break-words text-xs leading-[1.6] text-ed-text-secondary">

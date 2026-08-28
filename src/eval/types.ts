@@ -1,0 +1,77 @@
+/**
+ * 标准答案所在的分块（gold chunk）。评测用例的 ground truth 不是人工写的关键词，
+ * 而是「这个问题应该召回哪一块已入库内容」——所以它天然绑定目标项目的真实语料。
+ */
+export interface GoldChunk {
+  /** 目标文档标识（与 Weaviate 里的 docId 字段一致，即解析后文本的 sha256） */
+  docId: string;
+  /** 生成时该文档的文件名，仅为让数据集可读，判定一律只认 docId */
+  filename?: string;
+  /** 分块序号；重新入库改了 CHUNK_SIZE 后可能漂移，此时靠 snippet 兜底 */
+  chunkIndex?: number;
+  /** 分块正文片段，用于 chunkIndex 漂移后仍能认出同一块内容 */
+  snippet?: string;
+}
+
+export interface EvalCase {
+  id: string;
+  query: string;
+  /** 分组标签，用于按类别拆分指标；生成时由 LLM 标注，可留空 */
+  category?: string;
+  /** 首选判定依据：命中该分块即算召回正确 */
+  gold?: GoldChunk;
+  /** 兜底判定依据（手写用例常用）：某个分块正文需同时包含全部关键词 */
+  expectedKeywords?: string[];
+  note?: string;
+}
+
+/** 一个数据集对应一个项目的真实语料快照 */
+export interface EvalDataset {
+  /** 评测目标项目；跑评测时检索被限定在该项目下 */
+  projectId: string;
+  /** 项目展示名，仅作阅读提示 */
+  projectName?: string;
+  /** 生成时间（ISO 字符串），手写数据集可省略 */
+  generatedAt?: string;
+  /** 生成时纳入的来源列表（docId + 当时的文件名），便于判断数据集是否已过期 */
+  sources?: Array<{ docId: string; filename: string }>;
+  cases: EvalCase[];
+}
+
+export interface EvalCaseResult {
+  id: string;
+  category: string;
+  query: string;
+  /** 命中分块在 Top-K 中的名次（1-based），未命中为 null */
+  rank: number | null;
+  hit: boolean;
+  /** 判定所依据的方式，便于排查用例本身是否失效 */
+  matchedBy: 'gold' | 'keywords' | null;
+  /** 期望召回的文档（gold 用例才有），展示成「文件名」，取不到时退回 docId 前缀 */
+  goldSource: string | null;
+  topSource: string | null;
+}
+
+export interface CategoryMetrics {
+  total: number;
+  hitRate: number;
+  mrr: number;
+}
+
+export interface EvalReport {
+  projectId: string;
+  projectName?: string;
+  dataset: string;
+  topK: number;
+  searchMode: string;
+  hybridAlpha: number;
+  rerankEnabled: boolean;
+  queryRewriteEnabled: boolean;
+  /** 因 gold 已不在库中而被剔除、未参与指标计算的用例数 */
+  staleCases?: number;
+  results: EvalCaseResult[];
+  total: number;
+  hitRate: number;
+  mrr: number;
+  byCategory: Record<string, CategoryMetrics>;
+}

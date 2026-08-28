@@ -1,7 +1,7 @@
 import { config } from '../config.js';
-import { embedder } from '../services/embedder.js';
 import type { ToolDefinition } from '../services/llm.js';
-import { hybridSearch, nearVectorSearch } from '../services/weaviate.js';
+import { retrieveChunks } from '../services/retrieve.js';
+import { displayName } from '../rag.js';
 import { addMemory, getDocumentVersion } from '../services/db.js';
 import type { RetrievedChunk } from '../types.js';
 import type { AgentEvent, AgentMode, AgentToolMeta, DocBlock, EditProposal } from './types.js';
@@ -17,6 +17,7 @@ export interface ToolContext {
   /** 本轮已产出的编辑提案 */
   edits: EditProposal[];
   /** 「检索来源」面板里启用的来源；undefined 表示不过滤，[] 表示用户关闭了全部来源 */
+  /** 用户在「来源」面板里启用的文档标识（docId）；空数组表示一个都没启用 */
   enabledSources?: string[];
   /** 本轮已提案过的 (blockId, find) 组合，防止模型对同一处重复提案 */
   proposedKeys: Set<string>;
@@ -230,18 +231,14 @@ const searchKnowledge: Tool = {
     const cached = ctx.searchCache.get(cacheKey);
     if (cached) return { ...cached, summary: `${cached.summary}（本轮已检索过，复用结果）` };
 
-    const { topK, searchMode, hybridAlpha } = config.retrieval;
+    const { topK } = config.retrieval;
     const k = Math.min(Math.max(asInt(args.top_k, topK), 1), 20);
-    const [vector] = await embedder.embed([query]);
-    const chunks =
-      searchMode === 'hybrid'
-        ? await hybridSearch(query, vector, k, hybridAlpha, ctx.projectId, ctx.enabledSources)
-        : await nearVectorSearch(vector, k, ctx.projectId, ctx.enabledSources);
+    const chunks = await retrieveChunks(query, k, ctx.projectId, ctx.enabledSources);
 
     for (const c of chunks) {
-      const dup = ctx.sources.some((s) => s.source === c.source && s.chunkIndex === c.chunkIndex);
-      // version > 1 说明该来源被重新入库过至少一次，提示用户这段引用可能来自已更新的文档
-      if (!dup) ctx.sources.push({ ...c, stale: getDocumentVersion(c.source, ctx.projectId) > 1 });
+      const dup = ctx.sources.some((s) => s.docId === c.docId && s.chunkIndex === c.chunkIndex);
+      // version > 1 说明同名文件被换过内容重新入库，提示用户这段引用可能来自已更新的文档
+      if (!dup) ctx.sources.push({ ...c, stale: getDocumentVersion(c.docId, ctx.projectId) > 1 });
     }
 
     if (chunks.length === 0) {
@@ -250,7 +247,7 @@ const searchKnowledge: Tool = {
       return outcome;
     }
     const body = chunks
-      .map((c, i) => `[资料${i + 1}]（来源: ${c.source}，块 ${c.chunkIndex}）\n${c.text}`)
+      .map((c, i) => `[资料${i + 1}]（来源: ${displayName(c)}，块 ${c.chunkIndex}）\n${c.text}`)
       .join('\n\n');
     const outcome: ToolOutcome = { ok: true, summary: `召回 ${chunks.length} 条资料`, content: body };
     ctx.searchCache.set(cacheKey, outcome);

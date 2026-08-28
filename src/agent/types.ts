@@ -100,6 +100,7 @@ export interface AgentRequest {
   /** 最近若干轮对话（用于多轮上下文） */
   history?: AgentTurn[];
   /** 「检索来源」面板里启用的来源；undefined 表示不过滤（全库检索），[] 表示用户关闭了全部来源 */
+  /** 用户启用的检索来源，传 docId（解析后文本的 sha256），不是文件名 */
   enabledSources?: string[];
   /** 持久化会话 id；缺省时服务端会新建一个并通过 'session' 事件回传 */
   sessionId?: string;

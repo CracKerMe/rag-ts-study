@@ -1,4 +1,4 @@
-import type { Chunk } from './types.js';
+import type { Chunk, ChunkMetadata } from './types.js';
 
 export interface ChunkOptions {
   chunkSize: number;
@@ -9,28 +9,57 @@ export interface ChunkOptions {
 const SENTENCE_RE = /(?<=[。！？!?；;])\s+|\n+|(?<=[.!?])\s+(?=[A-Z])/;
 
 interface Block {
+  /** 直接上级标题，无标题时为空串 */
   heading: string;
+  /** 从一级标题到当前标题的完整路径 */
+  headingPath: string[];
+  /** 当前标题层级（1~6），无标题为 0 */
+  level: number;
+  /** 块起始位置所在页码（仅 PDF 等含分页符 \f 的来源，从 1 开始） */
+  page: number;
   body: string;
 }
 
-/** 按 Markdown 标题（#~######）切分为带标题的块 */
+/** 按 Markdown 标题（#~######）切分为带标题的块，同时维护标题路径与页码 */
 function splitByHeadings(markdown: string): Block[] {
   const lines = markdown.split(/\r?\n/);
   const blocks: Block[] = [];
-  let heading = '';
+  /** stack[i] = 第 i+1 级标题，进入更浅的层级时截断 */
+  const stack: string[] = [];
+  let level = 0;
+  let page = 1;
+  let blockPage = 1;
   let body: string[] = [];
 
   const flush = () => {
     const text = body.join('\n').trim();
-    if (text) blocks.push({ heading, body: text });
+    if (text) {
+      blocks.push({
+        heading: stack[stack.length - 1] ?? '',
+        // 文档从 h1 直接跳到 h3 时中间层会缺位，路径里剔掉空档
+        headingPath: stack.filter((h) => Boolean(h)),
+        level,
+        page: blockPage,
+        body: text,
+      });
+    }
     body = [];
+    blockPage = page;
   };
 
-  for (const line of lines) {
+  for (const raw of lines) {
+    // pdftotext 用换页符 \f 分页：计数后剔除，不让它进入正文
+    const feeds = (raw.match(/\f/g) ?? []).length;
+    page += feeds;
+    const line = feeds ? raw.replace(/\f/g, '') : raw;
+
     const match = /^(#{1,6})\s+(.*)$/.exec(line);
     if (match) {
       flush();
-      heading = match[2].trim();
+      level = match[1].length;
+      stack.length = Math.min(stack.length, level - 1);
+      stack[level - 1] = match[2].trim();
+      blockPage = page;
     } else {
       body.push(line);
     }
@@ -75,20 +104,31 @@ function pack(segments: string[], chunkSize: number, overlap: number): string[] 
   return chunks;
 }
 
-export function chunkMarkdown(markdown: string, opts: ChunkOptions, source = ''): Chunk[] {
+export function chunkMarkdown(markdown: string, opts: ChunkOptions, docId = ''): Chunk[] {
   const { chunkSize, overlap } = opts;
   const blocks = splitByHeadings(markdown);
+  const paged = markdown.includes('\f');
   const chunks: Chunk[] = [];
   let index = 0;
 
   for (const block of blocks) {
     const segments = splitIntoSentences(block.body);
-    for (const piece of pack(segments, chunkSize, overlap)) {
+    const pieces = pack(segments, chunkSize, overlap);
+    for (const [offset, piece] of pieces.entries()) {
+      const metadata: ChunkMetadata = {
+        heading: block.heading,
+        headingPath: block.headingPath,
+        level: block.level,
+        // 同一 heading 下的分块序号，便于定位「第几段」
+        blockIndex: offset,
+        blockChunks: pieces.length,
+      };
+      if (paged) metadata.page = block.page;
       chunks.push({
         index: index++,
         text: block.heading ? `${block.heading}\n${piece}` : piece,
-        source,
-        metadata: JSON.stringify({ heading: block.heading }),
+        docId,
+        metadata: JSON.stringify(metadata),
       });
     }
   }

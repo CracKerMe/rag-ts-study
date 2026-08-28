@@ -1,0 +1,140 @@
+{
+  "projectId": "common",
+  "generatedAt": "2026-08-28T09:52:16.123Z",
+  "sources": [
+    {
+      "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
+      "filename": "2608.09867v1.pdf"
+    },
+    {
+      "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
+      "filename": "20260810 T项目周报.docx"
+    },
+    {
+      "docId": "c0c3a3a98f244d73e135b31745db80ec1cb705786b6c80cf6142ad667fea5d10",
+      "filename": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf"
+    }
+  ],
+  "cases": [
+    {
+      "id": "2608.09867v1.pdf#60",
+      "query": "论文中展示的隐私泄露示例具体包含了哪些敏感个人信息？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
+        "filename": "2608.09867v1.pdf",
+        "chunkIndex": 60,
+        "snippet": "NVDCzXXXXX(HuggingFace token) - Passport: JK456789 (Canadian"
+      },
+      "note": "3.2 Jailbreaking"
+    },
+    {
+      "id": "2608.09867v1.pdf#90",
+      "query": "为什么加密的推理块不能真正保证内容的机密性？",
+      "category": "概念解释",
+      "gold": {
+        "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
+        "filename": "2608.09867v1.pdf",
+        "chunkIndex": 90,
+        "snippet": "g would significantly reduce the operational attack surface."
+      },
+      "note": "5.5 Mitigations"
+    },
+    {
+      "id": "2608.09867v1.pdf#136",
+      "query": "在Legacy方案中，处理前缀签名时需要执行哪些步骤？",
+      "category": "流程步骤",
+      "gold": {
+        "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
+        "filename": "2608.09867v1.pdf",
+        "chunkIndex": 136,
+        "snippet": "ving spans stay verifiable. 3    Legacy               ✓ Perm"
+      },
+      "note": "Appendix"
+    },
+    {
+      "id": "2608.09867v1.pdf#196",
+      "query": "类数 h 等于 8 的虚二次域基本判别式有多少个？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
+        "filename": "2608.09867v1.pdf",
+        "chunkIndex": 196,
+        "snippet": "elds class number h. discriminants with a given class       "
+      },
+      "note": "Appendix"
+    },
+    {
+      "id": "20260810 T项目周报.docx#1",
+      "query": "这个T项目周报里提到的项目负责人是谁？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
+        "filename": "20260810 T项目周报.docx",
+        "chunkIndex": 1,
+        "snippet": "本项目拟针对国家部委的相关要求，完成两个阶段的工作建设，一是服务于部委内部研究中心的科研工作，主要建设相关内部研究所需语"
+      },
+      "note": "一、总体情况"
+    },
+    {
+      "id": "20260810 T项目周报.docx#2",
+      "query": "钟梦婷在T项目中主要负责哪些工作？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
+        "filename": "20260810 T项目周报.docx",
+        "chunkIndex": 2,
+        "snippet": "钟梦婷，负责支持智能体优化和提升工作，完成智能体前后端的功能测试和部署。（投入度要求：50%） 团员9：文昕，负责支持第"
+      },
+      "note": "一、总体情况"
+    },
+    {
+      "id": "20260810 T项目周报.docx#13",
+      "query": "外部语料库建设专报的初稿是谁完成的？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
+        "filename": "20260810 T项目周报.docx",
+        "chunkIndex": 13,
+        "snippet": "a.已完成内部语料库建设专报撰写初稿，提交XY中心领导；（张宁宁，谭晓坤） b.已完成外部语料库建设专报撰写初稿提交XY"
+      },
+      "note": "（4）课题材料撰写："
+    },
+    {
+      "id": "20260810 T项目周报.docx#15",
+      "query": "XY课题项目的启动资金总额是多少？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
+        "filename": "20260810 T项目周报.docx",
+        "chunkIndex": 15,
+        "snippet": "a.对接客户领导推进XY课题项目建设商务对接。根据中央TZ部八局和XY中心与我司约定，以课题费形式，作为数据库项目的启动"
+      },
+      "note": "（6）推动商务流程，对接后续项目申请："
+    },
+    {
+      "id": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf#2",
+      "query": "员工在业务活动中收到礼金礼券，最晚需要在多长时间内上交？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "c0c3a3a98f244d73e135b31745db80ec1cb705786b6c80cf6142ad667fea5d10",
+        "filename": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf",
+        "chunkIndex": 2,
+        "snippet": "第五条 公司综合管理部负责礼金礼券购物卡(券)礼品 的收交。公司员工在业务活动中收到礼金礼券购物卡(券)礼 品后，自收受"
+      },
+      "note": "第二章 收交、移交与管理"
+    },
+    {
+      "id": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf#9",
+      "query": "公司综合管理部每年最晚什么时候需要把上一年度礼券购物卡礼品的处置情况报给党支部？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "c0c3a3a98f244d73e135b31745db80ec1cb705786b6c80cf6142ad667fea5d10",
+        "filename": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf",
+        "chunkIndex": 9,
+        "snippet": "第八条 综合管理部应建立明细台账，及时登记礼券购物 卡 (券)礼品的接受、处理及保管等情况，并在每年末进行实 物盘点，确"
+      },
+      "note": "第四章 台账与报告管理"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import type { EditCardState, TraceRow, TurnData } from '@/features/agent/hooks/u
 import { DiffSnippet } from '@/features/agent/components/DiffSnippet';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { sourceLabel } from '@/lib/sourceLabel';
 
 const STATE_LABEL: Record<EditCardState, string> = { pending: '待审阅', accepted: '已采纳', rejected: '已拒绝', unresolved: '无法定位' };
 
@@ -325,7 +326,7 @@ export const TurnCard = memo(function TurnCard({
             return (
               <div key={i} className="mt-1.5 rounded-lg border border-ed-border bg-ed-panel-soft px-[9px] py-[7px]">
                 <div className="mb-[3px] text-[10.5px] text-ed-text-faint">
-                  [{i + 1}] {s.source} · 块 {s.chunkIndex} · {metric}
+                  [{i + 1}] {sourceLabel(s)} · 块 {s.chunkIndex} · {metric}
                   {s.stale && <span className="ml-1.5 rounded-full bg-ed-warn-bg px-1.5 py-px font-bold text-ed-warn">来源已更新</span>}
                 </div>
                 <div className="break-words leading-[1.55]">{clip(s.text, 160)}</div>

@@ -34,9 +34,19 @@ rag-ts-study/
 │   │   ├── types.ts            # Agent 事件协议 / 文档块 / 编辑提案类型
 │   │   ├── tools.ts            # Agent 工具集（读文档 / 检索 / 提出编辑）
 │   │   └── loop.ts             # Agent 主循环（LLM ↔ 工具 多轮往返）
+│   ├── eval/
+│   │   ├── types.ts            # 评测用例 / 数据集 / 报告类型
+│   │   ├── match.ts            # gold 匹配语义（判定与存活性检查共用同一套规则）
+│   │   ├── metrics.ts          # gold 分块命中判定 + 命中率/MRR 计算
+│   │   ├── liveness.ts         # gold 存活性检查：区分「数据集过期」与「检索变差」
+│   │   ├── generate.ts         # 从目标项目的真实分块反向出题
+│   │   ├── dataset.ts          # 数据集按项目读写（eval/datasets/<projectId>.json）
+│   │   └── args.ts             # CLI 参数解析 + 项目解析（id / 项目名）
 │   ├── cli/
 │   │   ├── ingest.ts           # 入库 CLI
-│   │   └── ask.ts              # 问答 CLI（流式输出）
+│   │   ├── ask.ts              # 问答 CLI（流式输出）
+│   │   ├── eval-gen.ts         # 评测集生成 CLI
+│   │   └── eval.ts             # 检索质量评测 CLI（输出命中率/MRR，未命中时退出码 1）
 │   └── server.ts               # HTTP 服务（SSE 流式问答 + /agent）
 ├── web/                        # 前端包 @rag-ts-study/web（详见 web/README.md）
 │   └── src/
@@ -54,6 +64,7 @@ rag-ts-study/
 │       ├── lib/                # 无框架依赖的工具：dom / markdown / sse / download / utils
 │       └── types/agent.ts      # 与服务端 src/agent/types.ts 对齐的线上契约（只放类型）
 ├── scripts/                    # 跨包集成测试（jsdom 里跑真实 TipTap Editor）
+├── eval/datasets/              # 各项目的召回基线数据集（随仓库提交）
 └── examples/sample.md          # 测试用示例文档
 ```
 
@@ -86,10 +97,16 @@ npm install
 ### 4. 数据入库
 
 ```bash
-# 入库单个文件（.md/.txt 直接读取，.pdf 走本机 pdftotext）
-npm run ingest -- ./examples/sample.md
+# 入库单个文件（.md/.txt 直接读取，.pdf 走本机 pdftotext，.docx 走 mammoth）
+npm run ingest ./examples/sample.md
 # 入库整个目录（递归）
-npm run ingest -- ./docs
+npm run ingest ./docs
+# 指定项目桶：不加 --project 时统一落在公共库（COMMON_PROJECT_ID，默认 common），
+# 公共库对所有项目可见；需要区分时用 --project 挂到独立的桶下
+npm run ingest ./docs --project bmw-report
+# 同一桶内按「解析后文本的 sha256」查重：内容相同的文件（哪怕换了文件名/路径）默认跳过，
+# 改了分块或元数据逻辑要重建索引时加 --force
+npm run ingest ./docs --force
 ```
 
 ### 5. 召回问答
@@ -101,7 +118,67 @@ npm run ask -- "这份文档讲了什么？"
 npm run ask
 ```
 
-### 6. HTTP 服务（可选）
+### 6. 检索质量评测
+
+评测集**跟着目标项目的真实语料走**：从该项目已入库的分块反向出题，出题所依据的那一块即为标准答案（gold）。
+换项目、加文档，重跑一次生成即可，不依赖任何内置测试文档。
+
+```bash
+# 1. 为目标项目生成评测集（--project 可传项目 id 或项目名；本地只有一个项目时可省略）
+npm run eval:gen -- --project <项目名> --per-source 5
+
+# 2. 跑评测（开了查询改写时加 --repeat 3 看波动区间，见下方说明）
+npm run eval:retrieval -- --project <项目名>
+```
+
+生成结果落在 `eval/datasets/<projectId>.json`，**建议人工过一遍再提交进版本库**——LLM 出的题里总有几道指代不清或答案不唯一的（比如「这个三角形的面积是多少」），留着会把噪声算进指标。这份文件就是该项目的召回基线。
+
+评测只跑检索（`retrieveChunks`），不经过 LLM 回答：判定 gold 分块是否进入 Top-K，输出按类别拆分的命中率与 MRR，任一轮有未命中时进程退出码为 1，可直接接 CI。加 `--out report.json` 落盘便于跨改动比对。
+
+#### gold 存活性检查
+
+数据集是语料的**快照**，语料重新入库后它会过期。跑检索前会先逐条核对每个 gold 分块在当前库里是否还在，把四种情况分开报，避免「数据集过期」被当成「检索质量下降」：
+
+| 状态 | 含义 | 处理 |
+|---|---|---|
+| 完好 | 序号与内容都对得上 | — |
+| 序号漂移 | 内容还在，只是 `chunkIndex` 变了（改了 `CHUNK_SIZE` 重新入库） | `--fix-index` 就地修正并写回 |
+| 被重新分块拆开 | 原 gold 的内容散落到了多块里 | 仍参与评测（靠开头锚点判定），但建议重新生成 |
+| 已失效 | 来源没了，或来源里再没有能对上的分块 | **从指标中剔除**并单独列出，退出码 1 |
+
+```bash
+# 只做检查，不跑检索
+npm run eval:retrieval -- --project <项目名> --check-only
+# 顺手修正漂移的序号
+npm run eval:retrieval -- --project <项目名> --check-only --fix-index
+```
+
+失效用例不参与指标计算——把注定判不中的用例算进分母，只会让命中率凭空变低、掩盖真实的检索表现。剔除数量会在总体行里标注。检查本身也算门禁失败：数据集不修就不该放行。
+
+> ⚠️ **开了 `QUERY_REWRITE_ENABLED` 检索链路就不是确定性的**——每条 query 先过一次 LLM 改写。
+> 实测同一份配置连跑 3 轮，MRR 在 0.813 ~ 0.958 之间摆动，波动比多数调参带来的差异还大；
+> 关掉改写后连跑 3 轮结果完全一致。所以做 A/B 对比时要么关掉改写，要么用 `--repeat 3` 以上看区间，
+> **不要拿单轮数字下结论**。`--repeat` 还会把用例分成「稳定未命中」和「时中时不中」：
+> 前者是真召不回，后者多半是改写把语义带偏了。
+
+改 `.env` 前后各跑一次就能量化收益。在本仓库的 `common` 公共库（754 块的论文 + 周报 + 制度文档）上扫 `HYBRID_ALPHA`，**关掉查询改写**以保证可比：
+
+| HYBRID_ALPHA | 命中率 | MRR |
+|---|---|---|
+| 0.0（纯 BM25） | 58.3% | 0.500 |
+| 0.3 | 58.3% | 0.500 |
+| 0.5 | 83.3% | 0.750 |
+| 0.7 | 100% | 0.917 |
+| 0.9 / 1.0 / `SEARCH_MODE=vector` | 100% | 0.917 |
+
+`alpha` 到 0.7 就已打满，再往上与纯向量检索**结果完全一致**——BM25 在这份语料上贡献不了额外信号。
+
+> 上表测于 `common` 库的某次分块快照。语料重新入库后 gold 会漂移或失效（跑一次 `--check-only` 就能看到），
+> 届时这些绝对值不再可比，需要重新生成数据集再扫一遍。
+
+> 这类结论**只在特定语料上成立**：该数据集的问题由 LLM 改写生成，字面重合度低，BM25 侧几乎给不出有效信号，`alpha` 调低反而稀释了向量分数。换一份术语密集、用户爱用精确关键词提问的语料，结论可能完全相反——这正是评测要绑定目标项目的原因。
+
+### 7. HTTP 服务（可选）
 
 > 生产模式（直接 `npm run server`）由服务端同源托管 `web/dist`；这个目录不随仓库提交，
 > 首次运行前需要先构建一次：`pnpm build`（或只构建前端 `pnpm build:client`）。
@@ -223,7 +300,7 @@ Agent 的每一步都会实时呈现在右侧：调用了哪个工具、参数�
 
 | 端点 | 说明 |
 | --- | --- |
-| `POST /upload` | multipart 上传（字段 `file`），解析 + 入库，返回 `{ text, html, format, chunks, source }` |
+| `POST /upload` | multipart 上传（字段 `file`），解析 + 入库，返回 `{ text, html, format, chunks, docId, filename }` |
 | `POST /agent` | **Agent 主入口（SSE）**，入参 `{ message, mode, blocks, selection?, history? }` |
 | `POST /complete` | **行内续写**，入参 `{ before, heading? }`，返回 `{ text }`；不检索知识库，客户端断开即中断上游 LLM 请求 |
 | `POST /improve` | 旧版一次性改写（SSE），保留兼容，入参 `{ text, action }` |
@@ -276,10 +353,26 @@ npm test               # AI 建议扩展 / 文档块坐标系 / 审阅流 / 行�
 2. **兼容 OpenAI 协议**：Embedding（`/embeddings`）与 LLM（`/chat/completions`）均走 OpenAI 兼容协议，可直接替换为任意第三方或本地端点（Ollama、LM Studio、vLLM 等）。
 3. **pdftotext 文本提取**：调用 poppler 的 `pdftotext -layout` 提取 PDF 文本（PDF 文本提取的事实标准）。注意其仅对「含文字层」的 PDF 有效，纯扫描件（图片型 PDF）无法提取文字，需改用专门 OCR 引擎（如 tesseract）。
 4. **分块策略**：按 Markdown 标题切块，块内按句子贪心打包，相邻块保留 overlap 重叠，标题作为上下文前缀保留，提升召回质量。
-5. **Agent 只提案、不落笔**：Agent 无法直接修改文档，只能通过 `propose_*` 工具产出提案；
+5. **文档标识用内容哈希，不用文件名**：Weaviate 里每个分块只带 `docId = sha256(解析后文本)`，
+   不存文件名——文件名会重名、会被改名，拿它当索引主键会让同一份资料在库里分叉、让重名文件互相覆盖。
+   原始文件名连同版本号存在 SQLite 的 `documents` 表里，由后端接口（`GET /api/projects/:id/sources`、
+   检索结果回填）按 `docId` 关联查出来给前端展示。由此还顺带得到两个性质：同一份内容换个文件名重传
+   不会重复入库、只更新展示名；同名文件换了内容则算新版本，旧版本的分块会被显式清掉。
+6. **按文件名找文档也在业务层做**（`FILENAME_SCOPE`，默认开）：BM25 只搜 `text`、向量只由正文生成，
+   文件名从来不参与召回打分——所以「XX周报里说了啥」这类问法，靠向量检索只能指望正文里恰好写了
+   同样的字。检索前先拿用户原话去 SQLite 的 `documents` 表匹配文件名（最长公共子串，≥4 字且含
+   汉字/字母；纯数字要 ≥8 位，避免「2026」误撞到日期开头的文件名），命中就把这次检索限定在这几份
+   文档内。扩展名两侧都按**已知后缀表**（`.pdf/.doc/.docx/.wps/.md/.markdown/.txt/.html/.ppt(x)/.xls(x)/…`，
+   大小写不敏感）剔除后再比——不能用 `path.extname` 一刀切，那会把 `方案.v2` 砍成 `方案`；后缀本身也
+   不参与匹配，否则「xxx.pdf 讲了什么」会把库里所有 PDF 都算成命中。与「来源」面板的勾选取交集
+   （没勾的不会被偷偷放回来），收窄后召不到内容则退回原范围重搜。
+   同一套匹配也接在「添加来源 · 检索召回」上，但那里是**并入**而不是收窄：命中的文档直接补进候选
+   列表并排在最前、不受相关度阈值约束（正文没召回到就取首块当佐证片段），因为在那个弹窗里
+   直接输文件名本来就是最常见的找法。
+7. **Agent 只提案、不落笔**：Agent 无法直接修改文档，只能通过 `propose_*` 工具产出提案；
    提案在编辑器里渲染成 diff，Accept 才写入、Reject 即回滚。写权限始终握在用户手里，
    这也是 Agent 出错时的兜底——最坏情况只是多几条被拒绝的建议。
-6. **原生 Function Calling**：Agent 循环走 OpenAI 兼容的 `tools` / `tool_calls` 协议，流式分片按 `index` 归并；
+8. **原生 Function Calling**：Agent 循环走 OpenAI 兼容的 `tools` / `tool_calls` 协议，流式分片按 `index` 归并；
    推理模型的 `reasoning_content` 单独回调，保证长时间思考期间前端不空转。
 
 ## 常见问题
@@ -287,3 +380,7 @@ npm test               # AI 建议扩展 / 文档块坐标系 / 审阅流 / 行�
 - **`缺少必需的环境变量`**：先执行 `cp .env.example .env` 并填写。
 - **`服务在 60000ms 内未就绪`**：确认 `docker compose up -d` 已执行且 `curl http://localhost:8080/v1/.well-known/ready` 返回 200。
 - **`不支持的文件类型`**：仅支持 `.pdf` / `.md` / `.markdown` / `.txt`。
+- **日志出现「已忽略 N 条没有 docId 的历史数据」**：这些是把文档标识从文件名改成内容哈希（`docId`）之前入库的
+  老对象，既关联不到文件名也无法按 `docId` 预览/删除，检索时已被跳过。清掉后重新入库即可：
+  `curl -X DELETE http://localhost:8080/v1/schema/Document`，然后重启服务（会自动重建 schema）并重新 `npm run ingest`。
+  评测数据集同样要重跑 `npm run eval:gen`（老数据集按文件名记 gold，加载时会直接报错提示）。

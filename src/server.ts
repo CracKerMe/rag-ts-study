@@ -13,7 +13,7 @@ import { runAgent } from './agent/loop.js';
 import { TOOL_CATALOG } from './agent/tools.js';
 import type { AgentEvent, AgentMode, AgentRequest, AgentTurn, DocBlock, EditProposal } from './agent/types.js';
 import { config } from './config.js';
-import { deleteByProject, deleteBySource, ensureSchema, listChunksBySource, listSources, waitForReady } from './services/weaviate.js';
+import { deleteByDocId, deleteByProject, ensureSchema, listChunksByDocId, listDocs, readScope, waitForReady } from './services/weaviate.js';
 import { isSupported, parseDocument } from './services/document.js';
 import {
   addMemory,
@@ -47,6 +47,7 @@ import {
   listRejectReasons,
   listSessions,
   maybeRenameSession,
+  resolveFilenames,
   saveDocumentContent,
   saveProposal,
   updateAgentPreset,
@@ -57,7 +58,7 @@ const app = express();
 app.use(express.json({ limit: '8mb' })); // Agent 请求会带上整篇文档的块列表
 
 /** 首页旧 Playground（/ingest、/ask）不接入 Project 概念，统一落在这个固定项目桶下，与 Editor 的各 Project 互相隔离 */
-const LEGACY_PROJECT_ID = 'playground';
+const COMMON_PROJECT_ID = config.retrieval.commonProjectId;
 
 // TanStack Router 前端生产构建；API 与 SPA 同源部署。
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -176,15 +177,20 @@ app.post('/api/projects/:projectId/upload', upload.single('file'), async (req, r
   try {
     logger.info(`[upload] 收到上传: ${req.file.originalname} (project=${projectId})`);
     const doc = await parseDocument(req.file.path);
-    const chunks = doc.text.trim() ? (await ingestText(doc.text, req.file.originalname, projectId)).chunks : 0;
+    const ingested = doc.text.trim() ? await ingestText(doc.text, req.file.originalname, projectId) : null;
+    // 内容查重命中时 chunks 是库里已有的分块数，正文照样导入，只是不重复写向量
+    const chunks = ingested?.chunks ?? 0;
     saveDocumentContent(projectId, { html: doc.html, source: req.file.originalname, format: doc.format, chunks });
     res.json({
       ok: true,
-      source: req.file.originalname,
+      docId: ingested?.docId ?? '',
+      filename: req.file.originalname,
       format: doc.format,
       text: doc.text,
       html: doc.html,
       chunks,
+      skipped: ingested?.skipped ?? false,
+      duplicateOf: ingested?.duplicateOf,
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -241,7 +247,7 @@ app.post('/api/projects/:projectId/ingest', upload.single('file'), async (req, r
   }
 });
 
-// 兼容旧 Playground 首页（/）：上传入库（多格式），不接入 Project，落在固定的 LEGACY_PROJECT_ID 桶下
+// 兼容旧 Playground 首页（/）：上传入库（多格式），不接入 Project，落在公共库桶（COMMON_PROJECT_ID）下
 app.post('/ingest', upload.single('file'), async (req, res) => {
   if (!req.file) {
     res.status(400).json({ error: '缺少 file 字段（表单字段名须为 file）' });
@@ -250,7 +256,7 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
   try {
     logger.info(`[ingest] 收到上传（旧版 Playground）: ${req.file.originalname}`);
     const doc = await parseDocument(req.file.path);
-    const result = await ingestText(doc.text, req.file.originalname, LEGACY_PROJECT_ID);
+    const result = await ingestText(doc.text, req.file.originalname, COMMON_PROJECT_ID);
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -259,16 +265,26 @@ app.post('/ingest', upload.single('file'), async (req, res) => {
   }
 });
 
-// 「检索来源」面板：列出已入库文档（按 source 分组）
+/**
+ * 「检索来源」面板：列出已入库文档。向量库只按 docId 分组统计分块数，文件名、版本号这些
+ * 业务属性在这里用 SQLite 的 documents 表关联查出来拼给前端——这就是「原始文件名由业务
+ * 接口关联查询后展示」的落点。
+ */
 app.get('/api/projects/:projectId/sources', async (req, res) => {
   const projectId = requireProject(req, res);
   if (!projectId) return;
   try {
-    const sources = await listSources(projectId);
-    const versions = new Map(listDocuments(projectId).map((d) => [d.source, d]));
-    const enriched = sources.map((s) => {
-      const doc = versions.get(s.source);
-      return { ...s, version: doc?.version ?? 1, updatedAt: doc ? new Date(doc.updatedAt).toISOString() : s.createdAt };
+    const docs = await listDocs(projectId);
+    const meta = new Map(listDocuments(projectId).map((d) => [d.docId, d]));
+    const enriched = docs.map((doc) => {
+      const row = meta.get(doc.docId);
+      return {
+        ...doc,
+        // 关联不到映射行（例如手工往向量库塞过数据）时不编造文件名，前端按 docId 兜底展示
+        filename: row?.filename ?? '',
+        version: row?.version ?? 1,
+        updatedAt: row ? new Date(row.updatedAt).toISOString() : doc.createdAt,
+      };
     });
     res.json({ ok: true, sources: enriched });
   } catch (err) {
@@ -277,17 +293,20 @@ app.get('/api/projects/:projectId/sources', async (req, res) => {
 });
 
 // 「检索来源」面板：预览某个来源的全部分块（按标题分组展示，不做无损拼接）
-app.get('/api/projects/:projectId/sources/:source/chunks', async (req, res) => {
+app.get('/api/projects/:projectId/sources/:docId/chunks', async (req, res) => {
   const projectId = requireProject(req, res);
   if (!projectId) return;
-  const source = decodeURIComponent(req.params.source ?? '').trim();
-  if (!source) {
-    res.status(400).json({ error: '缺少 source 参数' });
+  const docId = decodeURIComponent(req.params.docId ?? '').trim();
+  if (!docId) {
+    res.status(400).json({ error: '缺少 docId 参数' });
     return;
   }
   try {
-    const chunks = await listChunksBySource(source, projectId);
-    res.json({ ok: true, source, chunks });
+    const chunks = await listChunksByDocId(docId, projectId);
+    // 分块本身按 readScope 取（公共库桶里的文档也能预览），文件名的关联查询就得用同一个范围，
+    // 否则「添加来源」里靠文件名找到的公共文档，一点预览标题就成了空
+    const filename = resolveFilenames(readScope(projectId), [docId]).get(docId) ?? '';
+    res.json({ ok: true, docId, filename, chunks });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -312,18 +331,18 @@ app.post('/api/projects/:projectId/sources/search', async (req, res) => {
 });
 
 // 「检索来源」面板：删除某个来源的全部分块
-app.delete('/api/projects/:projectId/sources/:source', async (req, res) => {
+app.delete('/api/projects/:projectId/sources/:docId', async (req, res) => {
   const projectId = requireProject(req, res);
   if (!projectId) return;
-  const source = decodeURIComponent(req.params.source ?? '').trim();
-  if (!source) {
-    res.status(400).json({ error: '缺少 source 参数' });
+  const docId = decodeURIComponent(req.params.docId ?? '').trim();
+  if (!docId) {
+    res.status(400).json({ error: '缺少 docId 参数' });
     return;
   }
   try {
-    logger.info(`[sources] 删除来源: ${source} (project=${projectId})`);
-    await deleteBySource(source, projectId);
-    deleteDocument(source, projectId);
+    logger.info(`[sources] 删除来源: docId=${docId} (project=${projectId})`);
+    await deleteByDocId(docId, projectId);
+    deleteDocument(docId, projectId);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -559,7 +578,7 @@ function setupSSE(res: express.Response): (payload: unknown) => void {
   };
 }
 
-// 流式问答（SSE）：旧 Playground 首页专用，不接入 Project，落在固定的 LEGACY_PROJECT_ID 桶下
+// 流式问答（SSE）：旧 Playground 首页专用，不接入 Project，检索公共库桶（COMMON_PROJECT_ID）
 app.post('/ask', async (req, res) => {
   const question = String(req.body?.question ?? '').trim();
   if (!question) {
@@ -575,7 +594,7 @@ app.post('/ask', async (req, res) => {
 
   const send = setupSSE(res);
   try {
-    const { sources } = await answerQuestion(question, LEGACY_PROJECT_ID, (token) => send({ type: 'delta', content: token }), controller.signal);
+    const { sources } = await answerQuestion(question, COMMON_PROJECT_ID, (token) => send({ type: 'delta', content: token }), controller.signal);
     send({ type: 'sources', sources });
     send({ type: 'done' });
   } catch (err) {
@@ -814,7 +833,7 @@ async function bootstrap(): Promise<void> {
     logger.info(`RAG Playground 已启动: http://localhost:${port}`);
     logger.info(`  - Agent Editor: http://localhost:${port}/editor`);
     logger.info('  - 上传入库: POST /upload 或 /ingest (multipart, 字段 file)');
-    logger.info('  - 检索来源: GET /sources · DELETE /sources/:source');
+    logger.info('  - 检索来源: GET /sources · DELETE /sources/:docId');
     logger.info('  - 流式问答: POST /ask');
     logger.info('  - 行内续写: POST /complete');
     logger.info('  - 编辑器改进: POST /improve (SSE)');

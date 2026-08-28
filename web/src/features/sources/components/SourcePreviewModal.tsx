@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PreviewChunk } from "@/features/sources/api/sources";
 import { fetchSourceChunks } from "@/features/sources/api/sources";
+import { sourceLabel } from "@/lib/sourceLabel";
 import { toast } from "@/components/overlays/ToastHost";
 import {
   Dialog,
@@ -18,12 +19,15 @@ export function SourcePreviewModal({
   projectId,
   onClose,
 }: {
-  source: string | null;
+  /** 预览目标：docId 用来取分块，filename 只用来显示标题 */
+  source: { docId: string; filename: string } | null;
   projectId: string;
   onClose: () => void;
 }) {
   const [chunks, setChunks] = useState<PreviewChunk[] | null>(null);
   const requestId = useRef(0);
+
+  const label = source ? sourceLabel(source) : "";
 
   useEffect(() => {
     if (!source) return;
@@ -31,7 +35,7 @@ export function SourcePreviewModal({
     const myId = ++requestId.current;
     void (async () => {
       try {
-        const chunks = await fetchSourceChunks(projectId, source);
+        const chunks = await fetchSourceChunks(projectId, source.docId);
         if (requestId.current !== myId) return;
         setChunks(chunks);
       } catch (err) {
@@ -44,7 +48,7 @@ export function SourcePreviewModal({
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source]);
+  }, [source?.docId]);
 
   const groups: Array<{ heading: string; items: PreviewChunk[] }> = [];
   for (const chunk of chunks ?? []) {
@@ -58,13 +62,13 @@ export function SourcePreviewModal({
       <DialogContent className="flex max-h-[82vh] w-[min(760px,92vw)] flex-col overflow-hidden sm:max-w-[min(760px,92vw)]">
         <DialogHeader>
           <DialogTitle className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap pr-6">
-            {source}
+            {label}
           </DialogTitle>
         </DialogHeader>
         <div className="ed-scroll flex-1 overflow-y-auto px-0.5">
           {chunks === null ? (
             <div className="py-[30px] text-center text-[13px] text-ed-text-faint">
-              正在加载「{source}」…
+              正在加载「{label}」…
             </div>
           ) : chunks.length === 0 ? (
             <div className="py-[30px] text-center text-[13px] text-ed-text-faint">

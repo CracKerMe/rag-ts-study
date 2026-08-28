@@ -1,13 +1,18 @@
 import type { SourceChunk } from '@/types/agent';
 
-/** PDF 入库：Playground 是全局单知识库，不挂在具体项目下 */
-export async function ingestPdf(file: File): Promise<{ chunks: number }> {
+/** 文件入库：Playground 是全局单知识库，不挂在具体项目下 */
+export async function ingestFile(file: File): Promise<{ chunks: number; skipped: boolean; duplicateOf?: string }> {
   const form = new FormData();
   form.append('file', file);
   const res = await fetch('/ingest', { method: 'POST', body: form });
-  const data = (await res.json().catch(() => ({}))) as { chunks?: number; error?: string };
+  const data = (await res.json().catch(() => ({}))) as {
+    chunks?: number;
+    skipped?: boolean;
+    duplicateOf?: string;
+    error?: string;
+  };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return { chunks: data.chunks ?? 0 };
+  return { chunks: data.chunks ?? 0, skipped: data.skipped ?? false, duplicateOf: data.duplicateOf };
 }
 
 export type AskStreamEvent =

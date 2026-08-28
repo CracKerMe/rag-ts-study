@@ -13,6 +13,8 @@
     "dev:server": "tsx watch src/server.ts",
     "ingest": "tsx src/cli/ingest.ts",
     "ask": "tsx src/cli/ask.ts",
+    "eval:gen": "tsx src/cli/eval-gen.ts",
+    "eval:retrieval": "tsx src/cli/eval.ts",
     "build": "pnpm run build:server && pnpm run build:client",
     "build:server": "tsc -p tsconfig.json && tsc -p scripts/tsconfig.ci.json",
     "build:client": "pnpm --filter @rag-ts-study/web build",

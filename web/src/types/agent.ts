@@ -26,7 +26,10 @@ export interface EditProposal {
 
 export interface SourceChunk {
   text: string;
-  source: string;
+  /** 文档标识（解析后文本的 sha256）；向量库里认的就是它 */
+  docId: string;
+  /** 展示用的原始文件名，由后端按 docId 关联查出，查不到时为空串 */
+  filename: string;
   chunkIndex: number;
   distance?: number;
   score?: number;
@@ -148,9 +151,11 @@ export interface ProposalHistoryItem {
   decidedAt: number | null;
 }
 
-/** 与 src/services/weaviate.ts SourceSummary（+ sqlite 版本号）保持一致 */
+/** 与 src/services/weaviate.ts DocSummary（+ sqlite 里的文件名与版本号）保持一致 */
 export interface SourceDoc {
-  source: string;
+  docId: string;
+  /** 原始文件名，后端关联查询后给出 */
+  filename: string;
   chunks: number;
   createdAt: string | null;
   /** 重新入库次数；> 1 说明该来源被更新过 */
@@ -160,10 +165,13 @@ export interface SourceDoc {
 
 /** 与 src/rag.ts SourceHit 保持一致：「添加来源 · 检索召回」的候选项 */
 export interface SourceHit {
-  source: string;
+  docId: string;
+  filename: string;
   hits: number;
   score: number;
   chunkIndex: number;
   heading: string;
   snippet: string;
+  /** 有值表示这份来源是靠文件名认出来的，值为 query 与文件名重合的片段；hits 为 0 时纯文件名命中 */
+  matchedFilename?: string;
 }

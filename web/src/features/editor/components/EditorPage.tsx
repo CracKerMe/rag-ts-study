@@ -69,7 +69,7 @@ export function EditorPage() {
   const [status, setStatus] = useState({ running: false, text: "" });
   const [helpOpen, setHelpOpen] = useState(false);
   const [addSourceOpen, setAddSourceOpen] = useState(false);
-  const [previewSource, setPreviewSource] = useState<string | null>(null);
+  const [previewSource, setPreviewSource] = useState<{ docId: string; filename: string } | null>(null);
   const [mode, setMode] = useState<AgentMode>("agent");
   const [presets, setPresets] = useState<AgentPreset[]>([]);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
@@ -370,9 +370,9 @@ export function EditorPage() {
         help={{ open: helpOpen, onClose: () => setHelpOpen(false) }}
         addSource={{
           open: addSourceOpen,
-          enabledSourceNames: () => sourcesPanelRef.current?.enabledSourceNames() ?? [],
+          enabledDocIds: () => sourcesPanelRef.current?.enabledDocIds() ?? [],
           onClose: () => setAddSourceOpen(false),
-          onAdd: (sources) => sourcesPanelRef.current?.addSources(sources),
+          onAdd: (docIds) => sourcesPanelRef.current?.addSources(docIds),
         }}
         preview={{ source: previewSource, onClose: () => setPreviewSource(null) }}
         dragActive={docIo.dragActive}

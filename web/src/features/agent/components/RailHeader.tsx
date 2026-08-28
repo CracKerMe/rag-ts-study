@@ -39,7 +39,7 @@ export function RailHeader({
 }) {
   return (
     <>
-      <div className="rail-head flex flex-none items-center gap-2.5 border-b border-ed-border px-3.5 py-3">
+      <div className="rail-head flex flex-none items-center gap-2.5 border-b border-ed-border px-3.5 py-3 overflow-x-auto">
         <div className="flex items-center gap-1.5 text-[13.5px] font-bold">
           <SparkleIcon className="h-3.5 w-3.5 text-ed-accent" aria-hidden="true" /> Agent
         </div>

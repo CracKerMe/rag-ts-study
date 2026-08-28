@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 're
 import { EyeIcon, FolderOpenIcon, CircleNotchIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react';
 import { StaggerItem, StaggerList } from '@/components/motion/StaggerList';
 import type { SourceDoc } from '@/types/agent';
+import { sourceLabel } from '@/lib/sourceLabel';
 import { deleteSource, fetchSources, ingestSource } from '@/features/sources/api/sources';
 import { confirmDialog } from '@/components/overlays/ConfirmHost';
 import { toast } from '@/components/overlays/ToastHost';
@@ -9,8 +10,9 @@ import { Button } from '@/components/ui/button';
 
 const SUPPORTED = /\.(pdf|docx|md|markdown|txt)$/i;
 
+/** v2：存的是 docId 而不是文件名，换个 key 免得读到老版本按文件名存下来的集合 */
 function disabledKey(projectId: string): string {
-  return `agent-editor:disabled-sources:${projectId}`;
+  return `agent-editor:disabled-sources:v2:${projectId}`;
 }
 function loadDisabled(projectId: string): Set<string> {
   try {
@@ -49,10 +51,11 @@ function extTone(name: string): string {
 }
 
 export interface SourcesPanelHandle {
+  /** 传给后端的启用来源列表，元素是 docId */
   getEnabledSources: () => string[] | undefined;
   summary: () => { total: number; enabled: number } | null;
-  enabledSourceNames: () => string[];
-  addSources: (sources: string[]) => Promise<void>;
+  enabledDocIds: () => string[];
+  addSources: (docIds: string[]) => Promise<void>;
 }
 
 function Checkbox({ checked, indeterminate, disabled, onChange, ariaLabel }: { checked: boolean; indeterminate?: boolean; disabled?: boolean; onChange: (v: boolean) => void; ariaLabel: string }) {
@@ -90,7 +93,7 @@ function Checkbox({ checked, indeterminate, disabled, onChange, ariaLabel }: { c
 /** 编辑器右侧「来源」Tab：列出已入库文档，可勾选启用/禁用、上传新来源、删除来源。 */
 export const SourcesPanel = forwardRef<
   SourcesPanelHandle,
-  { projectId: string; onChange: () => void; onPreview: (source: string) => void }
+  { projectId: string; onChange: () => void; onPreview: (doc: SourceDoc) => void }
 >(function SourcesPanel({ projectId, onChange, onPreview }, ref) {
   const [docs, setDocs] = useState<SourceDoc[]>([]);
   const [loading, setLoading] = useState(false);
@@ -140,8 +143,17 @@ export const SourcesPanel = forwardRef<
     toast(`正在解析并入库「${file.name}」…（含向量化）`);
     setUploading(true);
     try {
-      const { source, chunks } = await ingestSource(projectId, file);
-      toast(`已入库「${source}」，共 ${chunks} 个分块`, 'ok');
+      const { filename, chunks, skipped, duplicateOf } = await ingestSource(projectId, file);
+      if (skipped) {
+        toast(
+          duplicateOf && duplicateOf !== filename
+            ? `「${filename}」与已入库的「${duplicateOf}」内容相同，已跳过`
+            : `「${filename}」内容未变化，已跳过重复入库`,
+          'ok',
+        );
+      } else {
+        toast(`已入库「${filename}」，共 ${chunks} 个分块`, 'ok');
+      }
       await refresh();
     } catch (err) {
       toast(`入库失败：${err instanceof Error ? err.message : String(err)}`, 'err');
@@ -150,21 +162,22 @@ export const SourcesPanel = forwardRef<
     }
   }
 
-  async function remove(source: string): Promise<void> {
+  async function remove(doc: SourceDoc): Promise<void> {
+    const label = sourceLabel(doc);
     const ok = await confirmDialog({
       title: '删除这个来源？',
-      body: `将从知识库中彻底删除「<b>${source}</b>」的全部分块，且<b>无法恢复</b>。这不影响已经导入到编辑器正文里的内容。`,
+      body: `将从知识库中彻底删除「<b>${label}</b>」的全部分块，且<b>无法恢复</b>。这不影响已经导入到编辑器正文里的内容。`,
       okLabel: '删除',
       danger: true,
     });
     if (!ok) return;
-    setDeletingSource(source);
+    setDeletingSource(doc.docId);
     try {
-      await deleteSource(projectId, source);
+      await deleteSource(projectId, doc.docId);
       const next = new Set(disabledRef.current);
-      next.delete(source);
+      next.delete(doc.docId);
       setDisabled(next);
-      toast(`已删除「${source}」`, 'ok');
+      toast(`已删除「${label}」`, 'ok');
       await refresh();
     } catch (err) {
       toast(`删除失败：${err instanceof Error ? err.message : String(err)}`, 'err');
@@ -173,16 +186,16 @@ export const SourcesPanel = forwardRef<
     }
   }
 
-  function toggle(source: string, on: boolean): void {
+  function toggle(docId: string, on: boolean): void {
     const next = new Set(disabledRef.current);
-    if (on) next.delete(source);
-    else next.add(source);
+    if (on) next.delete(docId);
+    else next.add(docId);
     setDisabled(next);
   }
 
   function toggleAll(): void {
-    const allEnabled = docsRef.current.every((d) => !disabledRef.current.has(d.source));
-    const next = allEnabled ? new Set(docsRef.current.map((d) => d.source)) : new Set<string>();
+    const allEnabled = docsRef.current.every((d) => !disabledRef.current.has(d.docId));
+    const next = allEnabled ? new Set(docsRef.current.map((d) => d.docId)) : new Set<string>();
     setDisabled(next);
   }
 
@@ -191,20 +204,20 @@ export const SourcesPanel = forwardRef<
     () => ({
       getEnabledSources: () => {
         if (docsRef.current.length === 0) return undefined;
-        const enabled = docsRef.current.map((d) => d.source).filter((s) => !disabledRef.current.has(s));
+        const enabled = docsRef.current.map((d) => d.docId).filter((id) => !disabledRef.current.has(id));
         if (enabled.length === docsRef.current.length) return undefined;
         return enabled;
       },
       summary: () => {
         if (docsRef.current.length === 0) return null;
-        const enabled = docsRef.current.filter((d) => !disabledRef.current.has(d.source)).length;
+        const enabled = docsRef.current.filter((d) => !disabledRef.current.has(d.docId)).length;
         return { total: docsRef.current.length, enabled };
       },
-      enabledSourceNames: () => docsRef.current.map((d) => d.source).filter((s) => !disabledRef.current.has(s)),
-      addSources: async (sources: string[]) => {
-        if (sources.length === 0) return;
+      enabledDocIds: () => docsRef.current.map((d) => d.docId).filter((id) => !disabledRef.current.has(id)),
+      addSources: async (docIds: string[]) => {
+        if (docIds.length === 0) return;
         const next = new Set(disabledRef.current);
-        sources.forEach((s) => next.delete(s));
+        docIds.forEach((id) => next.delete(id));
         setDisabled(next);
         await refresh();
       },
@@ -213,7 +226,7 @@ export const SourcesPanel = forwardRef<
     [],
   );
 
-  const enabledCount = docs.filter((d) => !disabled.has(d.source)).length;
+  const enabledCount = docs.filter((d) => !disabled.has(d.docId)).length;
   const countTone = docs.length === 0 ? '' : enabledCount === 0 ? 'text-ed-warn bg-ed-warn-bg border-[rgba(183,121,31,0.26)]' : enabledCount < docs.length ? 'text-ed-primary bg-ed-primary-soft border-[rgba(91,91,214,0.24)]' : 'text-ed-success bg-ed-success-bg border-[rgba(23,147,107,0.22)]';
 
   return (
@@ -270,22 +283,24 @@ export const SourcesPanel = forwardRef<
           </div>
         ) : (
           docs.map((doc) => {
-            const on = !disabled.has(doc.source);
+            const on = !disabled.has(doc.docId);
+            // 展示走文件名（后端关联查出来的），标识与操作一律用 docId
+            const label = sourceLabel(doc);
             return (
               <StaggerItem
-                key={doc.source}
+                key={doc.docId}
                 className={`source-row group flex cursor-pointer items-center gap-2.5 rounded-lg border border-ed-border px-2.5 py-[9px] transition-all duration-200 ease-out hover:-translate-y-px hover:border-ed-border-strong hover:shadow-[0_6px_18px_rgba(24,30,60,0.08)] ${on ? 'bg-ed-panel' : 'bg-ed-panel-soft'}`}
-                onClick={() => onPreview(doc.source)}
+                onClick={() => onPreview(doc)}
               >
                 <span onClick={(e) => e.stopPropagation()}>
-                  <Checkbox checked={on} onChange={(v) => toggle(doc.source, v)} ariaLabel={`启用「${doc.source}」参与检索`} />
+                  <Checkbox checked={on} onChange={(v) => toggle(doc.docId, v)} ariaLabel={`启用「${label}」参与检索`} />
                 </span>
-                <span aria-hidden className={`flex h-[34px] w-[34px] flex-none select-none items-center justify-center rounded-lg text-[9.5px] font-extrabold tracking-wide transition-transform duration-200 ease-out group-hover:scale-105 ${extTone(doc.source)}`}>
-                  {extLabel(doc.source)}
+                <span aria-hidden className={`flex h-[34px] w-[34px] flex-none select-none items-center justify-center rounded-lg text-[9.5px] font-extrabold tracking-wide transition-transform duration-200 ease-out group-hover:scale-105 ${extTone(label)}`}>
+                  {extLabel(label)}
                 </span>
                 <div className="min-w-0 flex-1" title="点击预览内容">
-                  <div className={`overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] font-semibold transition-colors ${on ? 'text-ed-text group-hover:text-ed-primary' : 'text-ed-text-faint'}`} title={doc.source}>
-                    {doc.source}
+                  <div className={`overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] font-semibold transition-colors ${on ? 'text-ed-text group-hover:text-ed-primary' : 'text-ed-text-faint'}`} title={label}>
+                    {label}
                   </div>
                   <div className="mt-0.5 text-[11px] tabular-nums text-ed-text-faint">
                     {doc.chunks} 块 · {formatDate(doc.createdAt)}
@@ -306,7 +321,7 @@ export const SourcesPanel = forwardRef<
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    onPreview(doc.source);
+                    onPreview(doc);
                   }}
                 >
                   <EyeIcon />
@@ -316,16 +331,16 @@ export const SourcesPanel = forwardRef<
                   variant="ghost"
                   size="icon-sm"
                   className="flex-none text-ed-text-faint hover:bg-ed-danger-bg hover:text-ed-danger"
-                  title={deletingSource === doc.source ? '正在删除…' : '删除来源'}
-                  aria-label={deletingSource === doc.source ? '正在删除…' : '删除来源'}
-                  disabled={deletingSource === doc.source}
+                  title={deletingSource === doc.docId ? '正在删除…' : '删除来源'}
+                  aria-label={deletingSource === doc.docId ? '正在删除…' : '删除来源'}
+                  disabled={deletingSource === doc.docId}
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    void remove(doc.source);
+                    void remove(doc);
                   }}
                 >
-                  {deletingSource === doc.source ? <CircleNotchIcon className="animate-spin" /> : <TrashIcon />}
+                  {deletingSource === doc.docId ? <CircleNotchIcon className="animate-spin" /> : <TrashIcon />}
                 </Button>
               </StaggerItem>
             );

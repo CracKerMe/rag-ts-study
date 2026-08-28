@@ -4,12 +4,13 @@ import type { ChangeEvent, DragEvent, KeyboardEvent } from 'react'
 import { ArrowRightIcon, CheckCircleIcon, FileTextIcon, SparkleIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react'
 import { motion } from 'framer-motion'
 import type { SourceChunk } from '@/types/agent'
-import { askQuestion, ingestPdf } from '@/features/playground/api/playground'
+import { askQuestion, ingestFile } from '@/features/playground/api/playground'
 import { readSSELines } from '@/lib/sse'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { sourceLabel } from '@/lib/sourceLabel'
 
-type UploadState = { kind: 'idle' } | { kind: 'loading'; filename: string } | { kind: 'success'; filename: string; chunks: number } | { kind: 'error'; message: string }
+type UploadState = { kind: 'idle' } | { kind: 'loading'; filename: string } | { kind: 'success'; filename: string; chunks: number; skipped?: boolean; duplicateOf?: string } | { kind: 'error'; message: string }
 type ChatMessage = { id: number; role: 'ai' | 'user'; text: string; sources?: SourceChunk[]; status?: 'error' | 'streaming' }
 
 export function PlaygroundPage() {
@@ -27,11 +28,15 @@ export function PlaygroundPage() {
   useEffect(() => { if (messagesElement.current) messagesElement.current.scrollTop = messagesElement.current.scrollHeight }, [messages])
 
   async function upload(file: File) {
-    if (!file.name.toLowerCase().endsWith('.pdf')) { setUploadState({ kind: 'error', message: '仅支持 .pdf 文件' }); return }
+    const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? ''
+    if (!['.pdf', '.docx', '.md', '.markdown', '.txt'].includes(extension)) {
+      setUploadState({ kind: 'error', message: '仅支持 .pdf / .docx / .md / .markdown / .txt 文件' })
+      return
+    }
     setUploadState({ kind: 'loading', filename: file.name })
     try {
-      const { chunks } = await ingestPdf(file)
-      setHasDocs(true); setUploadState({ kind: 'success', filename: file.name, chunks })
+      const { chunks, skipped, duplicateOf } = await ingestFile(file)
+      setHasDocs(true); setUploadState({ kind: 'success', filename: file.name, chunks, skipped, duplicateOf })
     } catch (error) { setUploadState({ kind: 'error', message: error instanceof Error ? error.message : String(error) }) }
   }
 
@@ -77,7 +82,7 @@ export function PlaygroundPage() {
           <div className="grid h-9 w-9 flex-none place-items-center rounded-lg bg-[image:var(--ed-grad)] text-lg font-bold text-white shadow-[0_4px_14px_rgba(109,91,252,0.35)]">R</div>
           <div>
             <h1 className="m-0 text-xl font-bold text-ed-text-strong">RAG Playground</h1>
-            <p className="m-0 text-[13px] text-ed-text-secondary">上传 PDF → 自动入库，然后直接提问</p>
+            <p className="m-0 text-[13px] text-ed-text-secondary">上传文档 → 自动入库，然后直接提问</p>
           </div>
           <Button variant="outline" asChild className="group ml-auto h-9 gap-1.5 border-ed-primary px-3.5 text-[13px] text-ed-primary transition-colors hover:bg-ed-primary hover:text-white">
             <Link to="/projects" reloadDocument>
@@ -102,10 +107,10 @@ export function PlaygroundPage() {
           onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') fileInput.current?.click() }}
         >
           <FileTextIcon className="mx-auto mb-3 size-9 text-ed-text-faint transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:text-ed-primary" />
-          <div className="text-[15px] font-semibold text-ed-text">点击或拖拽 PDF 到此处</div>
-          <div className="mt-1 text-[13px] text-ed-text-secondary">支持含文字层的 PDF，单个文件 ≤ 50MB</div>
+          <div className="text-[15px] font-semibold text-ed-text">点击或拖拽文档到此处</div>
+          <div className="mt-1 text-[13px] text-ed-text-secondary">支持 PDF / DOCX / MD / TXT，单个文件 ≤ 50MB</div>
         </div>
-        <input ref={fileInput} type="file" accept=".pdf" hidden onChange={chooseFile} />
+        <input ref={fileInput} type="file" accept=".pdf,.docx,.md,.markdown,.txt" hidden onChange={chooseFile} />
         <UploadStatus state={uploadState} />
 
         <section className="mt-5 flex flex-col overflow-hidden rounded-lg border border-ed-border bg-ed-panel">
@@ -155,7 +160,11 @@ function UploadStatus({ state }: { state: UploadState }) {
     return (
       <div className="mt-3 flex items-center gap-2 rounded-lg bg-ed-success-bg px-3.5 py-2.5 text-[13px] text-ed-success" role="status">
         <CheckCircleIcon className="size-4 flex-none" />
-        已入库「{state.filename}」，共 {state.chunks} 个分块
+        {state.skipped
+          ? state.duplicateOf && state.duplicateOf !== state.filename
+            ? `「${state.filename}」与已入库的「${state.duplicateOf}」内容相同，已跳过`
+            : `「${state.filename}」内容未变化，已跳过重复入库`
+          : `已入库「${state.filename}」，共 ${state.chunks} 个分块`}
       </div>
     )
   }
@@ -202,8 +211,8 @@ function Sources({ sources }: { sources: SourceChunk[] }) {
           ? `得分 ${source.score.toFixed(4)}`
           : `距离 ${typeof source.distance === 'number' ? source.distance.toFixed(4) : (source.distance ?? '-')}`
         return (
-          <div className="mt-1.5" key={`${source.source}-${source.chunkIndex}-${index}`}>
-            <div className="text-[11px] text-ed-text-faint">[{index + 1}] {source.source ?? ''} · 块 {source.chunkIndex ?? '-'} · {metric}</div>
+          <div className="mt-1.5" key={`${source.docId}-${source.chunkIndex}-${index}`}>
+            <div className="text-[11px] text-ed-text-faint">[{index + 1}] {sourceLabel(source)} · 块 {source.chunkIndex ?? '-'} · {metric}</div>
             <div>{String(source.text ?? '').slice(0, 120)}…</div>
           </div>
         )

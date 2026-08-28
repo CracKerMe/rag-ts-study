@@ -12,6 +12,19 @@ export interface Config {
     model: string;
     dimensions?: number;
   };
+  rerank: {
+    /** 未配置 baseUrl/model 时留空即可，检索会跳过 rerank 步骤直接使用向量/混合检索的排序 */
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    enabled: boolean;
+    /** rerank 前召回的候选池相对 topK 的倍数，池子太小会让精排无候选可选 */
+    candidateMultiplier: number;
+  };
+  queryRewrite: {
+    /** 默认关闭：改写要多打一次 LLM 请求，会给每次检索加一轮延迟，按需显式开启 */
+    enabled: boolean;
+  };
   llm: {
     baseUrl: string;
     apiKey: string;
@@ -39,6 +52,19 @@ export interface Config {
     bm25ZeroHitPenalty: number;
     /** Weaviate / embedding 请求超时（毫秒）；上游卡住时避免 Agent 步骤无限期挂起 */
     timeoutMs: number;
+    /** 归一化相关度（0~1）低于此值的候选分块直接剔除，不进入 LLM 上下文——
+     * 向量检索总会凑够 K 个结果，弱相关的分块与其误导 LLM，不如直接丢弃 */
+    minRelevance: number;
+    /** 公共库项目桶：CLI 入库与旧 Playground 首页（/）上传默认都落在这里，供所有项目共享 */
+    commonProjectId: string;
+    /** 开启后，项目内的检索/召回除了本项目，还会回退查公共库桶（写入与删除不受影响） */
+    commonFallback: boolean;
+    /**
+     * 开启后，检索前先拿 query 去匹配已入库文档的文件名，命中就把本次检索限定在这几份文档里。
+     * 文件名不在向量库里（那是业务属性），不做这一步的话「XX报告里怎么说」这类问法只能靠正文
+     * 恰好写了同样的字才碰巧命中。
+     */
+    filenameScope: boolean;
   };
   agent: {
     /** Agent 单轮最多的「推理 + 工具」往返步数，防止死循环 */
@@ -114,6 +140,21 @@ export function loadConfig(): Config {
       model: required('EMBEDDING_MODEL'),
       dimensions: dimsRaw ? optionalInt('EMBEDDING_DIMENSIONS', 0) : undefined,
     },
+    rerank: (() => {
+      const baseUrl = optional('RERANK_BASE_URL');
+      const model = optional('RERANK_MODEL');
+      return {
+        baseUrl,
+        apiKey: optional('RERANK_API_KEY'),
+        model,
+        // 可选特性：不像 embedding/llm 那样必填，留空即视为未开启
+        enabled: Boolean(baseUrl && model),
+        candidateMultiplier: optionalInt('RERANK_CANDIDATE_MULTIPLIER', 4),
+      };
+    })(),
+    queryRewrite: {
+      enabled: optionalBool('QUERY_REWRITE_ENABLED', false),
+    },
     llm: {
       baseUrl: required('LLM_BASE_URL'),
       apiKey: optional('LLM_API_KEY'),
@@ -137,6 +178,11 @@ export function loadConfig(): Config {
       hybridAlpha: optionalFloat('HYBRID_ALPHA', 0.5),
       bm25ZeroHitPenalty: optionalFloat('HYBRID_BM25_ZERO_HIT_PENALTY', 0.1),
       timeoutMs: optionalInt('RETRIEVAL_TIMEOUT_MS', 20_000),
+      minRelevance: optionalFloat('MIN_RELEVANCE', 0.05),
+      // COMMON_PROJECT_ID 为新名字，LEGACY_PROJECT_ID 保留为旧环境变量别名
+      commonProjectId: optional('COMMON_PROJECT_ID', optional('LEGACY_PROJECT_ID', 'common')),
+      commonFallback: optionalBool('COMMON_PROJECT_FALLBACK', optionalBool('LEGACY_PROJECT_FALLBACK', true)),
+      filenameScope: optionalBool('FILENAME_SCOPE', true),
     },
     agent: {
       maxSteps: optionalInt('AGENT_MAX_STEPS', 8),

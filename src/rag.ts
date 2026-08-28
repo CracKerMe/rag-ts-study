@@ -1,8 +1,20 @@
 import { config } from './config.js';
 import { embedder } from './services/embedder.js';
 import { streamChat, type ChatMessage } from './services/llm.js';
-import { hybridSearch, nearVectorSearch } from './services/weaviate.js';
+import { rewriteQuery } from './services/queryRewrite.js';
+import { relevanceOf } from './services/relevance.js';
+import { attachFilenames, retrieveChunks } from './services/retrieve.js';
+import { matchDocumentsByFilename } from './services/filenameScope.js';
+import { hybridSearch, listChunksByDocId, nearVectorSearch, readScope } from './services/weaviate.js';
 import type { RetrievedChunk } from './types.js';
+
+/**
+ * 喂给 LLM / 展示给用户的来源名：优先用业务侧关联出来的原始文件名，关联不到（文档已删除
+ * 等）时退回 docId 前缀，至少还能对得上是哪一份。
+ */
+export function displayName(chunk: Pick<RetrievedChunk, 'filename' | 'docId'>): string {
+  return chunk.filename || `文档 ${chunk.docId.slice(0, 12)}`;
+}
 
 const SYSTEM_PROMPT = [
   '你是一个严谨的知识库问答助手。',
@@ -43,15 +55,11 @@ export async function improveText(
   onToken?: (token: string) => void,
   signal?: AbortSignal,
 ): Promise<ImproveResult> {
-  const [vector] = await embedder.embed([text]);
-  const { topK, searchMode, hybridAlpha } = config.retrieval;
-  const sources =
-    searchMode === 'hybrid'
-      ? await hybridSearch(text, vector, topK, hybridAlpha, projectId)
-      : await nearVectorSearch(vector, topK, projectId);
+  const { topK } = config.retrieval;
+  const sources = await retrieveChunks(text, topK, projectId);
 
   const context = sources
-    .map((c, i) => `[资料${i + 1}]（来源: ${c.source}，块 ${c.chunkIndex}）\n${c.text}`)
+    .map((c, i) => `[资料${i + 1}]（来源: ${displayName(c)}，块 ${c.chunkIndex}）\n${c.text}`)
     .join('\n\n');
 
   const instruction = IMPROVE_ACTIONS[action] ?? (action.trim() || IMPROVE_ACTIONS.improve);
@@ -86,15 +94,11 @@ export async function answerQuestion(
   onToken?: (token: string) => void,
   signal?: AbortSignal,
 ): Promise<RagAnswer> {
-  const [vector] = await embedder.embed([question]);
-  const { topK, searchMode, hybridAlpha } = config.retrieval;
-  const sources =
-    searchMode === 'hybrid'
-      ? await hybridSearch(question, vector, topK, hybridAlpha, projectId)
-      : await nearVectorSearch(vector, topK, projectId);
+  const { topK } = config.retrieval;
+  const sources = await retrieveChunks(question, topK, projectId);
 
   const context = sources
-    .map((c, i) => `[资料${i + 1}]（来源: ${c.source}，块 ${c.chunkIndex}）\n${c.text}`)
+    .map((c, i) => `[资料${i + 1}]（来源: ${displayName(c)}，块 ${c.chunkIndex}）\n${c.text}`)
     .join('\n\n');
 
   const messages: ChatMessage[] = [
@@ -110,7 +114,10 @@ export async function answerQuestion(
 }
 
 export interface SourceHit {
-  source: string;
+  /** 文档标识（解析后文本的 sha256），前端后续按它启用/预览/删除来源 */
+  docId: string;
+  /** 展示用的原始文件名（业务层关联查出） */
+  filename: string;
   /** 本次检索里命中该来源的分块数 */
   hits: number;
   /** 最佳命中的相关度（0~1，越大越相关；vector 模式由余弦距离换算） */
@@ -121,15 +128,11 @@ export interface SourceHit {
   heading: string;
   /** 最佳命中的正文片段（已剥掉写入时附加的标题前缀） */
   snippet: string;
-}
-
-/** 把两种检索模式的打分归一到「越大越相关」的 0~1 区间，便于前端统一展示 */
-function relevance(chunk: RetrievedChunk): number {
-  if (typeof chunk.score === 'number') return Math.max(0, Math.min(1, chunk.score));
-  if (typeof chunk.distance === 'number' && Number.isFinite(chunk.distance)) {
-    return Math.max(0, Math.min(1, 1 - chunk.distance));
-  }
-  return 0;
+  /**
+   * 该来源是被「文件名」认出来的时候，这里是 query 与文件名重合的片段。
+   * 前端据此打标；`hits === 0` 表示正文没召回到，纯靠文件名进的候选列表。
+   */
+  matchedFilename?: string;
 }
 
 function headingOf(chunk: RetrievedChunk): string {
@@ -140,28 +143,37 @@ function headingOf(chunk: RetrievedChunk): string {
   }
 }
 
-/** 低于此相关度的候选来源直接剔除，不展示——向量检索总会凑够 K 个结果，
- * 完全不相关的文档也可能因为泛化的语义相似被拉进候选池，与其展示一个容易
- * 误导的极小分数，不如直接从"添加来源"候选列表里去掉。 */
-const MIN_SOURCE_RELEVANCE = 0.05;
+/** 文件名命中最多并入几份：一句宽泛的 query 可能撞上一堆同前缀文档，别把语义召回挤没了 */
+const FILENAME_HIT_LIMIT = 5;
 
 /**
- * 「添加来源 · 检索召回」用的检索：走和问答同一条召回链路，但不喂给 LLM，
- * 而是按 source 聚合成候选来源列表——用户要选的是"哪些文档进入检索范围"，
- * 不是"哪几个分块"，所以这里按来源去重并保留其最佳命中作为佐证片段。
+ * 「添加来源 · 检索召回」用的检索：不喂给 LLM，而是按文档（docId）聚合成候选来源列表——
+ * 用户要选的是"哪些文档进入检索范围"，不是"哪几个分块"，所以这里按来源去重并保留其
+ * 最佳命中作为佐证片段。故意不走 retrieveChunks 的 rerank 路径：rerank 会把候选池精简到
+ * 少数几个最相关分块，反而会减少能覆盖到的来源数量，与"尽量多列候选来源"的目标相反。
+ *
+ * 另外并入「文件名命中」的文档：文件名根本没进向量库，光靠语义检索永远召回不到，
+ * 而在这个弹窗里输文件名恰恰是最常见的找法。
  */
 export async function searchSources(query: string, projectId: string, limit = 30): Promise<SourceHit[]> {
-  const [vector] = await embedder.embed([query]);
-  const { searchMode, hybridAlpha } = config.retrieval;
-  const chunks =
+  const searchQuery = await rewriteQuery(query);
+  const [vector] = await embedder.embed([searchQuery]);
+  const { searchMode, hybridAlpha, filenameScope } = config.retrieval;
+  // 文件名匹配用用户的原话：改写后的 query 会把「XX周报」这类专名换掉，反而认不出来
+  const matches = filenameScope
+    ? matchDocumentsByFilename(query, readScope(projectId)).slice(0, FILENAME_HIT_LIMIT)
+    : [];
+  const chunks = attachFilenames(
     searchMode === 'hybrid'
-      ? await hybridSearch(query, vector, limit, hybridAlpha, projectId)
-      : await nearVectorSearch(vector, limit, projectId);
+      ? await hybridSearch(searchQuery, vector, limit, hybridAlpha, projectId)
+      : await nearVectorSearch(vector, limit, projectId),
+    projectId,
+  );
 
   const grouped = new Map<string, SourceHit>();
   for (const chunk of chunks) {
-    const score = relevance(chunk);
-    const existing = grouped.get(chunk.source);
+    const score = relevanceOf(chunk);
+    const existing = grouped.get(chunk.docId);
     if (existing) {
       existing.hits += 1;
       if (score <= existing.score) continue;
@@ -169,8 +181,9 @@ export async function searchSources(query: string, projectId: string, limit = 30
     const heading = headingOf(chunk);
     const prefix = heading ? `${heading}\n` : '';
     const snippet = prefix && chunk.text.startsWith(prefix) ? chunk.text.slice(prefix.length) : chunk.text;
-    grouped.set(chunk.source, {
-      source: chunk.source,
+    grouped.set(chunk.docId, {
+      docId: chunk.docId,
+      filename: chunk.filename,
       hits: existing ? existing.hits : 1,
       score,
       chunkIndex: chunk.chunkIndex,
@@ -178,8 +191,38 @@ export async function searchSources(query: string, projectId: string, limit = 30
       snippet: snippet.trim(),
     });
   }
-  // 命中列表本身已按相关度排序，但聚合后要按各来源的最佳命中重新排一次
+  // 文件名命中的文档并进候选列表。这里是「并入」而不是 retrieveChunks 那种「收窄」：
+  // 添加来源本来就是要尽量多列候选，用户输文件名时更是明确知道自己要哪一份，
+  // 不该因为正文语义不沾边（或相关度没过阈值）就搜不到。
+  await Promise.all(
+    matches.map(async (match) => {
+      const existing = grouped.get(match.docId);
+      if (existing) {
+        existing.matchedFilename = match.matched;
+        return;
+      }
+      // 正文没召回到，取首块当佐证片段，让用户至少能确认是不是这一份
+      const [first] = await listChunksByDocId(match.docId, projectId, { limit: 1 });
+      grouped.set(match.docId, {
+        docId: match.docId,
+        filename: match.filename,
+        hits: 0,
+        score: 0,
+        chunkIndex: first?.chunkIndex ?? 0,
+        heading: first?.heading ?? '',
+        snippet: (first?.text ?? '').trim(),
+        matchedFilename: match.matched,
+      });
+    }),
+  );
+
+  // 命中列表本身已按相关度排序，但聚合后要按各来源的最佳命中重新排一次。
+  // 文件名命中的排在最前（重合越长越靠前），且不受相关度阈值约束——用户点名要的文档，
+  // 不能因为正文相关度不够被过滤掉。
   return [...grouped.values()]
-    .filter((hit) => hit.score >= MIN_SOURCE_RELEVANCE)
-    .sort((a, b) => b.score - a.score);
+    .filter((hit) => hit.matchedFilename !== undefined || hit.score >= config.retrieval.minRelevance)
+    .sort((a, b) => {
+      const byName = (b.matchedFilename?.length ?? 0) - (a.matchedFilename?.length ?? 0);
+      return byName !== 0 ? byName : b.score - a.score;
+    });
 }

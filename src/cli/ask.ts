@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
-import { answerQuestion } from '../rag.js';
+import { answerQuestion, displayName } from '../rag.js';
 import { waitForReady } from '../services/weaviate.js';
 
 /** CLI 问答不感知 project 概念，统一归到这个固定项目下（与 src/ingest.ts 的 CLI_PROJECT_ID 保持一致） */
@@ -16,7 +16,7 @@ async function run(question: string): Promise<void> {
   sources.forEach((s, i) => {
     const metric =
       s.score !== undefined ? `得分 ${s.score.toFixed(4)}` : `距离 ${(s.distance ?? Infinity).toFixed(4)}`;
-    console.log(`  [${i + 1}] ${s.source}（块 ${s.chunkIndex}，${metric}）`);
+    console.log(`  [${i + 1}] ${displayName(s)}（块 ${s.chunkIndex}，${metric}）`);
   });
   console.log('');
 }

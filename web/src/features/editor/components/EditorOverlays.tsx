@@ -21,11 +21,11 @@ export interface EditorOverlaysProps {
   help: { open: boolean; onClose: () => void };
   addSource: {
     open: boolean;
-    enabledSourceNames: () => string[];
+    enabledDocIds: () => string[];
     onClose: () => void;
-    onAdd: (sources: string[]) => void;
+    onAdd: (docIds: string[]) => void;
   };
-  preview: { source: string | null; onClose: () => void };
+  preview: { source: { docId: string; filename: string } | null; onClose: () => void };
   /** 文档拖拽悬停时的全屏提示层 */
   dragActive: boolean;
   imageInputRef: React.RefObject<HTMLInputElement | null>;
@@ -64,7 +64,7 @@ export function EditorOverlays({
       <AddSourceModal
         open={addSource.open}
         projectId={projectId}
-        enabledSourceNames={addSource.enabledSourceNames}
+        enabledDocIds={addSource.enabledDocIds}
         onClose={addSource.onClose}
         onAdd={addSource.onAdd}
       />

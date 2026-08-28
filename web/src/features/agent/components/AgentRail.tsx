@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { AgentMode, AgentPreset } from '@/types/agent';
+import type { AgentMode, AgentPreset, SourceDoc } from '@/types/agent';
 import type { AgentSession } from '@/features/agent/hooks/useAgentSession';
 import { MemoryPanel } from '@/features/memory/components/MemoryPanel';
 import { StatsPanel } from '@/features/agent-stats/components/StatsPanel';
@@ -35,7 +35,7 @@ export const AgentRail = forwardRef<
     onEditAction: (proposalId: string, action: 'focus' | 'accept' | 'reject') => void;
     onEditHover: (proposalId: string, hovering: boolean) => void;
     onSourcesChange: () => void;
-    onPreviewSource: (source: string) => void;
+    onPreviewSource: (doc: SourceDoc) => void;
     inputRef: React.RefObject<HTMLTextAreaElement | null>;
     presets: AgentPreset[];
     activePresetId: string | null;

@@ -3,6 +3,7 @@ import { extname } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import { parsePdf } from './pdftotext.js';
 import { parseDocx } from './docx.js';
+import { plainTextToMarkdown } from './outline.js';
 
 const md = new MarkdownIt({ html: false, breaks: true, linkify: true });
 
@@ -12,7 +13,7 @@ export const SUPPORTED_EXTENSIONS = new Set(['.pdf', '.docx', '.md', '.markdown'
 export type DocumentFormat = 'pdf' | 'docx' | 'markdown' | 'text';
 
 export interface ParsedDocument {
-  /** 纯文本，用于分块 / 入库 / 召回 */
+  /** 结构化文本（Markdown 形式，标题已还原为 `#`），用于分块 / 入库 / 召回 */
   text: string;
   /** 用于编辑器展示的 HTML（docx 走 mammoth 保真，md 走 markdown-it，txt/pdf 段落化） */
   html: string;
@@ -30,7 +31,8 @@ export async function parseDocument(filePath: string): Promise<ParsedDocument> {
 
   if (ext === '.pdf') {
     const text = (await parsePdf(filePath)).text;
-    return { text, html: plainToHtml(text), format: 'pdf' };
+    // PDF 抽出来的是无结构纯文本，先按编号/常见章节名还原标题，否则分块后 heading 恒为空
+    return { text: plainTextToMarkdown(text), html: plainToHtml(text), format: 'pdf' };
   }
   if (ext === '.docx') {
     const { text, html } = await parseDocx(filePath);
@@ -42,7 +44,7 @@ export async function parseDocument(filePath: string): Promise<ParsedDocument> {
   }
   if (ext === '.txt') {
     const text = await readFile(filePath, 'utf8');
-    return { text, html: plainToHtml(text), format: 'text' };
+    return { text: plainTextToMarkdown(text), html: plainToHtml(text), format: 'text' };
   }
   throw new Error(`不支持的文件类型: ${ext}（仅支持 .pdf/.docx/.md/.markdown/.txt）`);
 }

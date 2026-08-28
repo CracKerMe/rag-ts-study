@@ -1,8 +1,15 @@
 import type { SourceDoc, SourceHit } from '@/types/agent';
 
 export interface IngestResult {
-  source: string;
+  /** 入库文档的标识（解析后文本的 sha256） */
+  docId: string;
+  /** 本次上传的文件名 */
+  filename: string;
   chunks: number;
+  /** 内容与库里已有文档一致，本次未重复入库；chunks 是已有的分块数 */
+  skipped?: boolean;
+  /** 命中的已有文档的文件名（可能与本次上传的文件名不同） */
+  duplicateOf?: string;
 }
 
 export interface PreviewChunk {
@@ -23,13 +30,26 @@ export async function ingestSource(projectId: string, file: File): Promise<Inges
   const form = new FormData();
   form.append('file', file);
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ingest`, { method: 'POST', body: form });
-  const data = (await res.json().catch(() => ({}))) as { error?: string; source?: string; chunks?: number };
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    docId?: string;
+    filename?: string;
+    chunks?: number;
+    skipped?: boolean;
+    duplicateOf?: string;
+  };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return { source: data.source ?? file.name, chunks: data.chunks ?? 0 };
+  return {
+    docId: data.docId ?? '',
+    filename: data.filename ?? file.name,
+    chunks: data.chunks ?? 0,
+    skipped: data.skipped,
+    duplicateOf: data.duplicateOf,
+  };
 }
 
-export async function deleteSource(projectId: string, source: string): Promise<void> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(source)}`, { method: 'DELETE' });
+export async function deleteSource(projectId: string, docId: string): Promise<void> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}`, { method: 'DELETE' });
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 }
@@ -45,8 +65,8 @@ export async function searchSources(projectId: string, query: string): Promise<S
   return data.results ?? [];
 }
 
-export async function fetchSourceChunks(projectId: string, source: string): Promise<PreviewChunk[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(source)}/chunks`);
+export async function fetchSourceChunks(projectId: string, docId: string): Promise<PreviewChunk[]> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}/chunks`);
   const data = (await res.json().catch(() => ({}))) as { error?: string; chunks?: PreviewChunk[] };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data.chunks ?? [];
