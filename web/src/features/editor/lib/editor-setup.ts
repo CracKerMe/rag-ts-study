@@ -13,6 +13,7 @@ import TextStyle from '@tiptap/extension-text-style';
 import FontFamily from '@tiptap/extension-font-family';
 import Color from '@tiptap/extension-color';
 import Highlight from '@tiptap/extension-highlight';
+import { FontSize } from '@/features/editor/extensions/font-size';
 import { AiCompletion } from '@/features/editor/extensions/ai-completion';
 import { AiSuggestion } from '@/features/editor/extensions/ai-suggestion';
 import { Citation } from '@/features/editor/extensions/citation';
@@ -41,6 +42,7 @@ export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       TextStyle,
       FontFamily,
+      FontSize,
       Color,
       Highlight.configure({ multicolor: true }),
       Placeholder.configure({

@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/core";
 import type { CompletionPhase } from "@/features/editor/extensions/inline-completion";
 import type { CompletionSpeed } from "@/features/editor/hooks/useInlineCompletion";
 import type { SelectionAction } from "@/features/editor/lib/selection-actions";
+import type { PageSetup } from "@/features/editor/lib/page-setup";
 import { ReviewLayer, type ReviewLayerHandle } from "@/features/editor/components/ReviewLayer";
 import { SelectionBubble, type SelectionBubbleHandle } from "@/features/editor/components/SelectionBubble";
 import { Toolbar } from "@/features/editor/components/Toolbar";
@@ -27,6 +28,14 @@ export interface EditorPaneProps {
     lintEnabled: boolean;
     onToggleLint: () => void;
   };
+  pageSetup: PageSetup;
+  paperProps: {
+    style: React.CSSProperties;
+    "data-paper-view": string;
+    "data-margin-guides": string;
+    "data-page-guides": string;
+  };
+  onOpenPageSetup: () => void;
   onSetLink: () => void;
   onInsertImage: () => void;
   onAskAI: () => void;
@@ -50,6 +59,9 @@ export function EditorPane({
   bubbleRef,
   stats,
   completion,
+  pageSetup,
+  paperProps,
+  onOpenPageSetup,
   onSetLink,
   onInsertImage,
   onAskAI,
@@ -71,11 +83,27 @@ export function EditorPane({
           onSetLink={onSetLink}
           onInsertImage={onInsertImage}
           onAskAI={onAskAI}
+          pageSetup={pageSetup}
+          onOpenPageSetup={onOpenPageSetup}
         />
       )}
 
       <div className="editor-scroll ed-scroll flex-1 overflow-y-auto px-6 pb-28 pt-10 sm:px-10 lg:px-14 lg:pt-12">
-        <div ref={editorRef} id="editor" />
+        {/* 纸张容器：页面设置编译出的 CSS 全部挂在 .ed-paper 之下，
+            正文、页眉页脚都活在它的版心里，屏幕上看到的就是打印出来的样子。 */}
+        <div className="ed-paper" {...paperProps}>
+          {pageSetup.layout.header.enabled && (
+            <div className="ed-paper-running ed-paper-header" style={{ textAlign: pageSetup.layout.header.align }}>
+              {pageSetup.layout.header.text}
+            </div>
+          )}
+          <div ref={editorRef} id="editor" />
+          {pageSetup.layout.footer.enabled && (
+            <div className="ed-paper-running ed-paper-footer" style={{ textAlign: pageSetup.layout.footer.align }}>
+              {pageSetup.layout.footer.text}
+            </div>
+          )}
+        </div>
       </div>
 
       {editor && (

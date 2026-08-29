@@ -50,6 +50,8 @@ export function TopBar({
   onAddSource,
   onExportMd,
   onExportHtml,
+  onPrint,
+  onOpenPageSetup,
   onScanDocument,
   onOpenVersionHistory,
   onOpenGlossary,
@@ -65,6 +67,8 @@ export function TopBar({
   onAddSource: () => void;
   onExportMd: () => void;
   onExportHtml: () => void;
+  onPrint: () => void;
+  onOpenPageSetup: () => void;
   onScanDocument: () => void;
   onOpenVersionHistory: () => void;
   onOpenGlossary: () => void;
@@ -124,6 +128,8 @@ export function TopBar({
             { key: 'glossary', content: '术语表与风格…', onSelect: onOpenGlossary },
             { key: 'export-md', content: '导出为 Markdown', onSelect: onExportMd },
             { key: 'export-html', content: '导出为 HTML', onSelect: onExportHtml },
+            { key: 'page-setup', content: '页面设置…', onSelect: onOpenPageSetup },
+            { key: 'print', content: '打印 / 导出 PDF…', onSelect: onPrint },
           ]}
         />
       </DropGroup>

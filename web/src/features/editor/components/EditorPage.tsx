@@ -30,6 +30,8 @@ import { useDocIo } from "@/features/editor/hooks/useDocIo";
 import { useDocStats } from "@/features/editor/hooks/useDocStats";
 import { useEditorInstance } from "@/features/editor/hooks/useEditorInstance";
 import { useEditorShortcuts } from "@/features/editor/hooks/useEditorShortcuts";
+import { usePageSetup } from "@/features/editor/hooks/usePageSetup";
+import { PageSetupDialog } from "@/features/editor/components/PageSetupDialog";
 import { useInlineCompletion } from "@/features/editor/hooks/useInlineCompletion";
 import { useBackgroundLint } from "@/features/editor/hooks/useBackgroundLint";
 import { useProject } from "@/features/projects/hooks/useProject";
@@ -168,6 +170,7 @@ export function EditorPage() {
     if (reindexTimerRef.current) clearTimeout(reindexTimerRef.current);
   }, [projectId]);
 
+  const pageSetup = usePageSetup(projectId);
   const stats = useDocStats(editor, revision);
   const palette = useCommandPalette(editor);
   const { theme, cycle: cycleTheme } = useTheme();
@@ -242,6 +245,7 @@ export function EditorPage() {
 
   const docIo = useDocIo(editor, projectId, {
     beforeReplaceContent: confirmDiscardSuggestions,
+    pageSetup: () => pageSetup.setup,
     onLoaded: (state) => {
       proposals.reset();
       setDocMeta({ name: state.name, loaded: true, format: state.format, chunks: state.chunks });
@@ -315,6 +319,8 @@ export function EditorPage() {
         onAddSource={() => setAddSourceOpen(true)}
         onExportMd={() => void docIo.exportMd()}
         onExportHtml={() => void docIo.exportHtml()}
+        onPrint={() => void docIo.printDoc()}
+        onOpenPageSetup={() => pageSetup.setOpen(true)}
         onScanDocument={() => agent.run(SCAN_PROMPT, "ask")}
         onOpenVersionHistory={() => setVersionHistoryOpen(true)}
         onOpenGlossary={() => setGlossaryOpen(true)}
@@ -331,6 +337,9 @@ export function EditorPage() {
           reviewRef={reviewRef}
           bubbleRef={bubbleRef}
           stats={{ blocks: stats.blocks, words: stats.words, format: docMeta.format, chunks: docMeta.chunks }}
+          pageSetup={pageSetup.setup}
+          paperProps={pageSetup.paperProps}
+          onOpenPageSetup={() => pageSetup.setOpen(true)}
           completion={{
             enabled: completion.enabled,
             phase: completion.phase,
@@ -390,6 +399,13 @@ export function EditorPage() {
         </div>
       </div>
 
+      <PageSetupDialog
+        open={pageSetup.open}
+        setup={pageSetup.setup}
+        onChange={pageSetup.setSetup}
+        onReset={pageSetup.reset}
+        onClose={() => pageSetup.setOpen(false)}
+      />
       <PresetSettingsDialog
         open={presetSettingsOpen}
         projectId={projectId}

@@ -1,6 +1,8 @@
 import type { Editor } from "@tiptap/core";
 import { useRef, useState } from "react";
 import { uploadDocument } from "@/features/editor/api/document";
+import type { PageSetup } from "@/features/editor/lib/page-setup";
+import { buildExportHtml } from "@/features/editor/lib/export-html";
 import { turndown } from "@/lib/markdown";
 import { promptDialog } from "@/components/overlays/ConfirmHost";
 import { toast } from "@/components/overlays/ToastHost";
@@ -22,6 +24,8 @@ export function useDocIo(
   hooks: {
     beforeReplaceContent: () => Promise<boolean>;
     onLoaded: (state: DocState) => void;
+    /** 当前页面设置：导出 HTML 与打印都要带上它，否则纸张/排版会退回浏览器默认 */
+    pageSetup: () => PageSetup;
   },
 ) {
   const [dragActive, setDragActive] = useState(false);
@@ -51,18 +55,19 @@ export function useDocIo(
     }
   }
 
+  /** 导出的 HTML 自带整套页面设置：屏幕上是一张纸，浏览器打印出来就是设定的纸张与页边距 */
   async function exportHtml(): Promise<void> {
     if (!(await hooksRef.current.beforeReplaceContent())) return;
     const ed = editorRef.current;
     if (!ed) return;
-    const html =
-      '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="UTF-8" />\n<title>Agent Editor 导出</title>\n' +
-      '<style>body{max-width:760px;margin:40px auto;font-family:-apple-system,"PingFang SC",sans-serif;line-height:1.75;color:#1a1d24;padding:0 20px;}</style>\n' +
-      "</head>\n<body>\n" +
-      ed.getHTML() +
-      "\n</body>\n</html>";
-    download("document.html", html, "text/html");
-    toast("已导出 HTML", "ok");
+    download("document.html", buildExportHtml(hooksRef.current.pageSetup(), ed.getHTML()), "text/html");
+    toast("已导出 HTML（含页面设置与字体）", "ok");
+  }
+
+  /** 打印：@page 规则已经随页面设置注入，交给浏览器即可，另存为 PDF 也走这条路 */
+  async function printDoc(): Promise<void> {
+    if (!(await hooksRef.current.beforeReplaceContent())) return;
+    window.print();
   }
 
   async function exportMd(): Promise<void> {
@@ -166,6 +171,7 @@ export function useDocIo(
     upload,
     exportMd,
     exportHtml,
+    printDoc,
     setLink,
     insertImage,
     imageInputRef,

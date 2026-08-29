@@ -54,8 +54,8 @@ const TraceRowView = memo(function TraceRowView({ row }: { row: TraceRow }) {
     return (
       <div className="trace-item trace-aggregate -ml-2 flex items-baseline gap-1.5 border-l-2 border-ed-accent py-[3px] pl-2 text-xs">
         <span className="h-1.5 w-1.5 flex-none self-center rounded-full bg-ed-success" />
-        <span className="flex-none font-bold text-ed-text">{TOOL_LABELS.propose_replace}</span>
-        <span className="flex-1" />
+        <span className="flex-none font-bold text-ed-text text-xs">{TOOL_LABELS.propose_replace}</span>
+        <span className="flex-1 text-xs" />
         <span className="flex-none font-bold tabular-nums text-ed-accent">{row.okCount} 处</span>
       </div>
     );
@@ -73,8 +73,8 @@ const TraceRowView = memo(function TraceRowView({ row }: { row: TraceRow }) {
         onClick={() => canExpand && setOpen((v) => !v)}
       >
         <span className={`h-1.5 w-1.5 flex-none self-center rounded-full ${dot}`} />
-        <span className="flex-none font-bold text-ed-text">{TOOL_LABELS[row.name] ?? row.name}</span>
-        <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-ed-text-secondary">{row.args}</span>
+        <span className="flex-none font-bold text-ed-text text-xs">{TOOL_LABELS[row.name] ?? row.name}</span>
+        <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-ed-text-secondary text-xs">{row.args}</span>
         <span className="flex-none text-[11px] tabular-nums text-ed-text-faint">{row.result}</span>
         {canExpand && <span className={`flex-none text-ed-text-faint transition-transform ${open ? 'rotate-90' : ''}`}>›</span>}
       </button>

@@ -188,6 +188,93 @@
 .ProseMirror .lint-underline.lint-warning { text-decoration-color: var(--color-ed-danger, #e0574c); }
 .ProseMirror .lint-underline.lint-suggestion { text-decoration-color: var(--color-ed-text-faint); }
 
+/* ---------- 页面设置：纸张容器 ----------
+ * 几何全部来自 usePageSetup 注入的 CSS 变量（--ed-page-*），
+ * 排版规则来自同一处注入的 <style id="ed-page-setup-style">，这里只负责纸张本身的观感。
+ */
+.ed-paper {
+  position: relative;
+  width: var(--ed-page-w, 720px);
+  max-width: 100%;
+  margin: 0 auto;
+  padding: var(--ed-page-mt, 0) var(--ed-page-mr, 0) var(--ed-page-mb, 0) var(--ed-page-ml, 0);
+}
+/* 页面视图关掉时不画纸，只保留版心宽度与左右留白，免得平时被投影框住 */
+.ed-paper[data-paper-view="off"] {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.ed-paper[data-paper-view="on"] {
+  min-height: var(--ed-page-h, auto);
+  background-color: var(--ed-paper-bg, var(--color-ed-panel));
+  border: 1px solid var(--color-ed-border);
+  border-radius: 2px;
+  box-shadow: 0 8px 30px rgba(24, 30, 60, 0.12);
+}
+/* 分页参考线：按版心高度重复画一道横线，标出打印时大致的换页位置 */
+.ed-paper[data-page-guides="on"] {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(var(--ed-page-content-h) - 1px),
+    var(--color-ed-border-strong) calc(var(--ed-page-content-h) - 1px),
+    var(--color-ed-border-strong) var(--ed-page-content-h)
+  );
+  background-origin: content-box;
+  background-clip: content-box;
+  background-repeat: repeat-y;
+}
+.ed-paper[data-margin-guides="on"]::before {
+  content: "";
+  position: absolute;
+  inset: var(--ed-page-mt, 0) var(--ed-page-mr, 0) var(--ed-page-mb, 0) var(--ed-page-ml, 0);
+  border: 1px dashed color-mix(in srgb, var(--color-ed-primary) 45%, transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+.ed-paper-running {
+  color: var(--color-ed-text-faint);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+.ed-paper-header {
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-ed-border-soft);
+}
+.ed-paper-footer {
+  margin-top: 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-ed-border-soft);
+}
+
+/* ---------- 打印 / 导出 PDF：只留纸面，页边距交给 @page ---------- */
+@media print {
+  .ed-app { height: auto; overflow: visible; }
+  .topbar, .toolbar, .statusbar, .agent-rail, .rail-resizer, .bubble, .review-bar { display: none !important; }
+  .main { padding: 0 !important; }
+  .editor-pane {
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+  .editor-scroll { overflow: visible !important; padding: 0 !important; }
+  .ed-paper {
+    width: auto !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background-image: none !important;
+  }
+  .ed-paper::before { display: none !important; }
+  .ProseMirror .ai-ghost, .ProseMirror .lint-underline { text-decoration: none !important; border-bottom: 0 !important; }
+}
+
 /* ---------- 自定义滚动条 ---------- */
 .ed-scroll {
   scrollbar-width: thin;

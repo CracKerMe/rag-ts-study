@@ -8,6 +8,7 @@ import {
   ColumnsPlusLeftIcon,
   ColumnsPlusRightIcon,
   EraserIcon,
+  FileTextIcon,
   ImageIcon,
   LinkSimpleIcon,
   ListBulletsIcon,
@@ -32,18 +33,14 @@ import {
   TrashSimpleIcon,
 } from '@phosphor-icons/react';
 import { buildCommandMap } from '@/features/editor/lib/editor-setup';
+import { fontLabel } from '@/features/editor/lib/fonts';
+import type { PageSetup } from '@/features/editor/lib/page-setup';
+import { FontPicker } from '@/components/common/FontPicker';
+import { FontSizePicker } from '@/components/common/FontSizePicker';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { ColorPicker, type ColorSwatch } from '@/components/common/ColorPicker';
 import { DropGroup, Dropdown } from '@/components/common/Dropdown';
-
-const FONT_OPTIONS: { key: string; label: string; value: string | null }[] = [
-  { key: 'default', label: '默认字体', value: null },
-  { key: 'sans', label: '系统无衬线', value: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif' },
-  { key: 'serif', label: '衬线体', value: '"Songti SC", "SimSun", Georgia, "Times New Roman", serif' },
-  { key: 'kai', label: '楷体', value: '"STKaiti", "KaiTi", serif' },
-  { key: 'mono', label: '等宽字体', value: '"JetBrains Mono", "SF Mono", Consolas, "Courier New", monospace' },
-];
 
 const TEXT_COLORS: ColorSwatch[] = [
   { label: '黑', value: '#16181f' },
@@ -129,14 +126,18 @@ function ItemIcon({ children }: { children: React.ReactNode }) {
 
 export function Toolbar({
   editor,
+  pageSetup,
   onSetLink,
   onInsertImage,
   onAskAI,
+  onOpenPageSetup,
 }: {
   editor: Editor;
+  pageSetup: PageSetup;
   onSetLink: () => void;
   onInsertImage: () => void;
   onAskAI: () => void;
+  onOpenPageSetup: () => void;
 }) {
   const cmd = useMemo(() => buildCommandMap(editor, { setLink: onSetLink, insertImage: onInsertImage }), [editor, onSetLink, onInsertImage]);
   const run = (name: string, ownsFocus = false): void => {
@@ -158,13 +159,25 @@ export function Toolbar({
   const AlignIcon = alignActive.center ? TextAlignCenterIcon : alignActive.right ? TextAlignRightIcon : alignActive.justify ? TextAlignJustifyIcon : TextAlignLeftIcon;
 
   const activeFont = (editor.getAttributes('textStyle').fontFamily as string | undefined) ?? null;
+  const activeFontSize = (editor.getAttributes('textStyle').fontSize as string | undefined) ?? null;
+  // 没显式设字号时，显示的是「页面设置里这一级别的字号」，而不是一个写死的 16
+  const inheritedStyle = h1
+    ? pageSetup.typography.headings.h1
+    : h2
+      ? pageSetup.typography.headings.h2
+      : h3
+        ? pageSetup.typography.headings.h3
+        : pageSetup.typography.body;
   const activeColor = (editor.getAttributes('textStyle').color as string | undefined) ?? null;
   const activeHighlight = (editor.getAttributes('highlight').color as string | undefined) ?? null;
-  const fontLabel = FONT_OPTIONS.find((f) => f.value === activeFont)?.label ?? '字体';
 
   function pickFont(value: string | null): void {
     if (value) editor.chain().focus().setFontFamily(value).run();
     else editor.chain().focus().unsetFontFamily().run();
+  }
+  function pickFontSize(value: string | null): void {
+    if (value) editor.chain().focus().setFontSize(value).run();
+    else editor.chain().focus().unsetFontSize().run();
   }
   function pickColor(value: string): void {
     editor.chain().focus().setColor(value).run();
@@ -205,18 +218,18 @@ export function Toolbar({
               { key: 'h3', active: h3, content: <><ItemIcon><span className="text-[10px] font-extrabold">H3</span></ItemIcon>标题 3</>, onSelect: () => run('h3') },
             ]}
           />
-          <Dropdown
-            tooltip={`字体：${fontLabel}`}
-            label={<TextAaIcon className="size-4" />}
-            triggerClassName="px-1.5 !bg-transparent hover:!bg-ed-panel"
-            menuClassName="min-w-[168px]"
-            items={FONT_OPTIONS.map((f) => ({
-              key: f.key,
-              active: f.value !== null && f.value === activeFont,
-              content: <span style={{ fontFamily: f.value ?? undefined }}>{f.label}</span>,
-              onSelect: () => pickFont(f.value),
-            }))}
+          <FontPicker
+            value={activeFont}
+            onChange={pickFont}
+            tooltip={`字体：${fontLabel(activeFont)}`}
+            trigger={
+              <span className="flex items-center gap-1">
+                <TextAaIcon className="size-4" />
+                <span className="hidden max-w-[76px] truncate text-[12.5px] font-semibold lg:inline">{fontLabel(activeFont)}</span>
+              </span>
+            }
           />
+          <FontSizePicker value={activeFontSize} fallbackPt={inheritedStyle.fontSizePt} onChange={pickFontSize} />
         </ToolGroup>
         <Sep />
 
@@ -317,6 +330,13 @@ export function Toolbar({
               ]}
             />
           )}
+        </ToolGroup>
+
+        <Sep />
+        <ToolGroup>
+          <ToolButton tooltip="页面设置：纸张 / 页边距 / 版式 / 标题与正文样式" onClick={onOpenPageSetup}>
+            <FileTextIcon className="size-4" />
+          </ToolButton>
         </ToolGroup>
 
         <span className="flex-1" />

@@ -28,7 +28,8 @@
     "test:tools-sync": "tsx --tsconfig scripts/tsconfig.json scripts/test-tools-sync.ts",
     "test:rag-core": "tsx --tsconfig scripts/tsconfig.json scripts/test-rag-core.ts",
     "test:trajectory": "tsx --tsconfig scripts/tsconfig.json scripts/test-trajectory.ts",
-    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:trajectory"
+    "test:export-fonts": "tsx --tsconfig scripts/tsconfig.json scripts/test-export-fonts.ts",
+    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:trajectory && pnpm test:export-fonts"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",
@@ -40,10 +41,12 @@
   },
   "devDependencies": {
     "@tiptap/core": "^2.27.2",
+    "@tiptap/extension-font-family": "2.27.2",
     "@tiptap/extension-table": "^2.27.2",
     "@tiptap/extension-table-cell": "^2.27.2",
     "@tiptap/extension-table-header": "^2.27.2",
     "@tiptap/extension-table-row": "^2.27.2",
+    "@tiptap/extension-text-style": "2.27.2",
     "@tiptap/pm": "2.27.2",
     "@tiptap/starter-kit": "^2.27.2",
     "@types/better-sqlite3": "^7.6.12",
