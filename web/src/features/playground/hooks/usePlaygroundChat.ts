@@ -80,6 +80,7 @@ export function usePlaygroundChat() {
           docIds: context.docIds,
           topK: context.retrieval.topK,
           searchMode: context.retrieval.searchMode,
+          recallMode: context.retrieval.recallMode,
           signal: controller.signal,
         });
         let sources: SourceChunk[] = [];

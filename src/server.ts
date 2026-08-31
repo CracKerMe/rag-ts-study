@@ -108,21 +108,69 @@ import {
 const app = express();
 app.use(express.json({ limit: "8mb" })); // Agent 请求会带上整篇文档的块列表
 
-/** 同一项目的入库/重索引严格按请求到达顺序串行，避免并发替换同名文档时新旧版本互相覆盖。 */
+/** 同一项目的入库/重索引严格按请求到达顺序串行，避免并发替换同名文档时新旧版本互相覆盖；
+ * 全局再加一个容量上限，避免大 PDF / OCR 任务把解析队列排满并拖死所有后续上传。
+ */
 const ingestTails = new Map<string, Promise<void>>();
+const waitingIngestSlots: Array<() => void> = [];
+let activeIngestCount = 0;
+
+function acquireIngestSlot(): Promise<void> {
+  if (activeIngestCount < config.ingest.maxParallel) {
+    activeIngestCount += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    waitingIngestSlots.push(resolve);
+  });
+}
+
+function releaseIngestSlot(): void {
+  activeIngestCount = Math.max(0, activeIngestCount - 1);
+  if (waitingIngestSlots.length > 0 && activeIngestCount < config.ingest.maxParallel) {
+    const resolveNext = waitingIngestSlots.shift();
+    if (resolveNext) {
+      activeIngestCount += 1;
+      resolveNext();
+    }
+  }
+}
+
 async function enqueueIngest<T>(
   projectId: string,
   task: () => Promise<T>,
 ): Promise<T> {
   const previous = ingestTails.get(projectId) ?? Promise.resolve();
-  const run = previous.catch(() => {}).then(task);
+  let resolveRun!: (value: T) => void;
+  let rejectRun!: (reason?: unknown) => void;
+
+  const run = previous
+    .catch(() => undefined)
+    .then(async () => {
+      await acquireIngestSlot();
+      try {
+        const value = await task();
+        resolveRun(value);
+        return value;
+      } catch (error) {
+        rejectRun(error);
+        throw error;
+      } finally {
+        releaseIngestSlot();
+      }
+    });
+
   const tail = run.then(
     () => undefined,
     () => undefined,
   );
   ingestTails.set(projectId, tail);
+
   try {
-    return await run;
+    return await new Promise<T>((resolve, reject) => {
+      resolveRun = resolve;
+      rejectRun = reject;
+    });
   } finally {
     if (ingestTails.get(projectId) === tail) ingestTails.delete(projectId);
   }
@@ -132,6 +180,36 @@ async function enqueueIngest<T>(
 const COMMON_PROJECT_ID = config.retrieval.commonProjectId;
 /** /ask 允许前端调到的 topK 上限：再大只会把无关分块塞进上下文，还成倍拉长 LLM 延迟 */
 const MAX_ASK_TOP_K = 20;
+
+function parseChunkPageQuery(req: express.Request): { page: number; pageSize: number } {
+  const readInt = (value: unknown, fallback: number, minimum: number): number => {
+    const num = Number(value ?? fallback);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.max(minimum, Math.trunc(num));
+  };
+
+  const page = readInt(req.query.page ?? req.query.pageno, 1, 1);
+  const pageSize = readInt(req.query.pageSize ?? req.query.limit, 50, 1);
+  return {
+    page,
+    pageSize: Math.min(pageSize, 200),
+  };
+}
+
+async function countChunksForPreview(docId: string, projectId: string): Promise<number> {
+  const owners = Array.from(
+    new Set(
+      [projectId, config.retrieval.commonProjectId].filter(
+        (id): id is string => typeof id === "string" && id.length > 0,
+      ),
+    ),
+  );
+  for (const owner of owners) {
+    const match = (await listDocs(owner)).find((doc) => doc.docId === docId);
+    if (match) return match.chunks;
+  }
+  return 0;
+}
 
 // TanStack Router 前端生产构建；API 与 SPA 同源部署。
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -179,12 +257,12 @@ function repairFilename(raw: string): string {
 
 const upload = multer({
   storage,
-  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
+  limits: { fileSize: 200 * 1024 * 1024 }, // 200MB
   fileFilter: (_req, file, cb) => {
     const fixed = repairFilename(file.originalname);
     if (fixed !== file.originalname) file.originalname = fixed;
     if (isSupported(file.originalname)) cb(null, true);
-    else cb(new Error("仅支持 .pdf / .docx / .md / .markdown / .txt 文件"));
+    else cb(new Error("仅支持 .pdf / .png / .jpg / .jpeg / .bmp / .gif / .webp / .docx / .md / .markdown / .txt 文件"));
   },
 });
 
@@ -248,7 +326,7 @@ function requireProject(
 
 /**
  * requireProject 校验失败或参数缺失时的早退清理：multer 是前置中间件，此时文件已经落盘到
- * tmpdir，不清理的话每次「stale projectId + 上传」都会永久泄漏一个最大 50MB 的临时文件。
+ * tmpdir，不清理的话每次「stale projectId + 上传」都会永久泄漏一个最大 200MB 的临时文件。
  */
 async function discardUpload(req: express.Request): Promise<void> {
   if (req.file) await rm(req.file.path, { force: true }).catch(() => {});
@@ -276,7 +354,7 @@ app.post(
       if (!doc.text.trim()) {
         res
           .status(422)
-          .json({ error: "文档没有可提取文本；扫描版 PDF 请先 OCR 后再上传" });
+          .json({ error: "文档没有可提取文本；扫描版 PDF / 图片文件请确认 OCR 依赖已安装并重试" });
         return;
       }
       const ingested = await enqueueIngest(projectId, () =>
@@ -549,7 +627,7 @@ app.post(
       if (!doc.text.trim()) {
         res
           .status(422)
-          .json({ error: "文档没有可提取文本；扫描版 PDF 请先 OCR 后再上传" });
+          .json({ error: "文档没有可提取文本；扫描版 PDF / 图片文件请确认 OCR 依赖已安装并重试" });
         return;
       }
       const result = await enqueueIngest(projectId, () =>
@@ -635,10 +713,26 @@ app.get("/sources/:docId/chunks", async (req, res) => {
     return;
   }
   try {
-    const chunks = await listChunksByDocId(docId, COMMON_PROJECT_ID);
+    const { page, pageSize } = parseChunkPageQuery(req);
+    const total = await countChunksForPreview(docId, COMMON_PROJECT_ID);
+    const offset = (page - 1) * pageSize;
+    const chunks = await listChunksByDocId(docId, COMMON_PROJECT_ID, {
+      limit: pageSize,
+      offset,
+    });
     const filename =
       resolveFilenames([COMMON_PROJECT_ID], [docId]).get(docId) ?? "";
-    res.json({ ok: true, docId, filename, chunks });
+    res.json({
+      ok: true,
+      docId,
+      filename,
+      page,
+      pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      hasMore: page * pageSize < total,
+      chunks,
+    });
   } catch (err) {
     res
       .status(500)
@@ -789,12 +883,28 @@ app.get("/api/projects/:projectId/sources/:docId/chunks", async (req, res) => {
     return;
   }
   try {
-    const chunks = await listChunksByDocId(docId, projectId);
+    const { page, pageSize } = parseChunkPageQuery(req);
+    const total = await countChunksForPreview(docId, projectId);
+    const offset = (page - 1) * pageSize;
+    const chunks = await listChunksByDocId(docId, projectId, {
+      limit: pageSize,
+      offset,
+    });
     // 分块本身按 readScope 取（公共库桶里的文档也能预览），文件名的关联查询就得用同一个范围，
     // 否则「添加来源」里靠文件名找到的公共文档，一点预览标题就成了空
     const filename =
       resolveFilenames(readScope(projectId), [docId]).get(docId) ?? "";
-    res.json({ ok: true, docId, filename, chunks });
+    res.json({
+      ok: true,
+      docId,
+      filename,
+      page,
+      pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      hasMore: page * pageSize < total,
+      chunks,
+    });
   } catch (err) {
     res
       .status(500)
@@ -1339,6 +1449,12 @@ app.post("/ask", async (req, res) => {
     req.body?.searchMode === "hybrid" || req.body?.searchMode === "vector"
       ? req.body.searchMode
       : undefined;
+  const recallMode =
+    req.body?.recallMode === "chunk" ||
+    req.body?.recallMode === "document" ||
+    req.body?.recallMode === "chunk+document"
+      ? req.body.recallMode
+      : undefined;
 
   // 客户端关标签页/断网时同步中止上游 LLM 请求——不然整段生成会跑到底，白烧一份 token
   // 却没人接收。挂在 res 而不是 req 上，理由同 /agent：req 在 body 读完后很快自己触发
@@ -1381,6 +1497,7 @@ app.post("/ask", async (req, res) => {
         docIds,
         topK,
         searchMode,
+        recallMode,
         trajectory,
         onTrace: (trace) => send({ type: "trace", trace }),
       },

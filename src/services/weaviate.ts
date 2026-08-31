@@ -226,18 +226,27 @@ function queryScope(projectId: string, docIds?: string[]): string[] {
  *
  * projectIds 传多个时用 Or 组合（见 readScope），语义是"这些桶里任意一个"。
  */
-function buildWhere(projectIds: string | string[], docIds?: string[]): string {
+function buildWhere(
+  projectIds: string | string[],
+  docIds?: string[],
+  mode: 'chunk' | 'document_summary' = 'chunk',
+): string {
   const ids = Array.isArray(projectIds) ? projectIds : [projectIds];
   const eq = (id: string) => `{ path: ["projectId"], operator: Equal, valueText: ${JSON.stringify(id)} }`;
   const projectClause = ids.length === 1 ? eq(ids[0]!) : `{ operator: Or, operands: [${ids.map(eq).join(', ')}] }`;
-  if (!docIds || docIds.length === 0) {
-    return `where: ${projectClause}`;
+  const chunkClause =
+    mode === 'document_summary'
+      ? `{ path: ["chunkIndex"], operator: Equal, valueInt: -1 }`
+      : `{ path: ["chunkIndex"], operator: GreaterThanEqual, valueInt: 0 }`;
+  const clauses: string[] = [projectClause, chunkClause];
+  if (docIds && docIds.length > 0) {
+    const docClause =
+      docIds.length === 1
+        ? `{ path: ["docId"], operator: Equal, valueText: ${JSON.stringify(docIds[0])} }`
+        : `{ operator: Or, operands: [${docIds.map((s) => `{ path: ["docId"], operator: Equal, valueText: ${JSON.stringify(s)} }`).join(', ')}] }`;
+    clauses.push(docClause);
   }
-  const docClause =
-    docIds.length === 1
-      ? `{ path: ["docId"], operator: Equal, valueText: ${JSON.stringify(docIds[0])} }`
-      : `{ operator: Or, operands: [${docIds.map((s) => `{ path: ["docId"], operator: Equal, valueText: ${JSON.stringify(s)} }`).join(', ')}] }`;
-  return `where: { operator: And, operands: [${projectClause}, ${docClause}] }`;
+  return `where: { operator: And, operands: [${clauses.join(', ')}] }`;
 }
 
 /**
@@ -265,10 +274,11 @@ export async function nearVectorSearch(
   projectId: string,
   docIds?: string[],
   signal?: AbortSignal,
+  mode: 'chunk' | 'document_summary' = 'chunk',
 ): Promise<RetrievedChunk[]> {
   if (docIds && docIds.length === 0) return [];
   const { className } = config.weaviate;
-  const where = buildWhere(queryScope(projectId, docIds), docIds);
+  const where = buildWhere(queryScope(projectId, docIds), docIds, mode);
   const query = `{ Get { ${className} (nearVector: { vector: ${JSON.stringify(vector)} } limit: ${limit} ${where}) { text docId chunkIndex metadata _additional { distance } } } }`;
 
   const res = await wFetch(`${baseUrl()}/v1/graphql`, {
@@ -305,10 +315,11 @@ async function bm25HitKeys(
   projectId: string,
   docIds?: string[],
   signal?: AbortSignal,
+  mode: 'chunk' | 'document_summary' = 'chunk',
 ): Promise<Set<string>> {
   const { className } = config.weaviate;
   const bm25 = { query: queryText, properties: ['text'] };
-  const where = buildWhere(queryScope(projectId, docIds), docIds);
+  const where = buildWhere(queryScope(projectId, docIds), docIds, mode);
   const query = `{ Get { ${className} (bm25: ${toGraphQLArg(bm25)} limit: ${limit} ${where}) { docId chunkIndex } } }`;
 
   const res = await wFetch(`${baseUrl()}/v1/graphql`, {
@@ -345,6 +356,7 @@ export async function hybridSearch(
   projectId: string,
   docIds?: string[],
   signal?: AbortSignal,
+  mode: 'chunk' | 'document_summary' = 'chunk',
 ): Promise<RetrievedChunk[]> {
   if (docIds && docIds.length === 0) return [];
   const { className } = config.weaviate;
@@ -354,7 +366,7 @@ export async function hybridSearch(
     alpha,
     properties: ['text'],
   };
-  const where = buildWhere(queryScope(projectId, docIds), docIds);
+  const where = buildWhere(queryScope(projectId, docIds), docIds, mode);
   const query = `{ Get { ${className} (hybrid: ${toGraphQLArg(hybrid)} limit: ${limit} ${where}) { text docId chunkIndex metadata _additional { score } } } }`;
 
   const [res, hitKeys] = await Promise.all([
@@ -364,7 +376,7 @@ export async function hybridSearch(
       body: JSON.stringify({ query }),
       signal,
     }),
-    bm25HitKeys(queryText, Math.max(limit * 3, 30), projectId, docIds, signal),
+    bm25HitKeys(queryText, Math.max(limit * 3, 30), projectId, docIds, signal, mode),
   ]);
   if (!res.ok) {
     throw new Error(`[weaviate] GraphQL 查询失败 (HTTP ${res.status}): ${await res.text().catch(() => '')}`);
@@ -415,7 +427,7 @@ export interface DocSummary {
  */
 export async function listDocs(projectId: string): Promise<DocSummary[]> {
   const { className } = config.weaviate;
-  const where = buildWhere(projectId);
+  const where = buildWhere(projectId, undefined, 'chunk');
   const query = `{ Aggregate { ${className} (groupBy: ["docId"] ${where}) { groupedBy { value } meta { count } createdAt { minimum } } } }`;
 
   const res = await wFetch(`${baseUrl()}/v1/graphql`, {
@@ -506,7 +518,7 @@ export async function listChunksByDocId(
   opts: { limit?: number; offset?: number } = {},
 ): Promise<SourceChunkPreview[]> {
   const { className } = config.weaviate;
-  const where = buildWhere(explicitSourceScope(projectId), [docId]);
+  const where = buildWhere(explicitSourceScope(projectId), [docId], 'chunk');
   const limit = opts.limit ?? 500;
   const offset = opts.offset ? ` offset: ${opts.offset}` : '';
   const query = `{ Get { ${className} (${where} sort: [{ path: ["chunkIndex"], order: asc }] limit: ${limit}${offset}) { text chunkIndex metadata } } }`;

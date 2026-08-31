@@ -9,9 +9,16 @@ const MODES: Array<{ value: RetrievalSettings['searchMode']; label: string; hint
   { value: 'hybrid', label: '混合检索', hint: '语义 + BM25 关键词融合。找专名、编号、代码符号更准。' },
 ];
 
+const RECALL_MODES: Array<{ value: RetrievalSettings['recallMode']; label: string; hint: string }> = [
+  { value: 'chunk', label: '分块召回', hint: '适用于精确事实问答，答案更贴近原句。' },
+  { value: 'document', label: '文档召回', hint: '适用于概览、总结、长文档判断，先命中文档再给出结论。' },
+  { value: 'chunk+document', label: '分块 + 文档混合', hint: '默认兜底：先找文档，再补最相关分块，兼顾稳定和精度。' },
+];
+
 /** 顶栏按钮上的摘要，让用户不打开弹窗也知道当前是什么档位 */
 export function retrievalSummary(settings: RetrievalSettings): string {
-  return `topK ${settings.topK} · ${settings.searchMode === 'hybrid' ? '混合' : '向量'}`;
+  const recallLabel = settings.recallMode === 'document' ? 'document' : settings.recallMode === 'chunk' ? 'chunk' : 'chunk+document';
+  return `topK ${settings.topK} · ${recallLabel}`;
 }
 
 export function RetrievalSettingsButton({ settings, onOpen }: { settings: RetrievalSettings; onOpen: () => void }) {
@@ -85,6 +92,30 @@ export function RetrievalSettingsDialog({
                   }`}
                 >
                   <div className={`text-[13px] font-semibold ${settings.searchMode === mode.value ? 'text-ed-primary' : 'text-ed-text'}`}>
+                    {mode.label}
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] leading-relaxed text-ed-text-secondary">{mode.hint}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-[13px] font-semibold text-ed-text">召回方式</div>
+            <div className="flex flex-col gap-2">
+              {RECALL_MODES.map((mode) => (
+                <button
+                  key={mode.value}
+                  type="button"
+                  onClick={() => onChange({ ...settings, recallMode: mode.value })}
+                  aria-pressed={settings.recallMode === mode.value}
+                  className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                    settings.recallMode === mode.value
+                      ? 'border-ed-primary bg-ed-primary-tint'
+                      : 'border-ed-border bg-ed-panel hover:border-ed-border-strong'
+                  }`}
+                >
+                  <div className={`text-[13px] font-semibold ${settings.recallMode === mode.value ? 'text-ed-primary' : 'text-ed-text'}`}>
                     {mode.label}
                   </div>
                   <div className="mt-0.5 text-[11.5px] leading-relaxed text-ed-text-secondary">{mode.hint}</div>

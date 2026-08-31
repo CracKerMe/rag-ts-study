@@ -15,7 +15,7 @@ export interface DocState {
   chunks: number;
 }
 
-const SUPPORTED = /\.(pdf|docx|md|markdown|txt)$/i;
+const SUPPORTED = /\.(pdf|png|jpg|jpeg|bmp|gif|webp|docx|md|markdown|txt)$/i;
 
 /** 文档导入 / 导出 / 拖拽导入 / 图片插入。 */
 export function useDocIo(
@@ -37,7 +37,7 @@ export function useDocIo(
 
   async function upload(file: File): Promise<void> {
     if (!SUPPORTED.test(file.name)) {
-      toast("仅支持 pdf / docx / md / markdown / txt", "err");
+      toast("仅支持 pdf / png / jpg / jpeg / bmp / gif / webp / docx / md / markdown / txt", "err");
       return;
     }
     if (!(await hooksRef.current.beforeReplaceContent())) return;

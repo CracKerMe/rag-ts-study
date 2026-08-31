@@ -9,7 +9,7 @@ import { narrowByFilename, stripFilenameMentions } from './filenameScope.js';
 import { buildGlobalContext, MAX_GLOBAL_DOCS } from './globalContext.js';
 import { sectionWeightOf } from './sections.js';
 import { logger } from '../logger.js';
-import type { RetrievedChunk, RetrieveTrace, SearchMode } from '../types.js';
+import type { RetrievedChunk, RecallMode, RetrieveTrace, SearchMode } from '../types.js';
 
 /**
  * 给召回结果回填展示用的文件名。向量库里只有 docId，文件名是业务属性，统一在这里做一次
@@ -55,6 +55,8 @@ export function attachFilenames(chunks: RetrievedChunk[], projectId: string): Re
 export interface RetrieveOptions {
   /** 覆盖 SEARCH_MODE：Playground 允许逐次请求切换向量 / 混合检索 */
   searchMode?: SearchMode;
+  /** 覆盖召回粒度：chunk / document / chunk+document */
+  recallMode?: RecallMode;
   /** 传入则采集本次召回的过程快照（见 RetrieveTrace）；不传则完全不额外计时 */
   onTrace?: (trace: RetrieveTrace) => void;
   /**
@@ -208,6 +210,108 @@ export async function retrieveChunks(
     strategy: 'search',
   });
   return attachFilenames(hits, projectId);
+}
+
+export async function retrieveDocuments(
+  query: string,
+  topK: number,
+  projectId: string,
+  docIds?: string[],
+  signal?: AbortSignal,
+  options?: RetrieveOptions,
+): Promise<RetrievedChunk[]> {
+  const startedAt = options?.onTrace ? Date.now() : 0;
+  if (docIds && docIds.length === 0) {
+    options?.onTrace?.({
+      rewrittenQuery: query,
+      searchMode: options?.searchMode ?? config.retrieval.searchMode,
+      recallMode: 'document',
+      topK,
+      candidates: 0,
+      reranked: false,
+      filenameMatched: 0,
+      dropped: 0,
+      hits: 0,
+      retrieveMs: 0,
+      strategy: 'search',
+    });
+    return [];
+  }
+
+  const { hybridAlpha, minRelevance, filenameScope } = config.retrieval;
+  const searchMode = options?.searchMode ?? config.retrieval.searchMode;
+  const filenameProjects = docIds ? explicitSourceScope(projectId) : readScope(projectId);
+  const scoped = filenameScope ? narrowByFilename(query, filenameProjects, docIds) : { docIds, matches: [] };
+  const semanticQuery = stripFilenameMentions(query, scoped.matches);
+  const { rewritten: rewrittenQuery } = await analyzeQuery(semanticQuery, signal);
+  const rewrittenSearchQuery = stripFilenameMentions(rewrittenQuery, scoped.matches);
+  const searchQueries = [...new Set([semanticQuery.trim() || semanticQuery, rewrittenSearchQuery.trim() || semanticQuery])];
+  const vectors = await embedder.embed(searchQueries, signal);
+  const search = async (limitedTo: string[] | undefined): Promise<RetrievedChunk[]> => {
+    const batches = await Promise.all(
+      searchQueries.map((searchQuery, index) =>
+        searchMode === 'hybrid'
+          ? hybridSearch(searchQuery, vectors[index], Math.max(topK * 2, 20), hybridAlpha, projectId, limitedTo, signal, 'document_summary')
+          : nearVectorSearch(vectors[index], Math.max(topK * 2, 20), projectId, limitedTo, signal, 'document_summary'),
+      ),
+    );
+    return mergeSearchCandidates(batches.flat());
+  };
+
+  let candidates = await search(scoped.docIds);
+  if (candidates.length === 0 && scoped.matches.length > 0) {
+    logger.debug('[retrieve] 文档召回按文件名收窄后无命中，退回原范围重新检索');
+    candidates = await search(docIds);
+  }
+
+  const candidatesWithRelevance = candidates.map((candidate) => ({
+    ...candidate,
+    retrievalRelevance: relevanceOf(candidate),
+  }));
+
+  const ranked = [...candidatesWithRelevance]
+    .sort((a, b) => (b.retrievalRelevance ?? relevanceOf(b)) - (a.retrievalRelevance ?? relevanceOf(a)))
+    .slice(0, topK);
+
+  const floor = relevanceFloor(searchMode, minRelevance, candidatesWithRelevance);
+  const hits = ranked.filter((chunk) => (chunk.retrievalRelevance ?? relevanceOf(chunk)) >= floor);
+  options?.onTrace?.({
+    rewrittenQuery: rewrittenSearchQuery,
+    searchMode,
+    recallMode: 'document',
+    topK,
+    candidates: candidatesWithRelevance.length,
+    reranked: false,
+    filenameMatched: scoped.matches.length,
+    dropped: ranked.length - hits.length,
+    hits: hits.length,
+    retrieveMs: Date.now() - startedAt,
+    strategy: 'search',
+  });
+  return attachFilenames(hits, projectId);
+}
+
+export async function retrieveByMode(
+  query: string,
+  topK: number,
+  projectId: string,
+  docIds?: string[],
+  signal?: AbortSignal,
+  options?: RetrieveOptions,
+): Promise<RetrievedChunk[]> {
+  const recallMode = options?.recallMode ?? 'chunk+document';
+  if (recallMode === 'chunk') return retrieveChunks(query, topK, projectId, docIds, signal, options);
+  if (recallMode === 'document') return retrieveDocuments(query, topK, projectId, docIds, signal, options);
+
+  const [chunks, docs] = await Promise.all([
+    retrieveChunks(query, topK, projectId, docIds, signal, { ...options, recallMode: 'chunk' }),
+    retrieveDocuments(query, topK, projectId, docIds, signal, { ...options, recallMode: 'document' }),
+  ]);
+  const merged = [...docs, ...chunks].filter((chunk, index, array) => {
+    const key = `${chunk.docId}#${chunk.chunkIndex}`;
+    return array.findIndex((item) => `${item.docId}#${item.chunkIndex}` === key) === index;
+  });
+  return merged.slice(0, topK);
 }
 
 /**

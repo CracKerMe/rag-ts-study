@@ -1,4 +1,4 @@
-import type { SearchMode, SourceChunk, RetrieveTrace, TrajectoryEvent } from '@/types/agent';
+import type { RecallMode, SearchMode, SourceChunk, RetrieveTrace, TrajectoryEvent } from '@/types/agent';
 
 /**
  * Playground 的本地持久化。刻意不用 /api/projects/:id/sessions：公共库桶没有
@@ -39,9 +39,10 @@ export interface ChatMessage {
 export interface RetrievalSettings {
   topK: number;
   searchMode: SearchMode;
+  recallMode: RecallMode;
 }
 
-export const DEFAULT_RETRIEVAL: RetrievalSettings = { topK: 5, searchMode: 'vector' };
+export const DEFAULT_RETRIEVAL: RetrievalSettings = { topK: 5, searchMode: 'vector', recallMode: 'chunk+document' };
 export const TOP_K_MIN = 1;
 export const TOP_K_MAX = 20;
 
@@ -110,9 +111,13 @@ export function clearSession(): void {
 export function loadRetrieval(): RetrievalSettings {
   const stored = read<Partial<RetrievalSettings>>(RETRIEVAL_KEY, {});
   const topK = Number(stored.topK);
+  const recallMode = stored.recallMode === 'chunk' || stored.recallMode === 'document' || stored.recallMode === 'chunk+document'
+    ? stored.recallMode
+    : DEFAULT_RETRIEVAL.recallMode;
   return {
     topK: Number.isFinite(topK) ? Math.min(Math.max(Math.trunc(topK), TOP_K_MIN), TOP_K_MAX) : DEFAULT_RETRIEVAL.topK,
     searchMode: stored.searchMode === 'hybrid' ? 'hybrid' : 'vector',
+    recallMode,
   };
 }
 

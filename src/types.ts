@@ -64,6 +64,7 @@ export interface PdfParseResult {
 
 /** 检索模式：纯向量 或 向量+BM25 混合 */
 export type SearchMode = 'vector' | 'hybrid';
+export type RecallMode = 'chunk' | 'document' | 'chunk+document';
 
 /**
  * 单次召回的过程快照。Playground 用它把「RAG 到底做了什么」摊开给用户看：
@@ -74,6 +75,7 @@ export interface RetrieveTrace {
   /** 查询改写后的 query；未改写时与原问题相同 */
   rewrittenQuery: string;
   searchMode: SearchMode;
+  recallMode?: RecallMode;
   topK: number;
   /** 召回候选池大小（rerank 之前、去重之后） */
   candidates: number;

@@ -6,6 +6,30 @@ export interface Config {
     layout: boolean;
     timeoutMs: number;
   };
+  ocr: {
+    /** PDF 没有可提取文字层时，是否用本机 Tesseract 做图片 OCR 回退 */
+    enabled: boolean;
+    tesseractBin: string;
+    pdftoppmBin: string;
+    pdfinfoBin: string;
+    /** Tesseract 语言包，例如 chi_sim+eng */
+    lang: string;
+    /** 正常正文页使用的 Tesseract 页模式，常见：6=单栏文本 */
+    psm: string;
+    /** 图文混排页使用的页模式，通常比正文模式更稳 */
+    fallbackPsm: string;
+    /** 表格 / 复杂排版页的页模式 */
+    tablePsm: string;
+    /** 图文型复杂页的“重认”最低质量阈值，小于此值就触发回退 */
+    minQualityScore: number;
+    /** 渲染 PDF 页面的分辨率，越高识别越准但越慢 */
+    dpi: number;
+    /** 质量不佳时二次 OCR 的渲染分辨率倍数 */
+    recheckDpiRatio: number;
+    /** 一份扫描件最多处理的页数，防止上传异常大文件占满本机资源 */
+    maxPages: number;
+    timeoutMs: number;
+  };
   embedding: {
     baseUrl: string;
     apiKey: string;
@@ -38,6 +62,10 @@ export interface Config {
     scheme: string;
     apiKey: string;
     className: string;
+  };
+  ingest: {
+    /** 全局入库解析并发上限：同时执行的 PDF/OCR/embedding 任务数，默认 2 */
+    maxParallel: number;
   };
   retrieval: {
     topK: number;
@@ -160,6 +188,21 @@ export function loadConfig(): Config {
       layout: optionalBool('PDFTOTEXT_LAYOUT', true),
       timeoutMs: optionalInt('PDFTOTEXT_TIMEOUT_MS', 60_000),
     },
+    ocr: {
+      enabled: optionalBool('OCR_ENABLED', true),
+      tesseractBin: optional('TESSERACT_BIN', 'tesseract'),
+      pdftoppmBin: optional('OCR_PDFTOPPM_BIN', 'pdftoppm'),
+      pdfinfoBin: optional('OCR_PDFINFO_BIN', 'pdfinfo'),
+      lang: optional('OCR_LANG', 'chi_sim+eng'),
+      psm: optional('OCR_PSM', '6'),
+      fallbackPsm: optional('OCR_FALLBACK_PSM', '11'),
+      tablePsm: optional('OCR_TABLE_PSM', '4'),
+      minQualityScore: optionalInt('OCR_MIN_QUALITY_SCORE', 160),
+      dpi: optionalInt('OCR_DPI', 250),
+      recheckDpiRatio: optionalFloat('OCR_RECHECK_DPI_RATIO', 1.5),
+      maxPages: optionalInt('OCR_MAX_PAGES', 200),
+      timeoutMs: optionalInt('OCR_TIMEOUT_MS', 600_000),
+    },
     embedding: {
       baseUrl: required('EMBEDDING_BASE_URL'),
       apiKey: optional('EMBEDDING_API_KEY'),
@@ -194,6 +237,9 @@ export function loadConfig(): Config {
       scheme: optional('WEAVIATE_SCHEME', 'http'),
       apiKey: optional('WEAVIATE_API_KEY'),
       className: optional('WEAVIATE_CLASS', 'Document'),
+    },
+    ingest: {
+      maxParallel: optionalInt('INGEST_PARSE_QUEUE_MAX', 2),
     },
     retrieval: {
       topK: optionalInt('TOP_K', 5),
@@ -240,7 +286,17 @@ export function loadConfig(): Config {
   const nonnegative = (name: string, value: number) => {
     if (!Number.isFinite(value) || value < 0) invalid.push(`${name} 不能小于 0（当前 ${value}）`);
   };
+  const allowedPsm = new Set(['3', '4', '5', '6', '11', '12', '13', 'auto']);
+  if (!allowedPsm.has(cfg.ocr.psm)) invalid.push(`OCR_PSM 必须是 3/4/5/6/11/12/13/auto 之一（当前 ${cfg.ocr.psm}）`);
+  if (!allowedPsm.has(cfg.ocr.fallbackPsm)) invalid.push(`OCR_FALLBACK_PSM 必须是 3/4/5/6/11/12/13/auto 之一（当前 ${cfg.ocr.fallbackPsm}）`);
+  if (!allowedPsm.has(cfg.ocr.tablePsm)) invalid.push(`OCR_TABLE_PSM 必须是 3/4/5/6/11/12/13/auto 之一（当前 ${cfg.ocr.tablePsm}）`);
   positive('PDFTOTEXT_TIMEOUT_MS', cfg.pdftotext.timeoutMs);
+  positive('OCR_DPI', cfg.ocr.dpi);
+  positive('OCR_MIN_QUALITY_SCORE', cfg.ocr.minQualityScore);
+  if (cfg.ocr.recheckDpiRatio <= 1) invalid.push(`OCR_RECHECK_DPI_RATIO 必须大于 1（当前 ${cfg.ocr.recheckDpiRatio}）`);
+  positive('OCR_MAX_PAGES', cfg.ocr.maxPages);
+  positive('OCR_TIMEOUT_MS', cfg.ocr.timeoutMs);
+  positive('INGEST_PARSE_QUEUE_MAX', cfg.ingest.maxParallel);
   if (cfg.embedding.dimensions !== undefined) positive('EMBEDDING_DIMENSIONS', cfg.embedding.dimensions);
   positive('LLM_MAX_TOKENS', cfg.llm.maxTokens);
   positive('WEAVIATE_PORT', cfg.weaviate.port);

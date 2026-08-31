@@ -1,5 +1,5 @@
-import type { PreviewChunk } from '@/features/sources/api/sources';
-import type { RetrieveTrace, SearchMode, SourceChunk, SourceDoc, Trajectory, TrajectoryEvent, TrajectoryHeader } from '@/types/agent';
+import type { PreviewChunk, PreviewChunkPage } from '@/features/sources/api/sources';
+import type { RecallMode, RetrieveTrace, SearchMode, SourceChunk, SourceDoc, Trajectory, TrajectoryEvent, TrajectoryHeader } from '@/types/agent';
 
 /**
  * Playground 走的是「公共库桶」（服务端的 COMMON_PROJECT_ID）专属的一组 legacy 路由：
@@ -35,9 +35,32 @@ export async function deleteSource(docId: string): Promise<void> {
   await readJson(await fetch(`/sources/${encodeURIComponent(docId)}`, { method: 'DELETE' }));
 }
 
-export async function fetchSourceChunks(docId: string): Promise<PreviewChunk[]> {
-  const data = await readJson<{ chunks?: PreviewChunk[] }>(await fetch(`/sources/${encodeURIComponent(docId)}/chunks`));
-  return data.chunks ?? [];
+export async function fetchSourceChunks(docId: string, page = 1, pageSize = 50): Promise<PreviewChunkPage> {
+  const url = new URL(`/sources/${encodeURIComponent(docId)}/chunks`, window.location.origin);
+  url.searchParams.set('page', String(page));
+  url.searchParams.set('pageSize', String(pageSize));
+  const data = await readJson<{
+    docId?: string;
+    filename?: string;
+    chunks?: PreviewChunk[];
+    page?: number;
+    pageSize?: number;
+    total?: number;
+    totalPages?: number;
+    hasMore?: boolean;
+  }>(await fetch(url.toString()));
+  const total = Number(data.total ?? data.chunks?.length ?? 0) || 0;
+  const resolvedPageSize = Number(data.pageSize ?? pageSize) || pageSize;
+  return {
+    docId: data.docId ?? docId,
+    filename: data.filename ?? '',
+    chunks: data.chunks ?? [],
+    page: Number(data.page ?? page) || page,
+    pageSize: resolvedPageSize,
+    total,
+    totalPages: Number(data.totalPages ?? Math.max(1, Math.ceil(total / Math.max(resolvedPageSize, 1)))) || 1,
+    hasMore: data.hasMore ?? false,
+  };
 }
 
 export type AskStreamEvent =
@@ -60,16 +83,17 @@ export interface AskOptions {
   docIds?: string[];
   topK?: number;
   searchMode?: SearchMode;
+  recallMode?: RecallMode;
   signal?: AbortSignal;
 }
 
 /** 流式问答：返回原始 Response，调用方自己拿 readSSELines 逐行解析 —— 这里不该替调用方决定怎么消费流 */
 export async function askQuestion(question: string, options: AskOptions = {}): Promise<Response> {
-  const { history = [], docIds, topK, searchMode, sessionId, parentTurnId, signal } = options;
+  const { history = [], docIds, topK, searchMode, recallMode, sessionId, parentTurnId, signal } = options;
   const res = await fetch('/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question, history, docIds, topK, searchMode, sessionId, parentTurnId }),
+    body: JSON.stringify({ question, history, docIds, topK, searchMode, recallMode, sessionId, parentTurnId }),
     signal,
   });
   if (!res.ok) {

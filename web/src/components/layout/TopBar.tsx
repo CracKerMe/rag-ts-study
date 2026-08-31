@@ -176,7 +176,7 @@ export function TopBar({
         ref={fileInputRef}
         type="file"
         hidden
-        accept=".pdf,.docx,.md,.markdown,.txt"
+        accept=".pdf,.png,.jpg,.jpeg,.bmp,.gif,.webp,.docx,.md,.markdown,.txt"
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';

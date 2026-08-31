@@ -18,6 +18,17 @@ export interface PreviewChunk {
   text: string;
 }
 
+export interface PreviewChunkPage {
+  docId: string;
+  filename: string;
+  chunks: PreviewChunk[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
 export async function fetchSources(projectId: string): Promise<SourceDoc[]> {
   const res = await fetch(
     `/api/projects/${encodeURIComponent(projectId)}/sources`,
@@ -127,16 +138,41 @@ export async function searchSources(
 export async function fetchSourceChunks(
   projectId: string,
   docId: string,
-): Promise<PreviewChunk[]> {
-  const res = await fetch(
+  page = 1,
+  pageSize = 50,
+): Promise<PreviewChunkPage> {
+  const url = new URL(
     `/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}/chunks`,
+    window.location.origin,
   );
+  url.searchParams.set("page", String(page));
+  url.searchParams.set("pageSize", String(pageSize));
+
+  const res = await fetch(url.toString());
   const data = (await res.json().catch(() => ({}))) as {
     error?: string;
+    docId?: string;
+    filename?: string;
     chunks?: PreviewChunk[];
+    page?: number;
+    pageSize?: number;
+    total?: number;
+    totalPages?: number;
+    hasMore?: boolean;
   };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data.chunks ?? [];
+  const total = Number(data.total ?? data.chunks?.length ?? 0) || 0;
+  const resolvedPageSize = Number(data.pageSize ?? pageSize) || pageSize;
+  return {
+    docId: data.docId ?? docId,
+    filename: data.filename ?? "",
+    chunks: data.chunks ?? [],
+    page: Number(data.page ?? page) || page,
+    pageSize: resolvedPageSize,
+    total,
+    totalPages: Number(data.totalPages ?? Math.max(1, Math.ceil(total / Math.max(resolvedPageSize, 1)))) || 1,
+    hasMore: data.hasMore ?? false,
+  };
 }
 
 /** 全网检索的一条候选网页（尚未入库，勾选后才抓取） */

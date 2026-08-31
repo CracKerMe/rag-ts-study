@@ -1,3 +1,8 @@
 {
-  "js/ts.experimental.useTsgo": false
+  "js/ts.experimental.useTsgo": false,
+  "chat.tools.terminal.autoApprove": {
+    "npx tsc": true,
+    "pnpm": true,
+    "true": true
+  }
 }

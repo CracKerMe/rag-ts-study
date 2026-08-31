@@ -34,6 +34,30 @@ function defaultProjectId(): string {
   return config.retrieval.commonProjectId;
 }
 
+function buildDocumentSummary(text: string): { title: string; summary: string } {
+  const cleaned = text.replace(/\r/g, '').trim();
+  const lines = cleaned
+    .split(/\n+/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const title =
+    lines.find((line) => /^#{1,6}\s+/.test(line))?.replace(/^#{1,6}\s+/, '').trim() ||
+    lines.find((line) => line.length <= 120 && /[\p{L}\p{N}]/u.test(line))?.trim() ||
+    '文档摘要';
+
+  const snippets = lines
+    .filter((line) => line.length > 6 && !/^#{1,6}\s+/.test(line))
+    .slice(0, 8)
+    .join(' · ')
+    .slice(0, 1200);
+
+  return {
+    title: title.slice(0, 200),
+    summary: snippets || `${title}：文档内容已成功索引。`,
+  };
+}
+
 async function embedInBatches(texts: string[]): Promise<number[][]> {
   const size = config.retrieval.embedBatchSize;
   const out: number[][] = [];
@@ -68,7 +92,7 @@ export async function ingestText(
   projectId: string,
   opts: IngestOptions = {},
 ): Promise<IngestResult> {
-  if (!text.trim()) throw new Error(`[ingest] 文档「${filename}」没有可提取文本；扫描版 PDF 请先 OCR 后再上传`);
+  if (!text.trim()) throw new Error(`[ingest] 文档「${filename}」没有可提取文本；扫描版 PDF / 图片文件请确认 OCR 依赖已安装并重试`);
   const docId = createHash('sha256').update(text).digest('hex');
   const existing = opts.force ? undefined : await findAlive(docId, projectId);
   if (existing) {
@@ -90,15 +114,27 @@ export async function ingestText(
   );
   if (chunks.length === 0) throw new Error(`[ingest] 文档「${filename}」分块结果为空，未写入知识库`);
 
-  const vectors = await embedInBatches(chunks.map((c) => c.text));
-  const records = chunks.map((c, i) => ({
-    text: c.text,
-    docId: c.docId,
-    projectId,
-    chunkIndex: c.index,
-    metadata: c.metadata,
-    vector: vectors[i],
-  }));
+  const summary = buildDocumentSummary(text);
+  const summaryText = `${summary.title}\n\n${summary.summary}`;
+  const [summaryVector, ...chunkVectors] = await embedInBatches([summaryText, ...chunks.map((c) => c.text)]);
+  const records = [
+    {
+      text: summaryText,
+      docId,
+      projectId,
+      chunkIndex: -1,
+      metadata: JSON.stringify({ type: 'document_summary', title: summary.title, source: filename }),
+      vector: summaryVector,
+    },
+    ...chunks.map((c, i) => ({
+      text: c.text,
+      docId: c.docId,
+      projectId,
+      chunkIndex: c.index,
+      metadata: c.metadata,
+      vector: chunkVectors[i],
+    })),
+  ];
 
   initDb();
   // 「同名文件换了内容」= 同一份业务文档的新版本。docId 是内容寻址的，新内容必然是新的

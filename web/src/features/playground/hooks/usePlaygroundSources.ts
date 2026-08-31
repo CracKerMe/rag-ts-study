@@ -4,7 +4,7 @@ import { deleteSource, ingestFile, listSources } from '@/features/playground/api
 import { loadDisabledSources, saveDisabledSources } from '@/features/playground/storage';
 import { toast } from '@/components/overlays/ToastHost';
 
-export const SUPPORTED_EXTENSIONS = /\.(pdf|docx|md|markdown|txt)$/i;
+export const SUPPORTED_EXTENSIONS = /\.(pdf|png|jpg|jpeg|bmp|gif|webp|docx|md|markdown|txt)$/i;
 
 export type UploadStatus = 'pending' | 'uploading' | 'done' | 'skipped' | 'error';
 
@@ -90,6 +90,9 @@ export function usePlaygroundSources() {
       await refresh();
     } finally {
       uploading.current = false;
+      if (pending.current.length > 0) {
+        void drain();
+      }
     }
   }, [patchItem, refresh, scheduleRemoval]);
 
@@ -105,7 +108,7 @@ export function usePlaygroundSources() {
         }
       }
       if (rejected.length > 0) {
-        toast(`已忽略 ${rejected.length} 个不支持的文件：仅支持 PDF / DOCX / MD / TXT`, 'err');
+        toast(`已忽略 ${rejected.length} 个不支持的文件：仅支持 PDF / PNG / JPG / JPEG / BMP / GIF / WEBP / DOCX / MD / TXT`, 'err');
       }
       if (accepted.length === 0) return;
       setQueue((current) => [...current, ...accepted]);

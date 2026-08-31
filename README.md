@@ -4,12 +4,44 @@
 
 ```
 【数据入库链路（Offline）】
-原始文档(PDF/DOCX/Markdown/TXT) -> 文本提取 -> 分块 -> Embedding -> Weaviate
+原始文档(PDF/图片/OCR扫描件/DOCX/Markdown/TXT) -> 文本提取 -> 分块 -> Embedding -> Weaviate
                                      └-> SQLite 文档版本 / 项目来源关系
 
 【召回问答链路（Online）】
 用户提问 -> 原始 Query + 可选改写 Query 双路召回 -> Rerank -> 相邻块扩展 -> LLM 流式回答
 ```
+
+## 当前 RAG 能力边界（需持续同步维护）
+
+> 说明：本节用于记录当前仓库中 RAG 的真实能力边界，后续只要调整检索策略、文档处理、Agent 能力或外部服务接入，都应同步更新此节，避免“实现已增强但文档未更新”的失真描述。
+
+### 已具备的能力
+
+- 文档入库：支持 `.pdf`、图片（OCR 扫描件）、`.docx`、`.md`、`.txt` 等基础格式，并已扩展 `.html`、`.csv`、`.xml`、`.doc`、`.ppt`、`.pptx` 等常见文档类型，执行解析 -> 清洗 -> 分块 -> embedding -> Weaviate 写入；支持内容去重、版本追踪与项目桶隔离。
+- 检索增强：不仅是向量召回，还融合查询改写、BM25/向量混合搜索、候选扩容、rerank、文件名范围收窄、全局性问题按目录取正文等策略；同时支持按“分块 / 文档 / 混合召回”控制召回粒度。
+- 文档召回：新增 `recallMode` 维度，支持 `chunk`、`document`、`chunk+document` 三种模式，并在 Playground / API 中暴露选项，允许在相同语料上比较不同召回粒度的效果。
+- 问答：以 `query -> retrieve -> context -> LLM stream answer` 为主链路，明确要求仅依据上下文资料回答，禁止虚构。
+- 多来源 / 多项目：支持公共库与项目桶、文档映射、来源过滤，以及查询范围控制。
+- Agent 编辑：不仅支持问答，还支持“选中文本 -> 检索上下文 -> 改写文本”的文档编辑型 Agent 流程。
+- 网络补充：支持 Tavily / Brave / SearXNG / DuckDuckGo 这类外部搜索兜底，具备“本地知识库 + 网络检索”双线能力。
+- 评测能力：具备数据集生成、命中率/MRR、gold 存活性检查与 liveness 过滤，适合研究型/实验型 RAG 评估。
+- 轨迹审计：输出 SSE 流、问答轨迹、JSONL 事件日志，方便追踪模型看到了什么、哪些内容被遮蔽与替换。
+- 长期稳定适配：在保持旧 `searchMode` 兼容的前提下，采用增量升级策略：扩展解析器、加入 `recallMode` 抽象、在索引时写入文档摘要向量，并保留 chunk-only 作为回退行为，避免一次性大改造导致稳定性下降。
+
+### 当前边界 / 不能等同于通用企业级 RAG
+
+- 它不是通用知识图谱或广泛工具驱动型 Agent：当前 Agent 主要围绕“读文档 / 检索 / 提出编辑”这类有限工具，未实现任意 shell / 浏览器 / 数据库 等通用操作系统能力。
+- 本地 ingest 已扩展到 HTML / CSV / XML / DOC / PPT 等常见格式，但仍依赖具体解析器和环境能力：如 Office 文档需命令行工具或文本提取器支持，无法保证任意复杂文件都能稳定落地。它是“覆盖常见格式而非毫无限制的万能格式兼容”。
+- 依赖外部系统与环境：如 PDF 依赖 `pdftotext`，OCR 依赖 Tesseract，向量库依赖 Weaviate，LLM 需配置 API Key，故它不是纯离线/纯本地闭环方案。
+- 文档级召回已成为与 chunk 召回并行的第二层召回维度，但它仍然是一个“摘要向量 + 召回过滤”的工程方案，而不是通用长上下文深度理解系统；全局性问题仍然需要结构信息和目录引导。
+- 结果稳定性高度依赖语料质量、分块逻辑、查询改写、召回粒度选择与评测数据；该仓库采用“增量兼容 + 回退策略”的长期稳定方案，优先确保已有链路稳定，而不是一次性大改造。
+- 即使支持引用来源，也不能自动解决复杂跨文档推理、工具编排和真实业务闭环自动化；本质上仍是“先召回，再让 LLM 生成”。
+
+### 一句话总结
+
+这个仓库当前的能力边界是：本地知识库 RAG + Agent 文档编辑器，能够完成文档摄入、检索、问答、文档改写、网络补充搜索和评测；但它不具备通用企业知识助手所需的广泛工具编排能力，也不支持任意格式/任意任务的无约束自动化。
+
+后续任何功能增强（例如新检索策略、支持新文件类型、增加 Agent 工具、扩大多模态能力）都需要同步更新本节，确保文档与代码保持一致。
 
 ## 目录结构
 
@@ -72,7 +104,7 @@ rag-ts-study/
 
 ## 快速开始
 
-> 前置依赖：处理 PDF 需要 poppler（提供 `pdftotext`），macOS 执行 `brew install poppler`。
+> 前置依赖：处理 PDF 需要 poppler（提供 `pdftotext`），macOS 执行 `brew install poppler`。扫描版/图片型 PDF 会自动回退到 Tesseract OCR，需额外执行 `brew install tesseract tesseract-lang`。大文件/复杂排版 PDF 建议调低 `OCR_DPI` 并关闭 `PDFTOTEXT_LAYOUT`，避免单次渲染超时或分块过少。
 
 ### 1. 启动 Weaviate
 
@@ -99,7 +131,7 @@ npm install
 ### 4. 数据入库
 
 ```bash
-# 入库单个文件（.md/.txt 直接读取，.pdf 走本机 pdftotext，.docx 走 mammoth）
+# 入库单个文件（.md/.txt 直接读取，.pdf/.png/.jpg 走本机 OCR+文本提取，.docx 走 mammoth）
 npm run ingest ./examples/sample.md
 # 入库整个目录（递归）
 npm run ingest ./docs
@@ -391,6 +423,11 @@ pnpm test              # 编辑器、Agent 工具同步与 RAG 来源/版本/相
 | `PDFTOTEXT_BIN` | 否 | `pdftotext` 可执行文件路径，默认 `pdftotext`（PATH） |
 | `PDFTOTEXT_LAYOUT` | 否 | 是否保持版面布局（`-layout`），默认 `true` |
 | `PDFTOTEXT_TIMEOUT_MS` | 否 | 单文件提取超时，默认 60000 |
+| `OCR_ENABLED` | 否 | `pdftotext` 没有结果时是否自动做 Tesseract OCR，默认 `true` |
+| `TESSERACT_BIN` | 否 | `tesseract` 可执行文件路径，默认 `tesseract` |
+| `OCR_PDFTOPPM_BIN` / `OCR_PDFINFO_BIN` | 否 | OCR 所用 Poppler 工具路径，默认 `pdftoppm` / `pdfinfo` |
+| `OCR_LANG` | 否 | Tesseract 语言包，默认 `chi_sim+eng` |
+| `OCR_DPI` / `OCR_MAX_PAGES` / `OCR_TIMEOUT_MS` | 否 | OCR 渲染精度、每段页数上限（默认 200）和整份文件超时（默认 180000）。超出上限时会自动按页范围拆分成多个小 PDF 分别处理，避免单文件超时与“只有 2 块”的问题 |
 | `EMBEDDING_BASE_URL` | 是 | OpenAI 兼容 `/v1` 地址 |
 | `EMBEDDING_API_KEY` | 否 | API Key（本地模型可留空） |
 | `EMBEDDING_MODEL` | 是 | 如 `text-embedding-3-large` 或第三方模型名 |
@@ -426,7 +463,7 @@ pnpm test              # 编辑器、Agent 工具同步与 RAG 来源/版本/相
 
 1. **Bring-your-own-vectors**：Weaviate 以 `vectorizer: none` + `ENABLE_MODULES: ''` 启动，向量完全由 Node.js 应用调用 Embedding API 生成后写入，不依赖 Weaviate 内置模型。
 2. **兼容 OpenAI 协议**：Embedding（`/embeddings`）与 LLM（`/chat/completions`）均走 OpenAI 兼容协议，可直接替换为任意第三方或本地端点（Ollama、LM Studio、vLLM 等）。
-3. **pdftotext 文本提取**：调用 poppler 的 `pdftotext -layout` 提取 PDF 文本（PDF 文本提取的事实标准）。注意其仅对「含文字层」的 PDF 有效，纯扫描件（图片型 PDF）无法提取文字，需改用专门 OCR 引擎（如 tesseract）。
+3. **PDF 文本提取与 OCR 回退**：先调用 poppler 的 `pdftotext -layout` 提取已有文字层；若结果为空，自动以 `pdftoppm` 逐页渲染并交给本机 Tesseract OCR。普通 PDF 不增加开销；扫描件需安装 `tesseract` 和对应语言包（中文默认 `chi_sim`）。
 4. **分块策略**：按 Markdown 标题切块，块内按句子贪心打包，相邻块保留 overlap 重叠，标题作为上下文前缀保留，提升召回质量。
 5. **文档标识用内容哈希，不用文件名**：Weaviate 里每个分块只带 `docId = sha256(解析后文本)`，
    不存文件名——文件名会重名、会被改名，拿它当索引主键会让同一份资料在库里分叉、让重名文件互相覆盖。
@@ -477,7 +514,7 @@ pnpm test              # 编辑器、Agent 工具同步与 RAG 来源/版本/相
 
 - **`缺少必需的环境变量`**：先执行 `cp .env.example .env` 并填写。
 - **`服务在 60000ms 内未就绪`**：确认 `docker compose up -d` 已执行且 `curl http://localhost:8080/v1/.well-known/ready` 返回 200。
-- **`不支持的文件类型`**：仅支持 `.pdf` / `.docx` / `.md` / `.markdown` / `.txt`。
+- **`不支持的文件类型`**：仅支持 `.pdf` / `.png` / `.jpg` / `.jpeg` / `.bmp` / `.gif` / `.webp` / `.docx` / `.md` / `.markdown` / `.txt`。
 - **`文档没有可提取文本`**：通常是扫描版 PDF；先使用 OCR 生成文字层再上传。系统会返回明确错误，
   不会把它当成成功入库的空文档。
 - **`当前配置 ... 与索引 ... 不兼容`**：Embedding 服务、模型或维度发生变化。请切换到新的

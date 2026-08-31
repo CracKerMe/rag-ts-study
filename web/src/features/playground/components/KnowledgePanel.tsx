@@ -234,7 +234,7 @@ export function KnowledgePanel({
           单个文件 ≤ 50MB
         </div>
       </div>
-      <input ref={fileInput} type="file" multiple accept=".pdf,.docx,.md,.markdown,.txt" hidden onChange={choose} />
+      <input ref={fileInput} type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.bmp,.gif,.webp,.docx,.md,.markdown,.txt" hidden onChange={choose} />
 
       {queue.length > 0 && (
         <div className="flex flex-col gap-1.5">

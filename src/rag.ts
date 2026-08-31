@@ -3,11 +3,11 @@ import { embedder } from './services/embedder.js';
 import { streamChat, type ChatMessage } from './services/llm.js';
 import { rewriteQuery } from './services/queryRewrite.js';
 import { relevanceOf } from './services/relevance.js';
-import { attachFilenames, mergeSearchCandidates, retrieveChunks } from './services/retrieve.js';
+import { attachFilenames, mergeSearchCandidates, retrieveByMode, retrieveChunks } from './services/retrieve.js';
 import { matchDocumentsByFilename } from './services/filenameScope.js';
 import { explicitSourceScope, hybridSearch, listChunksByDocId, nearVectorSearch } from './services/weaviate.js';
 import { listDocumentsIn } from './services/db.js';
-import type { RetrievedChunk, RetrieveTrace, SearchMode } from './types.js';
+import type { RecallMode, RetrievedChunk, RetrieveTrace, SearchMode } from './types.js';
 import { preview, type TrajectoryRecorder } from './agent/trajectory.js';
 
 /**
@@ -97,6 +97,8 @@ export interface AnswerOptions {
   docIds?: string[];
   /** 覆盖 SEARCH_MODE */
   searchMode?: SearchMode;
+  /** 覆盖召回粒度：chunk / document / chunk+document */
+  recallMode?: RecallMode;
   /** 采集本次召回的过程快照 */
   onTrace?: (trace: RetrieveTrace) => void;
   /**
@@ -144,15 +146,16 @@ export async function answerQuestion(
   }, 'log-only');
   trajectory?.record('user_message', { role: 'user', ...preview(question) });
 
-  const sources = await retrieveChunks(question, topK, projectId, options?.docIds, signal, {
+  const sources = await retrieveByMode(question, topK, projectId, options?.docIds, signal, {
     searchMode: options?.searchMode,
+    recallMode: options?.recallMode ?? 'chunk+document',
     onTrace: (trace) => {
       options?.onTrace?.(trace);
       // 改写与召回都是"为了组装上下文"的中间过程，本身从没进过模型上下文
       if (trace.rewrittenQuery.trim() !== question.trim()) {
         trajectory?.record('query_rewrite', { original: question, rewritten: trace.rewrittenQuery }, 'log-only');
       }
-      trajectory?.record('retrieval', { ...trace }, 'log-only');
+      trajectory?.record('retrieval', { ...trace, recallMode: trace.recallMode ?? options?.recallMode ?? 'chunk+document' }, 'log-only');
     },
     // 只有问答链路允许切到「按目录取正文」：用户问的是问题，不是在编辑一段正文
     allowOutline: true,

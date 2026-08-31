@@ -157,11 +157,14 @@ export interface ProposalHistoryItem {
 /** 与 src/services/weaviate.ts DocSummary（+ sqlite 里的文件名与版本号）保持一致 */
 /** 检索模式：纯向量 或 向量+BM25 混合（与 src/types.ts 的 SearchMode 保持一致） */
 export type SearchMode = 'vector' | 'hybrid';
+/** 召回粒度：分块、整篇文档，或两者混合 */
+export type RecallMode = 'chunk' | 'document' | 'chunk+document';
 
 /** 与 src/types.ts 的 RetrieveTrace 保持一致：单次召回的过程快照 */
 export interface RetrieveTrace {
   rewrittenQuery: string;
   searchMode: SearchMode;
+  recallMode?: RecallMode;
   topK: number;
   candidates: number;
   reranked: boolean;

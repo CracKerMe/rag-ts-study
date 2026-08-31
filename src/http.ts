@@ -14,8 +14,9 @@ function requestSignal(opts: HttpOptions): AbortSignal | undefined {
 async function ensureOk(res: Response, context: string): Promise<Response> {
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    logger.error(`[http] ${context} 失败 (HTTP ${res.status}): ${body.slice(0, 500)}`);
-    throw new Error(`[http] ${context} 失败 (HTTP ${res.status})`);
+    const detail = body ? `: ${body.slice(0, 500)}` : '';
+    logger.error(`[http] ${context} 失败 (HTTP ${res.status})${detail}`);
+    throw new Error(`[http] ${context} 失败 (HTTP ${res.status})${detail}`);
   }
   return res;
 }
