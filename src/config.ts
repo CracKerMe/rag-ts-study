@@ -96,6 +96,18 @@ export interface Config {
     /** 系统提示词里注入的最近记忆条数上限 */
     maxMemories: number;
   };
+  webSearch: {
+    /** Brave Search API Key（brave.com/search/api，每月 2000 次免费额度） */
+    braveKey: string;
+    /** Tavily API Key（tavily.com） */
+    tavilyKey: string;
+    /** 自建 SearXNG 的 /search 地址；留空则跳过 */
+    searxngUrl: string;
+    /** 允许使用无 Key 的 DuckDuckGo HTML 作最后一层公网降级 */
+    duckDuckGoEnabled: boolean;
+    /** 全网搜索结果的进程内缓存时间 */
+    cacheTtlMs: number;
+  };
 }
 
 function optional(name: string, fallback = ''): string {
@@ -212,6 +224,13 @@ export function loadConfig(): Config {
       path: optional('SQLITE_PATH', './data/app.db'),
       maxMemories: optionalInt('MEMORY_MAX_INJECT', 8),
     },
+    webSearch: {
+      braveKey: optional('BRAVE_API_KEY'),
+      tavilyKey: optional('TAVILY_API_KEY'),
+      searxngUrl: optional('SEARXNG_URL'),
+      duckDuckGoEnabled: optionalBool('DUCKDUCKGO_SEARCH_ENABLED', true),
+      cacheTtlMs: optionalInt('WEB_SEARCH_CACHE_TTL_MS', 10 * 60_000),
+    },
   };
 
   const invalid: string[] = [];
@@ -236,6 +255,7 @@ export function loadConfig(): Config {
   positive('AGENT_MAX_HISTORY_TURNS', cfg.agent.maxHistoryTurns);
   positive('AGENT_LLM_IDLE_TIMEOUT_MS', cfg.agent.llmIdleTimeoutMs);
   nonnegative('MEMORY_MAX_INJECT', cfg.sqlite.maxMemories);
+  nonnegative('WEB_SEARCH_CACHE_TTL_MS', cfg.webSearch.cacheTtlMs);
   if (cfg.retrieval.chunkOverlap < 0 || cfg.retrieval.chunkOverlap >= cfg.retrieval.chunkSize) {
     invalid.push(`CHUNK_OVERLAP 必须满足 0 <= overlap < CHUNK_SIZE（当前 ${cfg.retrieval.chunkOverlap}/${cfg.retrieval.chunkSize}）`);
   }

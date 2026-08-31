@@ -1,5 +1,5 @@
 {
   "//": "只覆盖 test-tools-sync.ts——它只依赖 src/，不碰 @/ 别名。其余脚本文件目前对 web/src 的 @/ 别名解析还有既有的 TS2307 报错（moduleResolution NodeNext 下解析不到无扩展名的源文件），留到后续工程化再统一修，先别让它们挡住这一条能跑起来的类型检查。",
   "extends": "./tsconfig.json",
-  "include": ["test-tools-sync.ts", "test-rag-core.ts"]
+  "include": ["test-tools-sync.ts", "test-rag-core.ts", "test-web-search.ts"]
 }

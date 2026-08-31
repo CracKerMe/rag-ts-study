@@ -409,6 +409,18 @@ pnpm test              # 编辑器、Agent 工具同步与 RAG 来源/版本/相
 | `COMMON_PROJECT_FALLBACK` | 否 | 未明确选择来源时是否自动检索公共桶；关闭后，用户已挂载的公共来源仍可正常检索 |
 | `AGENT_MAX_STEPS` | 否 | Agent 单轮最多的推理+工具往返步数，默认 8 |
 | `AGENT_MAX_BLOCKS` | 否 | 单次 `/agent` 请求接收的最大文档块数，默认 800 |
+| `BRAVE_API_KEY` / `TAVILY_API_KEY` | 否 | 「添加来源 · 全网检索」的付费/API Key provider；都不填也会继续降级 |
+| `SEARXNG_URL` | 否 | 自建 SearXNG 的 `/search` 地址，无需第三方搜索 API Key |
+| `DUCKDUCKGO_SEARCH_ENABLED` | 否 | 是否开启 DuckDuckGo HTML 无 Key 兜底，默认 `true` |
+| `WEB_SEARCH_CACHE_TTL_MS` | 否 | 全网搜索进程内缓存时间，默认 600000 ms；`0` 禁用 |
+
+全网检索按 `Tavily → Brave → SearXNG → DuckDuckGo` 顺序取第一个有结果的 provider；遇到限流（429，会读 `Retry-After`）、服务端错误或网络故障会退避重试最多两次，`401/403` 这类 Key 问题则直接降级到下一个 provider。DuckDuckGo 走 POST，被反爬拦截时自动改用 lite 版。
+
+结果支持翻页：接口的 `offset` 表示跳过前多少条，前端「加载更多」按每页 10 条递增，最深 200 条。各 provider 的翻页能力不同（Brave 最多 10 页、Tavily 只能取前 20 条、SearXNG/DuckDuckGo 更深），翻不到那么深的 provider 会被跳过，是否还有下一页由响应里的 `hasMore` 给出。
+
+翻页会**钉住首页命中的那个 provider**：前端把首页响应里的 `provider` 原样回传，后端只用它翻。各引擎的结果序列互不相同，中途换引擎会让 `offset` 对不上，翻出来的结果既可能重复也可能整段跳过。钉住的引擎这一页失败时，接口直接报错让用户重试同一页，不会偷偷降级换引擎。
+
+公网 provider 全部不可用或无结果时，「添加来源」的首页会自动切回本地知识库的检索结果；翻页翻到底则只提示「没有更多」，不会把你甩回本地结果。
 
 ## 关键设计说明
 

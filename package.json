@@ -27,9 +27,10 @@
     "test:completion": "tsx --tsconfig scripts/tsconfig.json scripts/test-completion.ts",
     "test:tools-sync": "tsx --tsconfig scripts/tsconfig.json scripts/test-tools-sync.ts",
     "test:rag-core": "tsx --tsconfig scripts/tsconfig.json scripts/test-rag-core.ts",
+    "test:web-search": "tsx --tsconfig scripts/tsconfig.json scripts/test-web-search.ts",
     "test:trajectory": "tsx --tsconfig scripts/tsconfig.json scripts/test-trajectory.ts",
     "test:export-fonts": "tsx --tsconfig scripts/tsconfig.json scripts/test-export-fonts.ts",
-    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:trajectory && pnpm test:export-fonts"
+    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:web-search && pnpm test:trajectory && pnpm test:export-fonts"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",

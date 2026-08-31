@@ -1,4 +1,4 @@
-import type { SourceDoc, SourceHit } from '@/types/agent';
+import type { SourceDoc, SourceHit } from "@/types/agent";
 
 export interface IngestResult {
   /** 入库文档的标识（解析后文本的 sha256） */
@@ -19,17 +19,28 @@ export interface PreviewChunk {
 }
 
 export async function fetchSources(projectId: string): Promise<SourceDoc[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources`);
-  const data = (await res.json().catch(() => ({}))) as { error?: string; sources?: SourceDoc[] };
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/sources`,
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    sources?: SourceDoc[];
+  };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data.sources ?? [];
 }
 
 /** 上传文件入库到知识库（不改动正文，区别于 features/editor/api 里「导入文档替换正文」的 upload） */
-export async function ingestSource(projectId: string, file: File): Promise<IngestResult> {
+export async function ingestSource(
+  projectId: string,
+  file: File,
+): Promise<IngestResult> {
   const form = new FormData();
-  form.append('file', file);
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/ingest`, { method: 'POST', body: form });
+  form.append("file", file);
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/ingest`,
+    { method: "POST", body: form },
+  );
   const data = (await res.json().catch(() => ({}))) as {
     error?: string;
     docId?: string;
@@ -40,7 +51,7 @@ export async function ingestSource(projectId: string, file: File): Promise<Inges
   };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return {
-    docId: data.docId ?? '',
+    docId: data.docId ?? "",
     filename: data.filename ?? file.name,
     chunks: data.chunks ?? 0,
     skipped: data.skipped,
@@ -48,46 +59,196 @@ export async function ingestSource(projectId: string, file: File): Promise<Inges
   };
 }
 
-export async function deleteSource(projectId: string, docId: string): Promise<void> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}`, { method: 'DELETE' });
+export async function deleteSource(
+  projectId: string,
+  docId: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}`,
+    { method: "DELETE" },
+  );
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 }
 
-export async function setSourceEnabled(projectId: string, docId: string, enabled: boolean): Promise<void> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled }),
-  });
+export async function setSourceEnabled(
+  projectId: string,
+  docId: string,
+  enabled: boolean,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    },
+  );
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 }
 
-export async function attachSources(projectId: string, docIds: string[]): Promise<void> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/attach`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ docIds }),
-  });
+export async function attachSources(
+  projectId: string,
+  docIds: string[],
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/sources/attach`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ docIds }),
+    },
+  );
   const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 }
 
-export async function searchSources(projectId: string, query: string): Promise<SourceHit[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/search`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
-  });
-  const data = (await res.json().catch(() => ({}))) as { error?: string; results?: SourceHit[] };
+export async function searchSources(
+  projectId: string,
+  query: string,
+): Promise<SourceHit[]> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/sources/search`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    results?: SourceHit[];
+  };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data.results ?? [];
 }
 
-export async function fetchSourceChunks(projectId: string, docId: string): Promise<PreviewChunk[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}/chunks`);
-  const data = (await res.json().catch(() => ({}))) as { error?: string; chunks?: PreviewChunk[] };
+export async function fetchSourceChunks(
+  projectId: string,
+  docId: string,
+): Promise<PreviewChunk[]> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/sources/${encodeURIComponent(docId)}/chunks`,
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    chunks?: PreviewChunk[];
+  };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data.chunks ?? [];
+}
+
+/** 全网检索的一条候选网页（尚未入库，勾选后才抓取） */
+export interface WebSearchHit {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+/** 后端可用的搜索引擎；翻页时要把首页命中的这个原样带回去 */
+export type WebSearchProvider = "tavily" | "brave" | "searxng" | "duckduckgo";
+
+export interface WebSearchResult {
+  results: WebSearchHit[];
+  provider: WebSearchProvider | null;
+  degraded: boolean;
+  cached: boolean;
+  failures: string[];
+  /** 本页结果在整体序列中的起始下标 */
+  offset: number;
+  /** 是否还能继续「加载更多」 */
+  hasMore: boolean;
+  /** 公网引擎无结果/不可用时的本地 RAG 兜底结果 */
+  localResults?: SourceHit[];
+  message?: string;
+}
+
+/** 后端是否有可用的搜索 provider；默认包括无 Key 的 DuckDuckGo */
+export async function fetchWebSearchEnabled(): Promise<boolean> {
+  const res = await fetch("/api/capabilities");
+  if (!res.ok) return false;
+  const data = (await res.json().catch(() => ({}))) as { webSearch?: boolean };
+  return data.webSearch === true;
+}
+
+/** 支持的文件类型过滤 */
+export type FiletypeFilter =
+  | "pdf"
+  | "doc"
+  | "docx"
+  | "ppt"
+  | "pptx"
+  | "xls"
+  | "xlsx"
+  | "txt"
+  | "md"
+  | "csv"
+  | "json"
+  | "xml"
+  | "html";
+
+export async function searchWeb(
+  projectId: string,
+  query: string,
+  limit = 20,
+  offset = 0,
+  filetype?: FiletypeFilter,
+  /** 翻页时钉住的引擎（首页结果里的 provider）；换引擎会让 offset 错位 */
+  provider?: WebSearchProvider | null,
+): Promise<WebSearchResult> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/sources/web-search`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, limit, offset, filetype, provider }),
+    },
+  );
+  const data = (await res
+    .json()
+    .catch(() => ({}))) as Partial<WebSearchResult> & { error?: string };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return {
+    results: data.results ?? [],
+    provider: data.provider ?? null,
+    degraded: data.degraded ?? false,
+    cached: data.cached ?? false,
+    failures: data.failures ?? [],
+    offset: data.offset ?? offset,
+    hasMore: data.hasMore ?? false,
+    localResults: data.localResults,
+    message: data.message,
+  };
+}
+
+/** 抓取单个网页正文并入库到当前项目，返回结构与本地上传入库一致 */
+export async function ingestWebSource(
+  projectId: string,
+  url: string,
+): Promise<IngestResult> {
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/sources/web-ingest`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    },
+  );
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    docId?: string;
+    filename?: string;
+    chunks?: number;
+    skipped?: boolean;
+    duplicateOf?: string;
+  };
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return {
+    docId: data.docId ?? "",
+    filename: data.filename ?? url,
+    chunks: data.chunks ?? 0,
+    skipped: data.skipped,
+    duplicateOf: data.duplicateOf,
+  };
 }
