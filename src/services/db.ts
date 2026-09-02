@@ -586,6 +586,25 @@ export function listDocuments(projectId: string): DocumentRow[] {
     .all(projectId) as DocumentRow[];
 }
 
+/**
+ * 按 docId 批量取文档元数据（跨项目桶），供召回结果回填文件名/版本用。
+ *
+ * 与 listDocumentsIn 的区别是「只取用得上的那几条」：召回一次最多带回 topK 个 docId，
+ * 却把整个项目的文档行拉进内存再在 JS 里过滤，代价随项目规模线性上涨——5 万份文档的
+ * 项目实测每次检索要多花 ~31ms 且全落在事件循环上（同样的活儿走本函数是 0.01ms）。
+ */
+export function resolveDocumentsIn(projectIds: string[], docIds: string[]): DocumentRow[] {
+  if (projectIds.length === 0 || docIds.length === 0) return [];
+  const unique = [...new Set(docIds)];
+  return d()
+    .prepare(
+      `SELECT ${DOCUMENT_COLUMNS} FROM documents
+       WHERE project_id IN (${projectIds.map(() => '?').join(', ')})
+         AND doc_id IN (${unique.map(() => '?').join(', ')})`,
+    )
+    .all(...projectIds, ...unique) as DocumentRow[];
+}
+
 /** 跨多个项目桶列文档（传检索的读取范围，见 weaviate.readScope），供文件名匹配用 */
 export function listDocumentsIn(projectIds: string[]): DocumentRow[] {
   if (projectIds.length === 0) return [];

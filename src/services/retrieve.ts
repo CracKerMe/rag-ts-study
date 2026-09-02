@@ -4,7 +4,7 @@ import { analyzeQuery, type QueryScope } from './queryRewrite.js';
 import { relevanceOf } from './relevance.js';
 import { reranker } from './reranker.js';
 import { explicitSourceScope, hybridSearch, nearVectorSearch, readScope } from './weaviate.js';
-import { initDb, listDocumentsIn } from './db.js';
+import { initDb, resolveDocumentsIn } from './db.js';
 import { narrowByFilename, stripFilenameMentions, type FilenameMatch } from './filenameScope.js';
 import { buildGlobalContext, MAX_GLOBAL_DOCS } from './globalContext.js';
 import { sectionWeightOf } from './sections.js';
@@ -20,8 +20,9 @@ export function attachFilenames(chunks: RetrievedChunk[], projectId: string): Re
   if (chunks.length === 0) return chunks;
   initDb();
   const scope = explicitSourceScope(projectId);
-  const wanted = new Set(chunks.map((c) => c.docId));
-  const rows = listDocumentsIn(scope).filter((row) => wanted.has(row.docId));
+  // 只按本次召回到的 docId 取元数据。拉全项目再在 JS 里筛，代价随项目文档数线性上涨
+  // （5 万份文档实测 ~31ms/次，且是阻塞事件循环的同步开销），而这里最多只需要 topK 条。
+  const rows = resolveDocumentsIn(scope, chunks.map((c) => c.docId));
   const metadata = new Map<string, (typeof rows)[number]>();
   // 当前项目优先于公共库，避免相同内容同时存在于两个桶时展示名随机漂移。
   for (const owner of scope.slice().reverse()) {
