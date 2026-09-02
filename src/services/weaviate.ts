@@ -240,10 +240,14 @@ function buildWhere(
       : `{ path: ["chunkIndex"], operator: GreaterThanEqual, valueInt: 0 }`;
   const clauses: string[] = [projectClause, chunkClause];
   if (docIds && docIds.length > 0) {
+    // 多个文档用 ContainsAny 一次带过，不展开成 N 路 Or：项目「来源」面板默认全启用，
+    // 问答链路每次都会把全部启用来源当作 docIds 传下来，展开写法的查询串按文档数线性膨胀
+    // （1000 份来源就是 114KB，而 hybrid 模式下每次提问要发 4 个这样的 GraphQL 请求：
+    // 原话 / 改写 各一路，每路又额外查一次 BM25 命中），服务端也得多求值一棵 N 叉 Or 树。
     const docClause =
       docIds.length === 1
         ? `{ path: ["docId"], operator: Equal, valueText: ${JSON.stringify(docIds[0])} }`
-        : `{ operator: Or, operands: [${docIds.map((s) => `{ path: ["docId"], operator: Equal, valueText: ${JSON.stringify(s)} }`).join(', ')}] }`;
+        : `{ path: ["docId"], operator: ContainsAny, valueText: ${JSON.stringify(docIds)} }`;
     clauses.push(docClause);
   }
   return `where: { operator: And, operands: [${clauses.join(', ')}] }`;
