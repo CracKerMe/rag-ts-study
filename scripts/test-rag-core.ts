@@ -74,8 +74,8 @@ const expanded = expandWithAdjacentChunks(
 );
 assert.deepEqual(
   expanded.map((chunk) => `${chunk.docId}#${chunk.chunkIndex}`),
-  ['doc-a#4', 'doc-a#5', 'doc-b#1', 'doc-b#0'],
-  '每个主命中只补同文档中相关度更高的相邻块',
+  ['doc-a#4', 'doc-b#1', 'doc-a#5', 'doc-b#0'],
+  '每个主命中只补同文档中相关度更高的相邻块，且主命中一律排在补进来的邻块之前',
 );
 assert.equal(new Set(expanded.map((chunk) => `${chunk.docId}#${chunk.chunkIndex}`)).size, expanded.length, '扩展结果不得重复');
 assert.equal(expandWithAdjacentChunks(primary, [candidate('doc-a', 3, 1)], 1).length, 1, '扩展结果严格服从 topK');

@@ -1,224 +1,521 @@
 {
   "projectId": "common",
-  "generatedAt": "2026-08-28T09:52:16.123Z",
+  "generatedAt": "2026-09-02T12:33:26.025Z",
   "sources": [
     {
-      "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
-      "filename": "2608.09867v1.pdf"
+      "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+      "filename": "你必须知道的金融学常识.pdf"
     },
     {
-      "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
-      "filename": "20260810 T项目周报.docx"
+      "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+      "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf"
     },
     {
-      "docId": "c0c3a3a98f244d73e135b31745db80ec1cb705786b6c80cf6142ad667fea5d10",
-      "filename": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf"
-    },
-    {
-      "docId": "c8ae359abed5bc758032c57e8c64e0068a0598282df31597d432393d8cce7b94",
-      "filename": "技术研发部2026年上半年工作总结0805_v1.docx"
+      "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+      "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf"
     }
   ],
   "cases": [
     {
-      "id": "2608.09867v1.pdf#60",
-      "query": "论文中展示的隐私泄露示例具体包含了哪些敏感个人信息？",
-      "category": "事实查询",
+      "id": "你必须知道的金融学常识.pdf#8",
+      "query": "大萧条期间，美国的失业人数有多少？",
+      "category": "数值细节",
       "gold": {
-        "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
-        "filename": "2608.09867v1.pdf",
-        "chunkIndex": 60,
-        "snippet": "NVDCzXXXXX(HuggingFace token) - Passport: JK456789 (Canadian"
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 8,
+        "snippet": "1370 万，英国为 280 万，德国为 560 万。据估计，在 此期间，全世界的金融损失高达 2500 亿美元。 为什"
       },
-      "note": "3.2 Jailbreaking"
+      "note": "1. HERE “AG”"
     },
     {
-      "id": "2608.09867v1.pdf#90",
-      "query": "为什么加密的推理块不能真正保证内容的机密性？",
+      "id": "你必须知道的金融学常识.pdf#23",
+      "query": "美元持续贬值，哪个国家是最大的受益者？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 23,
+        "snippet": "1.0772 美元。 视线转到亚洲，日元兑换美元一度达到“二战”后的最高点，为 76 比 1。而韩元竞美 元汇率也达到 "
+      },
+      "note": "4. 挥之不去的金融巨兽"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#28",
+      "query": "经济学家通常认为，CPI连续下跌多少个月才算通货紧缩？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 28,
+        "snippet": "朝的末年都产生了 严重的通货膨胀。皇帝立刻下令停止发钞，于是，产生了严重的通货紧缩。明朝末年最大的 危机是没有货币可以交"
+      },
+      "note": "7. 在机遇和风险中“淘金”"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#33",
+      "query": "CPI的构成中，食品、居住、交通通信分别占多大比例？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 33,
+        "snippet": "CPI (Consumer Price Index一一居民消费价格指数) 指在反映一定时期内居民所消费商 品及服务项目的"
+      },
+      "note": "3. CPl一一与老百姓息息相关的统计数据"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#43",
+      "query": "除了投资股市，还有哪些理财方式可以避免把鸡蛋放在一个篮子里？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 43,
+        "snippet": "推动和深化土地制度改革，以促进土地的流转和变现，从而使得农民获得 稳定的收入; 在城镇，要深化金融体系改革，拓展居民金融"
+      },
+      "note": "6 年高速增长，但是投资集中在了房地产和制造业，造成这两个行业产能过大，而现在大家"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#72",
+      "query": "风险投资一般需要多少年才能收回投资？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 72,
+        "snippet": "险和高回报著称的，这就是风险投资。 风险投资是一种以公司等组织形式设立，以私募方式筹集资金, 并投资于还没有上市的 新兴"
+      },
+      "note": "五、可以扩大企业的影响力和知名度。企业在发行上市的过程中,可以通过市场推介活"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#77",
+      "query": "李国庆曾经要求当当网的原始股东奖励他和团队多少比例的创业股份？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 77,
+        "snippet": "取了正确的方法和策略。这主 要表现在两个方面: 第一，在 2003 年 6月，也就是当当网全面赢利成为现实的时候，李国 "
+      },
+      "note": "五、可以扩大企业的影响力和知名度。企业在发行上市的过程中,可以通过市场推介活"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#82",
+      "query": "2002年10月，美国摩根、英联、易辉三家投资机构向蒙牛注资了多少美元？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 82,
+        "snippet": "作出了引进战略投资 者的决定。 于是在 2002 年9 月，蒙牛的发起人在英属维尔京群岛注册成立了金牛，与此同时，蒙 牛"
+      },
+      "note": "第四章 金融市场的诱惑一 奇迹这般发生"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#87",
+      "query": "佳兆业发行的那批优先票据，利率是多少？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 87,
+        "snippet": "13. 5%的优先票据。这些票据的第一认购人为华人置业集团的两个全资附属公 司，分别认购 9000 万美元及 6000 "
+      },
+      "note": "2. 风险与机遇并存的资本市场"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#92",
+      "query": "经济学家吴晓求曾预测，到2020年中国股票市场的股票数量将达到多少家？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 92,
+        "snippet": "中国股票市场到 2020 年股票数量要翻一番，达到 4000 多家，股票市值要翻 4 番，达到 100 万亿。 一一吴晓"
+      },
+      "note": "4. 许多人的发财梦想之地"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#97",
+      "query": "中国第一只开放式基金是在哪一年成立的？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 97,
+        "snippet": "取基金管理费作为劳务费。 基金管理公司替投资者雇用和管理负责操盘的投资高手 (基金经理) 以及其他工作人员, 定 期公布"
+      },
+      "note": "4. 许多人的发财梦想之地"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#102",
+      "query": "在外汇套利的数学题中，用1元A币在B国兑换后，再拿到A国能换回多少A币？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 102,
+        "snippet": "。具体说来，要做到以下几点: 以闲余资金投资，知已知彼，切勿过量交易，避免被连“斩仓”， 正视市场，据弃幻想:一 且决定"
+      },
+      "note": "4. 许多人的发财梦想之地"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#107",
+      "query": "世界银行对成员国的贷款期限、宽限期和利率大概是多少？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 107,
+        "snippet": "收支状况的改善。 4. 配合其他方面的国际贷款。 尽管前文说到,世界银行是全球范围内的放贷者,但它并不是随意放贷的，而是"
+      },
+      "note": "3. 鼓励国际投资，协助成员国提高生产能力，促进成员国国际贸易的平衡发展和国际"
+    },
+    {
+      "id": "你必须知道的金融学常识.pdf#117",
+      "query": "证券公司通常分为哪几类？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "281c41bb9ccc5a85724fb343c1fba6aa40709173b1181552c0c852b8651419ab",
+        "filename": "你必须知道的金融学常识.pdf",
+        "chunkIndex": 117,
+        "snippet": "由于美国消费者信心不足，工厂开工动力疲软,雇佣意愿也较为低迷，市场期待更多的 刺激政策。市场人士认为，由于通胀率保持低位"
+      },
+      "note": "6. 证券公司; 专门从事有价证券的买卖"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#0",
+      "query": "这份科技报告是由哪个单位编制的？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 0,
+        "snippet": "744927247--18511103800/01   公开 科技报告 报告名称： 基于大数据的银行间市场智能监测与风控"
+      }
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#3",
+      "query": "这个银行间市场智能监测与风控平台有什么主要功能？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 3,
+        "snippet": "higher, which puts forward higher requirements for the regul"
+      },
+      "note": "5. 报告编号"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#24",
+      "query": "这个银行间市场智能监测与风控平台的研究内容包括哪些方面？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 24,
+        "snippet": "加强对金融机构的交易行为分析， 挖掘交易模式，深化数据应用，保障银行间市场稳健运行，为上海国际金融中心的建设打 下坚实基"
+      },
+      "note": "引言"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#27",
+      "query": "网络结构的连接方式有哪几种？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 27,
+        "snippet": "(b)                     (c) 图 1    多层网络结构示意 网络结构的连接方式分为三种：全连"
+      },
+      "note": "1.1.1 基本理论"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#30",
+      "query": "中介度中心性是用来衡量节点在网络中什么性质的？",
       "category": "概念解释",
       "gold": {
-        "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
-        "filename": "2608.09867v1.pdf",
-        "chunkIndex": 90,
-        "snippet": "g would significantly reduce the operational attack surface."
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 30,
+        "snippet": "中介度中心性（Betweenness Centrality）计算网络中任意两个节点的所有最短路 径，这些最短路径中有很多"
       },
-      "note": "5.5 Mitigations"
+      "note": "1.1.1.3 中介度中心性"
     },
     {
-      "id": "2608.09867v1.pdf#136",
-      "query": "在Legacy方案中，处理前缀签名时需要执行哪些步骤？",
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#33",
+      "query": "2015到2017年银行间市场信用拆借的实验数据里，参与交易的金融机构大概有多少家？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 33,
+        "snippet": "金融机构之间可以使用不同的产品进行交易，这对应于多层网络中的不同层次，构成 了对齐异构网络。在该结构中，一方面不同层次的"
+      },
+      "note": "1.1.3 研究过程"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#35",
+      "query": "在银行间市场多层网络分析中，哪两个期限的Jaccard相似度最高，具体数值是多少？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 35,
+        "snippet": "之增加。从表中还可看出，不同期限的交易之间的互补性仍然相对缺乏， 7 因为长期和短期网络共享较多连接。表中 IBO2M "
+      },
+      "note": "1.1.4.1 层间分析"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#38",
+      "query": "2013年6月发生的“钱荒”事件中，Shibor隔夜拆借利率最高达到了多少？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 38,
+        "snippet": "利用多层网络模型，本研究进一步结合银行间市场的特定事件对交易行为进行分析。 以 2013 年 6 月份发生的“钱荒”事件"
+      },
+      "note": "1.1.4.3 事件分析"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#43",
+      "query": "Preferential Attachment系数用来衡量节点之间链接可能性的评价指标是什么？",
+      "category": "概念解释",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 43,
+        "snippet": "ferential Attachment 系数是优先链接算法，它符合经济学中的马太效应，即强 者越强。它认为节点 x 与"
+      },
+      "note": "1.2.1.1 静态链接预测方法"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#46",
+      "query": "在文档中提到的网络嵌入算法中，专门考虑了网络正向边和负向边的是哪个算法？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 46,
+        "snippet": "些类似想法的 [8] 出现导致网络嵌入算法激增，例如 Wang 提出的 M-NMF 算法                "
+      },
+      "note": "1.2.1.2 基于网络嵌入的静态链接预测"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#48",
+      "query": "ARIMA模型的完整名称是什么？",
+      "category": "概念解释",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 48,
+        "snippet": "时间特性对于动态网络来说至关重要。动态网络数据复杂，存在结构变化的特性，因 此在对动态网络的数据挖掘方面不仅仅存在可视化"
+      },
+      "note": "1.2.1.3 时间序列分析方法"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#51",
+      "query": "t-SNE降维方法是在哪一年由哪位学者提出的？",
+      "category": "事实查询",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 51,
+        "snippet": "t-SNE 算法是 2008 年 Maaten 和 Hinton 提出的一种非线性降维方法，是目前效果比较 好的一种降维"
+      },
+      "note": "1.2.1.4 t-SNE 降维方法"
+    },
+    {
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#53",
+      "query": "DNETSA方法包括哪些主要步骤？",
       "category": "流程步骤",
       "gold": {
-        "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
-        "filename": "2608.09867v1.pdf",
-        "chunkIndex": 136,
-        "snippet": "ving spans stay verifiable. 3    Legacy               ✓ Perm"
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 53,
+        "snippet": "直接使用基于网络表示学习方法的链接预测会出无法适应动态网络数据的情况，具体 表现在由于数据量极大带来的运算复杂性且难以并"
       },
-      "note": "Appendix"
+      "note": "1.2.2 研究思路"
     },
     {
-      "id": "2608.09867v1.pdf#196",
-      "query": "类数 h 等于 8 的虚二次域基本判别式有多少个？",
+      "id": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf#56",
+      "query": "为什么在债券交易网络的风险监测中，研究人员选择node2vec算法来学习节点的嵌入表示？",
+      "category": "概念解释",
+      "gold": {
+        "docId": "8550c898f53ebf57b8395edb3d7d976ac0c88c6f3de19ec2e6c6b111be1c4b2e",
+        "filename": "基于大数据的银行间市场智能监测与风控平台研发与应用示范.pdf",
+        "chunkIndex": 56,
+        "snippet": "结合债券交易知识来分析，金融风险的传播更容易在网络的局部结构内发生，局部结 构相似的节点往往也��易发生交易链接从而造成"
+      },
+      "note": "1.2.3.3 网络嵌入部分"
+    },
+    {
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#0",
+      "query": "这本LangChain & LangGraph项目手册里一共包含多少个项目想法？",
       "category": "数值细节",
       "gold": {
-        "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
-        "filename": "2608.09867v1.pdf",
-        "chunkIndex": 196,
-        "snippet": "elds class number h. discriminants with a given class       "
-      },
-      "note": "Appendix"
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 0,
+        "snippet": "CodersArts · AI Learning Series 2026 . Build Real Products w"
+      }
     },
     {
-      "id": "20260810 T项目周报.docx#1",
-      "query": "这个T项目周报里提到的项目负责人是谁？",
-      "category": "事实查询",
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#5",
+      "query": "LangChain和LangGraph在什么场景下更适合使用？",
+      "category": "概念解释",
       "gold": {
-        "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
-        "filename": "20260810 T项目周报.docx",
-        "chunkIndex": 1,
-        "snippet": "本项目拟针对国家部委的相关要求，完成两个阶段的工作建设，一是服务于部委内部研究中心的科研工作，主要建设相关内部研究所需语"
-      },
-      "note": "一、总体情况 同时作为「意图判断不过度触发」的反向用例：query 点名了文档、范围会收窄到一份，但问的是具体事实，不该切到按目录取正文。",
-      "expectStrategy": "search"
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 5,
+        "snippet": "production systems that combine both into deployable applica"
+      }
     },
     {
-      "id": "20260810 T项目周报.docx#2",
-      "query": "钟梦婷在T项目中主要负责哪些工作？",
-      "category": "事实查询",
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#7",
+      "query": "LangChain的入门项目需要掌握哪三个核心组件？",
+      "category": "概念解释",
       "gold": {
-        "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
-        "filename": "20260810 T项目周报.docx",
-        "chunkIndex": 2,
-        "snippet": "钟梦婷，负责支持智能体优化和提升工作，完成智能体前后端的功能测试和部署。（投入度要求：50%） 团员9：文昕，负责支持第"
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 7,
+        "snippet": "Build and deploy your first complete LangChain application: "
       },
-      "note": "一、总体情况"
+      "note": "01. Your First LLM Chain (LangChain + Streamlit) [Beginner]"
     },
     {
-      "id": "20260810 T项目周报.docx#13",
-      "query": "外部语料库建设专报的初稿是谁完成的？",
-      "category": "事实查询",
-      "gold": {
-        "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
-        "filename": "20260810 T项目周报.docx",
-        "chunkIndex": 13,
-        "snippet": "a.已完成内部语料库建设专报撰写初稿，提交XY中心领导；（张宁宁，谭晓坤） b.已完成外部语料库建设专报撰写初稿提交XY"
-      },
-      "note": "（4）课题材料撰写："
-    },
-    {
-      "id": "20260810 T项目周报.docx#15",
-      "query": "XY课题项目的启动资金总额是多少？",
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#9",
+      "query": "CodersArts的AI课程费用大概是多少？",
       "category": "数值细节",
       "gold": {
-        "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
-        "filename": "20260810 T项目周报.docx",
-        "chunkIndex": 15,
-        "snippet": "a.对接客户领导推进XY课题项目建设商务对接。根据中央TZ部八局和XY中心与我司约定，以课题费形式，作为数据库项目的启动"
-      },
-      "note": "（6）推动商务流程，对接后续项目申请："
-    },
-    {
-      "id": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf#2",
-      "query": "员工在业务活动中收到礼金礼券，最晚需要在多长时间内上交？",
-      "category": "数值细节",
-      "gold": {
-        "docId": "c0c3a3a98f244d73e135b31745db80ec1cb705786b6c80cf6142ad667fea5d10",
-        "filename": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf",
-        "chunkIndex": 2,
-        "snippet": "第五条 公司综合管理部负责礼金礼券购物卡(券)礼品 的收交。公司员工在业务活动中收到礼金礼券购物卡(券)礼 品后，自收受"
-      },
-      "note": "第二章 收交、移交与管理"
-    },
-    {
-      "id": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf#9",
-      "query": "公司综合管理部每年最晚什么时候需要把上一年度礼券购物卡礼品的处置情况报给党支部？",
-      "category": "数值细节",
-      "gold": {
-        "docId": "c0c3a3a98f244d73e135b31745db80ec1cb705786b6c80cf6142ad667fea5d10",
-        "filename": "上海库帕思科技有限公司员工上交礼金礼券购物卡（券）礼品管理办法.pdf",
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
         "chunkIndex": 9,
-        "snippet": "第八条 综合管理部应建立明细台账，及时登记礼券购物 卡 (券)礼品的接受、处理及保管等情况，并在每年末进行实 物盘点，确"
+        "snippet": "ge and output through the LCEL feedback. format instruction."
       },
-      "note": "第四章 台账与报告管理"
+      "note": "01. Your First LLM Chain (LangChain + Streamlit) [Beginner]"
     },
     {
-      "id": "global#paper-conclusions",
-      "query": "《2608.09867v1.pdf》里有哪些关键结论?",
-      "category": "全局概览",
-      "goldAll": [
-        {
-          "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
-          "filename": "2608.09867v1.pdf",
-          "chunkIndex": 1,
-          "snippet": "Leading large language model providers now conceal their models"
-        },
-        {
-          "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
-          "filename": "2608.09867v1.pdf",
-          "chunkIndex": 100,
-          "snippet": "introduces critical challenges for the future of AI transparency"
-        },
-        {
-          "docId": "b78e53f63850967df04d157df85a91a702eda418917c54d853f9dc980774dd2c",
-          "filename": "2608.09867v1.pdf",
-          "chunkIndex": 102,
-          "snippet": "security is only as strong as its weakest link"
-        }
-      ],
-      "expectStrategy": "outline",
-      "note": "回归用例：这条问题曾经召回 5 条全是附录数值表格与参考文献，模型只能答「根据现有资料无法回答」。这份 PDF 入库后 760 块里 631 块是附录、24 块是参考文献，正文仅 102 块，靠 topK 语义召回必然被附录淹没。要求摘要与结论章节同时进上下文。"
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#10",
+      "query": "这个多文档摘要项目支持哪两种不同的摘要生成方式，并让用户对比结果？",
+      "category": "概念解释",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 10,
+        "snippet": "Build a chain that accepts multiple documents — PDFs, text f"
+      },
+      "note": "02. Multi-Document Summarizer Chain [Beginner]"
     },
     {
-      "id": "global#zhoubao-overview",
-      "query": "20260810 T项目周报讲了什么？",
-      "category": "全局概览",
-      "goldAll": [
-        {
-          "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
-          "filename": "20260810 T项目周报.docx",
-          "chunkIndex": 1,
-          "snippet": "本项目拟针对国家部委的相关要求，完成两个阶段的工作建设"
-        },
-        {
-          "docId": "dff6694e03eabd4c19e9c41d6e137dac4ec2e0db6d8fef377a0373a576a60f4e",
-          "filename": "20260810 T项目周报.docx",
-          "chunkIndex": 16,
-          "snippet": "主题词分类清单已和杨处对齐初版，已提交后台"
-        }
-      ],
-      "expectStrategy": "outline",
-      "note": "中文 docx 的整体性问法：总体情况与本周进展分处文档首尾，任何一条 topK 都不可能同时覆盖。"
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#12",
+      "query": "在多文档摘要链中，摘要的生成过程是怎么样的？",
+      "category": "流程步骤",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 12,
+        "snippet": "ly. produces the final refines the running window. Per-chunk"
+      },
+      "note": "02. Multi-Document Summarizer Chain [Beginner]"
     },
     {
-      "id": "global#zongjie-summary",
-      "query": "总结一下技术研发部2026年上半年工作总结的主要内容",
-      "category": "全局概览",
-      "goldAll": [
-        {
-          "docId": "c8ae359abed5bc758032c57e8c64e0068a0598282df31597d432393d8cce7b94",
-          "filename": "技术研发部2026年上半年工作总结0805_v1.docx",
-          "chunkIndex": 1,
-          "snippet": "部门从按前端、后端、算法、测试、运维等职能维度分组"
-        },
-        {
-          "docId": "c8ae359abed5bc758032c57e8c64e0068a0598282df31597d432393d8cce7b94",
-          "filename": "技术研发部2026年上半年工作总结0805_v1.docx",
-          "chunkIndex": 24,
-          "snippet": "上半年共完成数据处理任务161项，覆盖16个项目组"
-        }
-      ],
-      "expectStrategy": "outline",
-      "note": "「总结一下…」句式，用来覆盖与「讲了什么」「关键结论」不同的措辞。"
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#14",
+      "query": "这个语义路由项目大概要花多久才能做完？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 14,
+        "snippet": "▪​ LangChain •​ Embedding-based intent classification vs ▪​ "
+      },
+      "note": "03. Semantic Router — Multi-Prompt Chain [Beginner]"
     },
     {
-      "id": "global#library-wide-stays-search",
-      "query": "知识库里都有些什么内容？",
-      "category": "全局概览",
-      "expectedKeywords": [
-        "语料"
-      ],
-      "expectStrategy": "search",
-      "note": "反向用例：问法是整体性的，但没有指向具体文档，检索范围是整个库。此时不该切到按目录取正文——那是「读整个库」，会把无关文档灌进上下文。"
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#16",
+      "query": "构建一个SQL数据库问答链大概需要多长时间？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 16,
+        "snippet": "erns ▪​ LangChain •​ Safe SQL generation: read-only executio"
+      },
+      "note": "04. SQL Database Q&A Chain [Beginner]"
+    },
+    {
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#18",
+      "query": "LangChain中对话记忆的BufferMemory、SummaryMemory和WindowMemory这三种方式有什么区别？",
+      "category": "概念解释",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 18,
+        "snippet": "e turn. •​ ConversationBufferMemory, ▪​ Python SummaryMemory"
+      },
+      "note": "05. Conversational Memory Chatbot [Beginner]"
+    },
+    {
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#23",
+      "query": "这个邮件起草与语气重写链项目预计需要多长时间搭建？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 23,
+        "snippet": "Python branch selection ▪​ LangChain •​ Tone control through"
+      },
+      "note": "07. Email Drafting & Tone Rewriter Chain [Beginner]"
+    },
+    {
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#25",
+      "query": "LangChain中用于从非结构化文本中提取结构化数据的解析器叫什么？",
+      "category": "概念解释",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 25,
+        "snippet": "Build a chain that reads any unstructured text — news articl"
+      },
+      "note": "08. Structured Data Extraction Chain [Beginner]"
+    },
+    {
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#27",
+      "query": "这个YouTube研究助手链会处理多少个视频的转录？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 27,
+        "snippet": "Build a multi-step chain that takes a topic, searches YouTub"
+      },
+      "note": "09. YouTube Research Assistant Chain [Beginner]"
+    },
+    {
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#28",
+      "query": "做一个YouTube研究助手链大概要花多少时间？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 28,
+        "snippet": ". •​ Chaining multiple LangChain components ▪​ Python into a"
+      },
+      "note": "09. YouTube Research Assistant Chain [Beginner]"
+    },
+    {
+      "id": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf#30",
+      "query": "这个AI文案生成工具可以同时生成几种不同格式的产品文案？",
+      "category": "数值细节",
+      "gold": {
+        "docId": "845ce817adc5fe040870e622dcd8e2eb12d8906d50243c0d872b7cecd33d7d7d",
+        "filename": "CodersArts_30_LangChain_LangGraph_Projects_2026.pdf",
+        "chunkIndex": 30,
+        "snippet": "rmats. Real-World Use: E-commerce brands selling thousands o"
+      },
+      "note": "09. YouTube Research Assistant Chain [Beginner]"
     }
   ]
 }
