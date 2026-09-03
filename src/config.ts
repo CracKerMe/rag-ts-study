@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { cpus } from 'node:os';
 
 export interface Config {
   pdftotext: {
@@ -26,8 +27,10 @@ export interface Config {
     dpi: number;
     /** 质量不佳时二次 OCR 的渲染分辨率倍数 */
     recheckDpiRatio: number;
-    /** 一份扫描件最多处理的页数，防止上传异常大文件占满本机资源 */
+    /** 一份 PDF 最多走 OCR 兜底的页数，防止超大扫描件占满本机资源（文字层不受此限制） */
     maxPages: number;
+    /** 同时 OCR 的页数上限；默认按 CPU 核数推算 */
+    concurrency: number;
     timeoutMs: number;
   };
   embedding: {
@@ -201,6 +204,8 @@ export function loadConfig(): Config {
       dpi: optionalInt('OCR_DPI', 250),
       recheckDpiRatio: optionalFloat('OCR_RECHECK_DPI_RATIO', 1.5),
       maxPages: optionalInt('OCR_MAX_PAGES', 200),
+      // OCR 是 CPU 密集的，留一核给主进程；旧实现固定 4 路，在多核机器上白白闲置
+      concurrency: optionalInt('OCR_CONCURRENCY', Math.max(2, Math.min(8, cpus().length - 1))),
       timeoutMs: optionalInt('OCR_TIMEOUT_MS', 600_000),
     },
     embedding: {
@@ -295,6 +300,7 @@ export function loadConfig(): Config {
   positive('OCR_MIN_QUALITY_SCORE', cfg.ocr.minQualityScore);
   if (cfg.ocr.recheckDpiRatio <= 1) invalid.push(`OCR_RECHECK_DPI_RATIO 必须大于 1（当前 ${cfg.ocr.recheckDpiRatio}）`);
   positive('OCR_MAX_PAGES', cfg.ocr.maxPages);
+  positive('OCR_CONCURRENCY', cfg.ocr.concurrency);
   positive('OCR_TIMEOUT_MS', cfg.ocr.timeoutMs);
   positive('INGEST_PARSE_QUEUE_MAX', cfg.ingest.maxParallel);
   if (cfg.embedding.dimensions !== undefined) positive('EMBEDDING_DIMENSIONS', cfg.embedding.dimensions);

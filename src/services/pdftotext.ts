@@ -1,9 +1,13 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { config } from '../config.js';
+import { logger } from '../logger.js';
 import type { PdfParseResult } from '../types.js';
+
+/** 换页符。pdftotext 用它分页，chunker 靠它给每个分块标页码，全链路必须原样保留 */
+const FORM_FEED = '\f';
 
 function run(bin: string, args: string[], timeoutMs: number, notFoundHint?: string): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
@@ -72,69 +76,36 @@ function effectiveOcrDpi(pageCount: number): number {
   return Math.min(base, 150);
 }
 
-function pageBatches(pageCount: number): number[][] {
-  if (pageCount <= 40) return [[...Array(pageCount).keys()].map((i) => i + 1)];
-  const batchSize = pageCount > 120 ? 12 : 20;
-  const batches: number[][] = [];
-  for (let start = 1; start <= pageCount; start += batchSize) {
-    const end = Math.min(start + batchSize - 1, pageCount);
-    const batch: number[] = [];
-    for (let page = start; page <= end; page += 1) batch.push(page);
-    batches.push(batch);
-  }
-  return batches;
+/** 页眉页脚里的纯页码行（`3` / `第 3 页` / `Page 3 of 10`），逐页去掉 */
+function isPageNumberLine(line: string): boolean {
+  const text = line.trim();
+  if (!text) return false;
+  if (/^(?:page|页|第)\s*\d+\s*(?:页|\/\s*\d+|of\s+\d+)?$/i.test(text)) return true;
+  return /^\d{1,3}\s*(?:\/\s*\d{1,3}|of\s+\d{1,3})?$/i.test(text);
 }
 
-async function withSplitPdfSegments<T>(
-  filePath: string,
-  maxPagesPerSegment: number,
-  handler: (segments: string[]) => Promise<T>,
-): Promise<T> {
-  const pages = await pageCount(filePath);
-  if (pages <= maxPagesPerSegment) {
-    return handler([filePath]);
-  }
-
-  const workDir = await mkdtemp(join(tmpdir(), 'rag-ts-study-pdf-split-'));
-  const splitDir = join(workDir, 'pages');
-  await mkdir(splitDir, { recursive: true });
-  const segments: string[] = [];
-
-  try {
-    await run(
-      'pdfseparate',
-      [resolve(filePath), join(splitDir, 'page-%d.pdf')],
-      config.ocr.timeoutMs,
-      'PDF 分割依赖 Poppler，请执行 brew install poppler',
-    );
-
-    const pageFiles = (await readdir(splitDir))
-      .filter((name) => /^page-\d+\.pdf$/i.test(name))
-      .sort((a, b) => Number(a.match(/(\d+)/)?.[1] ?? 0) - Number(b.match(/(\d+)/)?.[1] ?? 0));
-
-    if (pageFiles.length !== pages) {
-      throw new Error(`[pdf] 拆页后页数不一致：期望 ${pages}，实际 ${pageFiles.length}`);
-    }
-
-    for (let start = 0; start < pageFiles.length; start += maxPagesPerSegment) {
-      const selected = pageFiles.slice(start, start + maxPagesPerSegment);
-      const segmentPath = join(workDir, `segment-${start + 1}.pdf`);
-      await run(
-        'pdfunite',
-        [...selected.map((name) => join(splitDir, name)), segmentPath],
-        config.ocr.timeoutMs,
-        'PDF 分段合并依赖 Poppler 的 pdfunite；可执行 brew install poppler',
-      );
-      segments.push(segmentPath);
-    }
-
-    return await handler(segments);
-  } finally {
-    await Promise.all(segments.map((segment) => rm(segment, { force: true })));
-    await rm(workDir, { recursive: true, force: true });
-  }
+/**
+ * 文字层清洗：只做「安全」的规范化。
+ *
+ * 这里**刻意不做** trim / 去空行 / 压缩空白 / 全局去重——下游 outline.ts 靠缩进判断
+ * 表格与代码块、靠空行判断无编号标题，chunker 靠换页符统计页码，这几样清掉了，
+ * 分块出来的 heading 和 page 元数据就全是错的（见 README 设计说明「PDF 文字层的清洗边界」）。
+ */
+export function cleanTextLayer(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    // eslint-disable-next-line no-control-regex -- 只保留 \t \n \f，其余控制字符是解码残留
+    .replace(/[\u0000-\u0008\u000B\u000E-\u001F\u007F]/g, '')
+    .split('\n')
+    .map((line) => (isPageNumberLine(line) ? '' : line.replace(/[ \t]+$/, '')))
+    .join('\n')
+    .replace(/\n{4,}/g, '\n\n\n');
 }
 
+/**
+ * OCR 结果清洗：**单页粒度**。行内空白压缩、去重都只在一页范围内做——
+ * 跨页去重会把「每页都出现的表头」「重复的表格行」当噪声删掉，那是正文而不是噪声。
+ */
 function cleanOcrText(text: string): string {
   const lines = text
     .replace(/\r/g, '\n')
@@ -145,8 +116,7 @@ function cleanOcrText(text: string): string {
   const seen = new Set<string>();
   const cleaned: string[] = [];
   for (const line of lines) {
-    if (/^(?:page|页)\s*\d+$/i.test(line)) continue;
-    if (/^\d{1,3}\s*(?:\/\s*\d{1,3}|of\s*\d{1,3})?$/i.test(line)) continue;
+    if (isPageNumberLine(line)) continue;
     if (/^[-_=]{3,}$/.test(line)) continue;
     if (line.length <= 1 && !/[A-Za-z0-9\u4E00-\u9FFF]/.test(line)) continue;
     if (seen.has(line)) continue;
@@ -174,6 +144,7 @@ function computeOcrQualityScore(text: string): number {
   return Math.max(0, compact.length * 0.35 + alnum * 2 + words * 5 - blanks * 25 - repeated * 30);
 }
 
+/** 判断一页的文字层是否弱到需要走 OCR（整页是图、或只抽出零星字符） */
 function shouldUseOcrForText(text: string): boolean {
   const cleaned = cleanOcrText(text);
   const compact = cleaned.replace(/\s+/g, ' ').trim();
@@ -185,18 +156,33 @@ function shouldUseOcrForText(text: string): boolean {
   return quality < config.ocr.minQualityScore || ratio < 0.35 || words < 8;
 }
 
-async function runTesseract(imagePath: string, psm: string | number = config.ocr.psm, dpi = config.ocr.dpi): Promise<string> {
+async function runTesseract(
+  imagePath: string,
+  psm: string | number,
+  dpi: number,
+  timeoutMs: number,
+): Promise<string> {
   const psmValue = psm === 'auto' ? 6 : Number(psm);
   const safePsm = Number.isFinite(psmValue) ? psmValue : 6;
   const text = await run(
     config.ocr.tesseractBin,
-    [resolve(imagePath), 'stdout', '-l', config.ocr.lang, '--psm', String(safePsm), '--dpi', String(Math.max(72, Math.round(dpi)))],
-    config.ocr.timeoutMs,
+    [
+      resolve(imagePath),
+      'stdout',
+      '-l',
+      config.ocr.lang,
+      '--psm',
+      String(safePsm),
+      '--dpi',
+      String(Math.max(72, Math.round(dpi))),
+    ],
+    timeoutMs,
     '请执行 brew install tesseract tesseract-lang；也可通过 TESSERACT_BIN 指定路径',
   );
   return cleanOcrText(text);
 }
 
+/** 同一张图片的两次 OCR 结果取并集（行级去重），用于不同 psm 各自认出一部分的情况 */
 function mergeOcrResults(...texts: string[]): string {
   const unique = new Set<string>();
   const merged: string[] = [];
@@ -214,24 +200,29 @@ function mergeOcrResults(...texts: string[]): string {
   return merged.join('\n').trim();
 }
 
-function detectPageOcrProfile(text: string): { psm: number; dpi: number; reason: string } {
+function detectPageOcrProfile(text: string): { psm: number; reason: 'body' | 'table' | 'mixed' } {
   const cleaned = cleanOcrText(text);
   const compact = cleaned.replace(/\s+/g, ' ').trim();
   const lines = cleaned.split(/\n+/).filter(Boolean);
   const shortLineRatio = lines.filter((line) => line.length <= 3).length / Math.max(lines.length, 1);
-  const tableLikely = /\|\s*[^|]+\|/.test(cleaned) || /\t/.test(cleaned) || /\d{1,2}\s*[:：]\s*\d/.test(cleaned) || /\s{2,}/.test(cleaned);
-  const mixedLikely = compact.length > 0 && compact.length < 500 && (/[A-Za-z0-9\u4E00-\u9FFF]{1,3}\s+[A-Za-z0-9\u4E00-\u9FFF]{1,3}/.test(compact) || /[\u4E00-\u9FFF].*[A-Za-z]/.test(compact) || shortLineRatio > 0.4);
-  const quality = computeOcrQualityScore(cleaned);
+  // 表格特征按「多行都像表格行」判断：单行里出现一次分隔符不足以说明整页是表格
+  const tableLines = lines.filter(
+    (line) => /\|/.test(line) || /\S\s{3,}\S\s{3,}\S/.test(line) || /^\s*\S+(?:\s+[-\d.,%]+){2,}\s*$/.test(line),
+  ).length;
+  const tableLikely = lines.length >= 3 && tableLines / lines.length > 0.4;
+  const mixedLikely =
+    compact.length > 0 &&
+    compact.length < 500 &&
+    (/[\u4E00-\u9FFF].*[A-Za-z]/.test(compact) || shortLineRatio > 0.4);
 
-  if (tableLikely) {
-    return { psm: Number(config.ocr.tablePsm), dpi: Math.max(config.ocr.dpi, Math.round(config.ocr.dpi * config.ocr.recheckDpiRatio)), reason: 'table' };
+  if (tableLikely) return { psm: Number(config.ocr.tablePsm), reason: 'table' };
+  if (mixedLikely || computeOcrQualityScore(cleaned) < config.ocr.minQualityScore) {
+    return { psm: Number(config.ocr.fallbackPsm), reason: 'mixed' };
   }
-  if (mixedLikely || quality < config.ocr.minQualityScore) {
-    return { psm: Number(config.ocr.fallbackPsm), dpi: Math.max(config.ocr.dpi, Math.round(config.ocr.dpi * config.ocr.recheckDpiRatio)), reason: 'mixed' };
-  }
-  return { psm: Number(config.ocr.psm), dpi: config.ocr.dpi, reason: 'body' };
+  return { psm: Number(config.ocr.psm), reason: 'body' };
 }
 
+/** 两次 OCR 结果分数接近时取并集，差距明显时取高分的那份 */
 function chooseBetterOcrResult(primary: string, fallback: string): string {
   if (!primary) return fallback;
   if (!fallback) return primary;
@@ -241,15 +232,137 @@ function chooseBetterOcrResult(primary: string, fallback: string): string {
   const delta = Math.abs(primaryScore - fallbackScore);
   const threshold = Math.max(primaryScore, fallbackScore) * 0.15;
 
-  if (delta <= threshold) {
-    return mergeOcrResults(primary, fallback);
-  }
+  if (delta <= threshold) return mergeOcrResults(primary, fallback);
   return fallbackScore > primaryScore ? fallback : primary;
 }
 
-async function parsePdfSingle(filePath: string): Promise<PdfParseResult> {
-  const { layout, timeoutMs } = config.pdftotext;
+/**
+ * 文字层与 OCR 二选一，**不取并集**：两者是同一页的两种排版形态，并集会把同一句话
+ * 用两种缩进各留一份，分块后互相稀释。
+ */
+function pickBetterPageText(textLayer: string, ocrText: string): string {
+  if (!textLayer.trim()) return ocrText;
+  if (!ocrText.trim()) return textLayer;
+  return computeOcrQualityScore(ocrText) > computeOcrQualityScore(textLayer) ? ocrText : textLayer;
+}
 
+/** 固定并发的任务池；任一任务抛错立即向上抛（外层会清理临时目录） */
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+interface OcrPageContext {
+  filePath: string;
+  dir: string;
+  dpi: number;
+  deadline: number;
+}
+
+function remainingMs(deadline: number): number {
+  const left = deadline - Date.now();
+  if (left <= 0) throw new Error(`[ocr] OCR 超时（${config.ocr.timeoutMs}ms）`);
+  return left;
+}
+
+async function renderPage(ctx: OcrPageContext, page: number, dpi: number): Promise<string> {
+  const prefix = join(ctx.dir, `page-${page}-${dpi}`);
+  await run(
+    config.ocr.pdftoppmBin,
+    ['-f', String(page), '-l', String(page), '-r', String(dpi), '-png', resolve(ctx.filePath), prefix],
+    remainingMs(ctx.deadline),
+    'OCR 依赖 Poppler，请执行 brew install poppler，或通过 OCR_PDFTOPPM_BIN 指定路径',
+  );
+  const image = (await readdir(ctx.dir)).find(
+    (name) => name.startsWith(`page-${page}-${dpi}-`) && name.endsWith('.png'),
+  );
+  if (!image) throw new Error(`[ocr] 无法渲染 PDF 第 ${page} 页`);
+  return join(ctx.dir, image);
+}
+
+/**
+ * 单页 OCR，按需逐级加码，正常正文页只跑一次 tesseract：
+ *   1. 基准 psm 跑一遍；结果合格且不像表格就收工
+ *   2. 按版式特征换个 psm 重跑**同一张图**（不重渲染，只是换切分策略）
+ *   3. 仍然不合格才提高分辨率重渲染再认一次——只有这一步真的在「更高 DPI」上做
+ *
+ * 旧实现第 2 步传的是放大后的 dpi，图片却没重渲染，等于拿错误的分辨率参数去认同一张图：
+ * 白花一倍时间，还会误导 tesseract 的内部缩放。
+ */
+async function ocrPage(ctx: OcrPageContext, page: number): Promise<string> {
+  const imagePath = await renderPage(ctx, page, ctx.dpi);
+  const cleanup: string[] = [imagePath];
+  try {
+    let text = await runTesseract(imagePath, config.ocr.psm, ctx.dpi, remainingMs(ctx.deadline));
+    const profile = detectPageOcrProfile(text);
+    if (profile.reason !== 'body') {
+      const fallback = await runTesseract(imagePath, profile.psm, ctx.dpi, remainingMs(ctx.deadline));
+      text = chooseBetterOcrResult(text, fallback);
+    }
+
+    if (shouldUseOcrForText(text)) {
+      const highDpi = Math.round(ctx.dpi * config.ocr.recheckDpiRatio);
+      const highResPath = await renderPage(ctx, page, highDpi);
+      cleanup.push(highResPath);
+      const retryPsm = detectPageOcrProfile(text).psm || Number(config.ocr.fallbackPsm);
+      const retry = await runTesseract(highResPath, retryPsm, highDpi, remainingMs(ctx.deadline));
+      text = chooseBetterOcrResult(text, retry);
+    }
+    return text;
+  } finally {
+    await Promise.all(cleanup.map((path) => rm(path, { force: true })));
+  }
+}
+
+/** 把 pdftotext 的输出按换页符切成恰好 pages 页（末尾换页符会多切一段空串） */
+function splitPages(raw: string, pages: number): string[] {
+  const parts = raw.split(FORM_FEED);
+  while (parts.length > pages && parts[parts.length - 1].trim() === '') parts.pop();
+  while (parts.length < pages) parts.push('');
+  return parts.slice(0, pages);
+}
+
+export async function parseImage(filePath: string): Promise<PdfParseResult> {
+  if (!config.ocr.enabled) {
+    return { text: '', meta: { source: filePath, engine: 'tesseract-disabled' } };
+  }
+
+  const deadline = Date.now() + config.ocr.timeoutMs;
+  let text = await runTesseract(filePath, config.ocr.psm, config.ocr.dpi, remainingMs(deadline));
+  const profile = detectPageOcrProfile(text);
+  if (profile.reason !== 'body' || shouldUseOcrForText(text)) {
+    // 图片文件没法重渲染，只能换 psm 再认一遍同一张图；dpi 必须如实传，否则 tesseract 缩放判断会错
+    const fallback = await runTesseract(filePath, profile.psm, config.ocr.dpi, remainingMs(deadline));
+    text = chooseBetterOcrResult(text, fallback);
+  }
+
+  return { text, meta: { source: filePath, engine: 'tesseract-image' } };
+}
+
+/**
+ * PDF 解析：一次 pdftotext 抽出全文文字层，**按页**判断哪些页需要 OCR 兜底，只补那几页。
+ *
+ * 这样做的三个理由：
+ *  - 图文混排的 PDF（正文有文字层、插图页是扫描件）以前是整篇一起判断的，只要正文够多就
+ *    整篇跳过 OCR，插图页的内容一个字都进不了库；
+ *  - 反过来，只要有几页是图，以前就要把整篇几百页全 OCR 一遍；
+ *  - 页与页的对应关系保住了，输出仍以换页符分页，chunker 能给每个分块标上页码。
+ */
+export async function parsePdf(filePath: string): Promise<PdfParseResult> {
+  const pages = await pageCount(filePath);
+  const { layout, timeoutMs } = config.pdftotext;
   const args = ['-enc', 'UTF-8'];
   if (layout) args.push('-layout');
   args.push(resolve(filePath), '-');
@@ -260,124 +373,51 @@ async function parsePdfSingle(filePath: string): Promise<PdfParseResult> {
     timeoutMs,
     '请先执行 brew install poppler，或通过 PDFTOTEXT_BIN 指定完整路径',
   );
-  const text = cleanOcrText(raw.replace(/\u0000/g, ''));
+  const pageTexts = splitPages(raw, pages).map(cleanTextLayer);
+
   if (!config.ocr.enabled) {
-    return { text, meta: { source: filePath, engine: 'pdftotext' } };
-  }
-  if (text && !shouldUseOcrForText(text)) {
-    return { text, meta: { source: filePath, engine: 'pdftotext' } };
+    return { text: pageTexts.join(FORM_FEED).trim(), meta: { source: filePath, engine: 'pdftotext' } };
   }
 
-  const ocrText = cleanOcrText(await ocrPdf(filePath));
-  const merged = mergeOcrResults(text, ocrText);
-  return { text: merged || text, meta: { source: filePath, engine: merged && text ? 'pdftotext+ocr' : 'tesseract' } };
-}
+  const weak = pageTexts.map((text, index) => ({ text, page: index + 1 })).filter((p) => shouldUseOcrForText(p.text));
+  if (weak.length === 0) {
+    return { text: pageTexts.join(FORM_FEED).trim(), meta: { source: filePath, engine: 'pdftotext' } };
+  }
 
-async function ocrPdfSingle(filePath: string): Promise<string> {
-  const pages = await pageCount(filePath);
+  // maxPages 是「最多 OCR 多少页」的自保上限：超大扫描件全量 OCR 会把本机占满，
+  // 文字层照常全量保留，被跳过的页在日志里点名，便于排查为什么缺内容
+  const targets = weak.slice(0, config.ocr.maxPages);
+  if (weak.length > targets.length) {
+    logger.warn(
+      `[ocr] ${filePath}：${weak.length} 页需要 OCR，超过 OCR_MAX_PAGES=${config.ocr.maxPages}，` +
+        `跳过第 ${weak.slice(targets.length).map((p) => p.page).join(', ')} 页`,
+    );
+  }
+
   const dir = await mkdtemp(join(tmpdir(), 'rag-ts-study-ocr-'));
-  const deadline = Date.now() + config.ocr.timeoutMs;
-  const output: string[] = [];
-  const dpi = effectiveOcrDpi(pages);
+  const ctx: OcrPageContext = {
+    filePath,
+    dir,
+    dpi: effectiveOcrDpi(targets.length),
+    deadline: Date.now() + config.ocr.timeoutMs,
+  };
   try {
-    for (const batch of pageBatches(pages)) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error(`[ocr] PDF OCR 超时（${config.ocr.timeoutMs}ms）`);
-
-      let index = 0;
-      const workers = Array.from({ length: Math.min(4, batch.length) }, async () => {
-        while (index < batch.length) {
-          const page = batch[index++];
-          const pageRemaining = deadline - Date.now();
-          if (pageRemaining <= 0) throw new Error(`[ocr] PDF OCR 超时（${config.ocr.timeoutMs}ms）`);
-
-          const prefix = join(dir, `page-${page}`);
-          await run(
-            config.ocr.pdftoppmBin,
-            ['-f', String(page), '-l', String(page), '-r', String(dpi), '-png', resolve(filePath), prefix],
-            Math.min(pageRemaining, remaining),
-            'OCR 依赖 Poppler，请执行 brew install poppler，或通过 OCR_PDFTOPPM_BIN 指定路径',
-          );
-          const image = (await readdir(dir)).find((name) => name.startsWith(`page-${page}-`) && name.endsWith('.png'));
-          if (!image) throw new Error(`[ocr] 无法渲染 PDF 第 ${page} 页`);
-
-          const imagePath = join(dir, image);
-          const primaryDpi = dpi;
-          let text = await runTesseract(imagePath, config.ocr.psm, primaryDpi);
-          const profile = detectPageOcrProfile(text);
-          if (shouldUseOcrForText(text) || profile.reason !== 'body') {
-            const fallbackPsm = Number(profile.psm || config.ocr.fallbackPsm);
-            const recalcDpi = Math.max(primaryDpi, Math.round(primaryDpi * config.ocr.recheckDpiRatio));
-            const fallback = await runTesseract(imagePath, fallbackPsm, recalcDpi);
-            text = chooseBetterOcrResult(text, fallback);
-          }
-          if (text) output.push(text);
-          await rm(imagePath, { force: true });
-        }
-      });
-
-      await Promise.all(workers);
-    }
+    logger.info(`[ocr] ${filePath}：共 ${pages} 页，其中 ${targets.length} 页文字层不可用，走 OCR 兜底`);
+    const ocrTexts = await mapWithConcurrency(targets, config.ocr.concurrency, (target) => ocrPage(ctx, target.page));
+    targets.forEach((target, index) => {
+      pageTexts[target.page - 1] = pickBetterPageText(target.text, ocrTexts[index]);
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-  return output.join('\n\n');
-}
 
-export async function parseImage(filePath: string): Promise<PdfParseResult> {
-  if (!config.ocr.enabled) {
-    return { text: '', meta: { source: filePath, engine: 'tesseract-disabled' } };
-  }
-
-  let text = await runTesseract(filePath, config.ocr.psm, config.ocr.dpi);
-  const profile = detectPageOcrProfile(text);
-  if (shouldUseOcrForText(text) || profile.reason !== 'body') {
-    const fallbackDpi = Math.max(config.ocr.dpi, Math.round(config.ocr.dpi * config.ocr.recheckDpiRatio));
-    const fallback = await runTesseract(filePath, Number(profile.psm || config.ocr.fallbackPsm), fallbackDpi);
-    text = chooseBetterOcrResult(text, fallback);
-  }
-
-  return { text, meta: { source: filePath, engine: 'tesseract-image' } };
-}
-
-/**
- * 图片型 PDF 的兜底路径。大文件会先按页数分段，避免单次渲染 / OCR 触发超时。
- */
-async function ocrPdf(filePath: string): Promise<string> {
-  const pages = await pageCount(filePath);
-  if (pages <= config.ocr.maxPages) return ocrPdfSingle(filePath);
-
-  const parts = await withSplitPdfSegments(filePath, config.ocr.maxPages, async (segments) => {
-    const outputs = await Promise.all(segments.map(async (segment) => ocrPdfSingle(segment)));
-    return outputs.filter(Boolean).join('\n\n');
-  });
-  return parts;
-}
-
-/**
- * 先调用 poppler 的 pdftotext 提取文字层；为空时再走图片型 PDF 的 OCR 回退。
- * 对页数超过 OCR_MAX_PAGES 的 PDF，自动按页范围拆分成多个小段分别处理，避免单文件超时。
- */
-export async function parsePdf(filePath: string): Promise<PdfParseResult> {
-  const pages = await pageCount(filePath);
-  if (pages <= config.ocr.maxPages) {
-    return parsePdfSingle(filePath);
-  }
-
-  const combined = await withSplitPdfSegments(filePath, config.ocr.maxPages, async (segments) => {
-    const parts = await Promise.all(
-      segments.map(async (segment, index) => {
-        const result = await parsePdfSingle(segment);
-        const section = result.text.trim();
-        if (!section) return '';
-        return `\n\n--- PDF 分段 ${index + 1}/${segments.length} ---\n${section}`;
-      }),
-    );
-    return {
-      text: parts.filter(Boolean).join('\n\n').trim(),
-      meta: { source: filePath, engine: 'pdftotext-split' },
-    } satisfies PdfParseResult;
-  });
-
-  return combined;
+  return {
+    text: pageTexts.join(FORM_FEED).trim(),
+    meta: {
+      source: filePath,
+      engine: targets.length === pages ? 'tesseract' : 'pdftotext+ocr',
+      ocrPages: targets.length,
+      pages,
+    },
+  };
 }

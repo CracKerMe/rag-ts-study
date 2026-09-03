@@ -45,6 +45,46 @@ assert.throws(
   /无效分块参数/,
   'overlap >= chunkSize 必须快速失败，不能进入死循环',
 );
+const { cleanTextLayer } = await import('../src/services/pdftotext.js');
+
+// PDF 文字层的清洗边界：outline.ts 靠缩进认表格、靠空行认无编号标题，chunker 靠换页符定页码。
+// 这三样任意一样被清掉，分块的 heading / page 元数据就全错了。
+const layerRaw = [
+  '# 概述',
+  '',
+  '    正文第一段。',
+  '',
+  '        指标   单位   阈值',
+  '        是     是     是',
+  '3',
+  '\f第 2 页正文',
+  '',
+  '        指标   单位   阈值',
+  '        是     是     是',
+].join('\n');
+const layerClean = cleanTextLayer(layerRaw);
+assert.ok(layerClean.includes('\f'), '文字层清洗必须保留换页符，否则分块拿不到页码');
+assert.ok(layerClean.includes('    正文第一段。'), '文字层清洗必须保留行首缩进，否则表格/代码块识别失效');
+assert.ok(/\n\n/.test(layerClean), '文字层清洗必须保留空行，否则无编号标题（摘要/结论）认不出来');
+assert.equal(
+  layerClean.split('指标   单位   阈值').length - 1,
+  2,
+  '跨页重复的表头是正文而不是噪声，不能被全局去重删掉',
+);
+assert.ok(!/^3$/m.test(layerClean), '纯页码行应被剔除');
+
+// 长章节跨页时，每个分块记的是它自己起始那一页，而不是整章的起始页
+const pagedChunks = chunkMarkdown(
+  `# 章节\n${'甲'.repeat(60)}。\n\f${'乙'.repeat(60)}。\n\f${'丙'.repeat(60)}。`,
+  { chunkSize: 70, overlap: 10 },
+);
+const pagedNumbers = pagedChunks.map((c) => JSON.parse(c.metadata).page as number);
+assert.deepEqual([...new Set(pagedNumbers)], [1, 2, 3], '跨页的长章节里，分块页码要跟着内容走，而不是整章都记起始页');
+assert.ok(
+  pagedNumbers.every((page, i) => i === 0 || page >= pagedNumbers[i - 1]),
+  '分块顺序与页码顺序必须一致',
+);
+
 assert.deepEqual(readScope('project-a'), ['project-a'], '关闭公共库 fallback 后不应隐式全库检索');
 assert.deepEqual(
   explicitSourceScope('project-a'),
