@@ -60,7 +60,14 @@ export interface CompletionToggleState {
   useKnowledge: boolean;
   speed: CompletionSpeed;
   projectId: string;
+  // 开关的回调与状态放在一起：EditorPane 只做透传，把两半拆开只会让透传层不得不知道细节
+  onToggle: () => void;
+  onToggleKnowledge: () => void;
+  onSpeedChange: (speed: CompletionSpeed) => void;
   lintEnabled: boolean;
+  onToggleLint: () => void;
+  consistencyEnabled: boolean;
+  onToggleConsistency: () => void;
 }
 
 const SPEED_LABEL: Record<CompletionSpeed, string> = { fast: '快（0.6s）', normal: '适中（1.2s）', slow: '慢（2.2s）' };
@@ -81,6 +88,7 @@ export function StatusBar({
   onToggleCompletionKnowledge,
   onCompletionSpeedChange,
   onToggleLint,
+  onToggleConsistency,
 }: {
   blocks: number;
   words: number;
@@ -92,6 +100,7 @@ export function StatusBar({
   onToggleCompletionKnowledge: () => void;
   onCompletionSpeedChange: (speed: CompletionSpeed) => void;
   onToggleLint: () => void;
+  onToggleConsistency: () => void;
 }) {
   const [stats, setStats] = useState<CompletionStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -155,6 +164,9 @@ export function StatusBar({
             </DropdownMenuCheckboxItem>
             <DropdownMenuCheckboxItem checked={completion.lintEnabled} onCheckedChange={onToggleLint}>
               后台校对（停手后自动检查当前段落）
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={completion.consistencyEnabled} onCheckedChange={onToggleConsistency}>
+              一致性巡检（比对知识库口径与术语表，会多一次检索）
             </DropdownMenuCheckboxItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>触发灵敏度</DropdownMenuLabel>

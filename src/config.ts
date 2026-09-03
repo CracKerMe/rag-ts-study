@@ -56,6 +56,13 @@ export interface Config {
     baseUrl: string;
     apiKey: string;
     model: string;
+    /**
+     * 「快模型」：给行内续写、后台校对、一致性巡检、查询改写这类高频短任务用。
+     * 它们的共同点是**跑得频繁、单次产出很短、质量要求也低一档**——用主模型跑纯属浪费，
+     * 而且慢下来会直接伤交互（续写慢到用户已经继续敲下去了，那次续写就白跑了）。
+     * 不配置时回退到 model，行为与分层之前完全一致。
+     */
+    fastModel: string;
     temperature: number;
     maxTokens: number;
   };
@@ -233,6 +240,7 @@ export function loadConfig(): Config {
       baseUrl: required('LLM_BASE_URL'),
       apiKey: optional('LLM_API_KEY'),
       model: required('LLM_MODEL'),
+      fastModel: optional('LLM_FAST_MODEL') || required('LLM_MODEL'),
       temperature: optionalFloat('LLM_TEMPERATURE', 0.3),
       maxTokens: optionalInt('LLM_MAX_TOKENS', 2048),
     },

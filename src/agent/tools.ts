@@ -1,10 +1,13 @@
 import { config } from '../config.js';
 import type { ToolDefinition } from '../services/llm.js';
 import { retrieveChunks } from '../services/retrieve.js';
+import { buildGlobalContext } from '../services/globalContext.js';
+import { listProjectSources, resolveDocumentsIn } from '../services/db.js';
+import { readScope } from '../services/weaviate.js';
 import { displayName } from '../rag.js';
 import { addMemory } from '../services/db.js';
 import type { RetrievedChunk } from '../types.js';
-import type { AgentEvent, AgentMode, AgentToolMeta, DocBlock, EditProposal } from './types.js';
+import type { AgentEvent, AgentMode, AgentToolMeta, DocBlock, EditProposal, ProposalSource } from './types.js';
 
 /** 工具执行期间共享的会话上下文 */
 export interface ToolContext {
@@ -72,6 +75,84 @@ function findBlock(ctx: ToolContext, id: number): DocBlock | undefined {
 function nextEditId(ctx: ToolContext): string {
   return `edit-${ctx.edits.length + 1}-${Math.random().toString(36).slice(2, 7)}`;
 }
+
+// ---------- 来源引用（propose_* 的 sources 参数） ----------
+//
+// ctx.sources 只追加、不重排也不删除，所以"在 ctx.sources 里的下标"就是本轮稳定的引用坐标。
+// 对模型暴露的是它的短编号 S1/S2…——让模型复述 64 位 sha256 的 docId 只会抄错，
+// 而编号短到不可能出错，且能在 search_knowledge 的结果里逐条标出来。
+
+const SNIPPET_MAX = 160;
+
+/** ctx.sources 下标 -> 对模型暴露的短编号 */
+function sourceRef(index: number): string {
+  return `S${index + 1}`;
+}
+
+/** 解析模型给的引用编号：容忍 "S1" / "s1" / "1" / "[S1]" 几种写法，越界或不是数字都返回 -1 */
+function parseSourceRef(raw: unknown): number {
+  const text = asString(raw).trim().replace(/^\[|\]$/g, '');
+  const m = /^[sS]?(\d+)$/.exec(text);
+  if (!m) return -1;
+  return Number.parseInt(m[1], 10) - 1;
+}
+
+function snippetOf(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > SNIPPET_MAX ? `${flat.slice(0, SNIPPET_MAX)}…` : flat;
+}
+
+/**
+ * 把模型给的来源编号解析成提案要带的 ProposalSource。
+ *
+ * 校验失败时不静默丢弃，而是照 `find` 那套把错误连同"本轮有哪些可用编号"回填给模型，
+ * 让它自己纠正——静默丢弃会让正文里出现"看着有依据、其实没引用"的改动，比报错更糟。
+ */
+function resolveProposalSources(raw: unknown, ctx: ToolContext): { sources?: ProposalSource[]; error?: ToolOutcome } {
+  if (raw == null) return {};
+  const list = Array.isArray(raw) ? raw : [raw];
+  if (list.length === 0) return {};
+
+  const available =
+    ctx.sources.length > 0
+      ? ctx.sources.map((c, i) => `${sourceRef(i)} = ${displayName(c) || '未命名来源'} 第 ${c.chunkIndex} 块`).join('\n')
+      : '（本轮还没有检索过知识库，没有任何可引用的来源）';
+
+  const resolved: ProposalSource[] = [];
+  for (const item of list) {
+    const index = parseSourceRef(item);
+    const chunk = index >= 0 ? ctx.sources[index] : undefined;
+    if (!chunk) {
+      return {
+        error: fail(
+          `sources 里的 ${JSON.stringify(asString(item))} 不是本轮检索到的来源编号`,
+          `只能引用 search_knowledge 实际返回过的来源。本轮可用编号：\n${available}\n` +
+            '如果这处改动本来就没有知识库依据（纯语言润色），把 sources 省略掉即可，不要编造。',
+        ),
+      };
+    }
+    if (resolved.some((r) => r.docId === chunk.docId && r.chunkIndex === chunk.chunkIndex)) continue;
+    resolved.push({
+      ref: sourceRef(index),
+      docId: chunk.docId,
+      filename: displayName(chunk),
+      chunkIndex: chunk.chunkIndex,
+      snippet: snippetOf(chunk.text),
+      sourceProjectId: chunk.sourceProjectId,
+      version: chunk.sourceVersion,
+    });
+  }
+  return { sources: resolved.length > 0 ? resolved : undefined };
+}
+
+/** propose_replace / propose_insert 共用的 sources 参数声明 */
+const SOURCES_PARAM = {
+  type: 'array',
+  items: { type: 'string' },
+  description:
+    '这处改动依据的知识库来源编号（search_knowledge 结果里的 ref，如 ["S1","S3"]）。' +
+    '凡是依据检索资料写的内容都必须填；纯语言润色没有资料依据时省略，不要编造。',
+} as const;
 
 // ---------- 块状态同步 ----------
 //
@@ -235,10 +316,13 @@ const searchKnowledge: Tool = {
     const k = Math.min(Math.max(asInt(args.top_k, topK), 1), 20);
     const chunks = await retrieveChunks(query, k, ctx.projectId, ctx.enabledSources);
 
-    for (const c of chunks) {
-      const dup = ctx.sources.some((s) => s.docId === c.docId && s.chunkIndex === c.chunkIndex);
-      if (!dup) ctx.sources.push(c);
-    }
+    // 记下每条命中在 ctx.sources 里的下标：它就是回填给模型的引用编号（sourceRef）。
+    // 已经出现过的来源复用旧下标，模型在后续轮里引用同一份资料时编号不会漂移。
+    const refIndexes = chunks.map((c) => {
+      const existing = ctx.sources.findIndex((s) => s.docId === c.docId && s.chunkIndex === c.chunkIndex);
+      if (existing !== -1) return existing;
+      return ctx.sources.push(c) - 1;
+    });
 
     if (chunks.length === 0) {
       const outcome: ToolOutcome = { ok: true, summary: `知识库无「${query}」相关资料`, content: '（知识库中没有检索到相关资料）' };
@@ -246,11 +330,132 @@ const searchKnowledge: Tool = {
       return outcome;
     }
     const body = chunks
-      .map((c, i) => `<source id="${i + 1}" name=${JSON.stringify(displayName(c))} chunk="${c.chunkIndex}">\n${c.text}\n</source>`)
+      .map(
+        (c, i) =>
+          `<source ref="${sourceRef(refIndexes[i])}" name=${JSON.stringify(displayName(c))} chunk="${c.chunkIndex}">\n${c.text}\n</source>`,
+      )
       .join('\n\n');
-    const outcome: ToolOutcome = { ok: true, summary: `召回 ${chunks.length} 条资料`, content: body };
+    const outcome: ToolOutcome = {
+      ok: true,
+      summary: `召回 ${chunks.length} 条资料`,
+      content: `${body}\n\n（依据以上资料提出改动时，在 propose_* 的 sources 里填对应的 ref，如 ["${sourceRef(refIndexes[0])}"]。）`,
+    };
     ctx.searchCache.set(cacheKey, outcome);
     return outcome;
+  },
+};
+
+/**
+ * 「项目里有哪些文档」——在此之前 Agent 完全看不见这件事，只能拿关键词盲搜。
+ *
+ * 这一条空白同时挡住了两类最常被要求的活：「这两版有什么差异」和「从这几份里各抽一组字段出来」。
+ * 它们都要先能**点名文档**，而不是碰运气让向量检索把对的那份捞上来。
+ */
+const listSources: Tool = {
+  mutating: false,
+  definition: {
+    type: 'function',
+    function: {
+      name: 'list_sources',
+      description:
+        '列出当前项目可检索的知识库文档（编号 + 文件名）。需要按文档办事时先调用它：' +
+        '比较两份文档的差异、从多份文档里逐份抽取信息、或者用户提到的文件名你拿不准对应哪一份。',
+      parameters: { type: 'object', properties: {}, required: [] },
+    },
+  },
+  handler: (_args, ctx) => {
+    const enabled = ctx.enabledSources;
+    if (enabled && enabled.length === 0) {
+      return { ok: true, summary: '没有已启用的来源', content: '（「来源」面板里一个文档都没启用，请提示用户先启用）' };
+    }
+    // 与检索同源：用户在「来源」面板里关掉的文档，这里也不该列出来
+    const scope = readScope(ctx.projectId);
+    const docIds = enabled ?? listProjectSources(ctx.projectId).filter((r) => r.enabled).map((r) => r.docId);
+    if (docIds.length === 0) {
+      return { ok: true, summary: '项目里还没有文档', content: '（这个项目下还没有已入库的知识库文档）' };
+    }
+    const rows = resolveDocumentsIn(scope, docIds);
+    if (rows.length === 0) {
+      return { ok: true, summary: '项目里还没有文档', content: '（这个项目下还没有已入库的知识库文档）' };
+    }
+    const lines = rows.map((r, i) => `D${i + 1}\t${r.filename || '（未命名）'}\t版本 ${r.version}`);
+    return {
+      ok: true,
+      summary: `列出 ${rows.length} 份文档`,
+      content: `${lines.join('\n')}\n\n（用 read_source 按编号 D1/D2… 或文件名读取某一份的正文。）`,
+    };
+  },
+};
+
+/**
+ * 按编号/文件名读一份来源的正文。
+ *
+ * 复用「全局性问题按目录取正文」那条路径（buildGlobalContext）：按章节优先级在字符预算内取，
+ * 而不是简单截断——截断会把结论章节（通常在文末）整个切掉，恰好丢的就是最该保留的部分。
+ * 读到的分块同样进 ctx.sources，所以基于它提出的改动照样能用 sources 引用编号溯源。
+ */
+const readSource: Tool = {
+  mutating: false,
+  definition: {
+    type: 'function',
+    function: {
+      name: 'read_source',
+      description:
+        '读取知识库里某一份文档的正文（按章节优先级在预算内取，不是全文）。' +
+        '用于逐份对比、逐份抽取这类"必须点名文档"的任务；只想找某个事实时用 search_knowledge 更省。',
+      parameters: {
+        type: 'object',
+        properties: {
+          source: { type: 'string', description: 'list_sources 给出的编号（如 D1）或文件名' },
+        },
+        required: ['source'],
+      },
+    },
+  },
+  handler: async (args, ctx) => {
+    const input = asString(args.source).trim();
+    if (!input) return fail('source 不能为空');
+
+    const scope = readScope(ctx.projectId);
+    const enabled = ctx.enabledSources;
+    const docIds = enabled ?? listProjectSources(ctx.projectId).filter((r) => r.enabled).map((r) => r.docId);
+    const rows = resolveDocumentsIn(scope, docIds);
+    if (rows.length === 0) return fail('这个项目下还没有已入库的文档');
+
+    const byIndex = /^[dD](\d+)$/.exec(input);
+    let target = byIndex ? rows[Number.parseInt(byIndex[1], 10) - 1] : undefined;
+    if (!target) {
+      const needle = input.toLowerCase();
+      target =
+        rows.find((r) => r.filename.toLowerCase() === needle) ??
+        rows.find((r) => r.filename.toLowerCase().includes(needle));
+    }
+    if (!target) {
+      return fail(
+        `找不到来源「${input}」`,
+        `当前可用：\n${rows.map((r, i) => `D${i + 1}\t${r.filename || '（未命名）'}`).join('\n')}`,
+      );
+    }
+
+    const chunks = await buildGlobalContext([target.docId], ctx.projectId);
+    if (chunks.length === 0) return fail(`来源「${target.filename}」读不到正文`, '它可能刚被删除或重新入库中。');
+
+    // 与 search_knowledge 共用一套引用编号，读来的内容照样能被 propose_* 的 sources 指名
+    const refIndexes = chunks.map((c) => {
+      const existing = ctx.sources.findIndex((s) => s.docId === c.docId && s.chunkIndex === c.chunkIndex);
+      if (existing !== -1) return existing;
+      return ctx.sources.push(c) - 1;
+    });
+
+    const body = chunks
+      .map((c, i) => `<source ref="${sourceRef(refIndexes[i])}" chunk="${c.chunkIndex}">\n${c.text}\n</source>`)
+      .join('\n\n');
+    const chars = chunks.reduce((sum, c) => sum + c.text.length, 0);
+    return {
+      ok: true,
+      summary: `读取 ${target.filename || '未命名文档'}（${chunks.length} 块）`,
+      content: `文档：${target.filename}（版本 ${target.version}）\n共取到 ${chunks.length} 块、${chars} 字符（按章节优先级在预算内选取，可能不是全文）。\n\n${body}`,
+    };
   },
 };
 
@@ -276,6 +481,7 @@ const proposeReplace: Tool = {
             description: '可选，额外的候选写法（最多 2 个），与 replace 风格/长度明显不同，而不是同义改写',
           },
           reason: { type: 'string', description: '一句话说明为什么这样改，会展示给用户' },
+          sources: SOURCES_PARAM,
         },
         required: ['block_id', 'replace', 'reason'],
       },
@@ -306,6 +512,13 @@ const proposeReplace: Tool = {
       ? args.variants.map((v) => asString(v)).filter((v) => v.trim() && v !== replacement).slice(0, 2)
       : undefined;
 
+    const cited = resolveProposalSources(args.sources, ctx);
+    if (cited.error) {
+      // 引用无效不算"这处已提过案"，撤回去重登记，模型改对编号后还能重提同一处
+      ctx.proposedKeys.delete(dedupeKey);
+      return cited.error;
+    }
+
     const edit: EditProposal = {
       id: nextEditId(ctx),
       kind: 'replace',
@@ -315,13 +528,15 @@ const proposeReplace: Tool = {
       replacement,
       reason: asString(args.reason, '优化表达'),
       variants: variants && variants.length > 0 ? variants : undefined,
+      sources: cited.sources,
     };
     ctx.edits.push(edit);
     ctx.emit({ type: 'edit', edit });
     syncReplace(ctx, blockId, find, replacement);
+    const citedSuffix = cited.sources ? ` · 依据 ${cited.sources.map((c) => c.ref).join(' ')}` : '';
     return {
       ok: true,
-      summary: `建议修改 ${blockLabel(block)}`,
+      summary: `建议修改 ${blockLabel(block)}${citedSuffix}`,
       content: `已提出替换提案（等待用户 Accept）：块 ${blockId}，${original.length} 字 → ${replacement.length} 字。不要重复提交同一处修改。`,
     };
   },
@@ -340,6 +555,7 @@ const proposeInsert: Tool = {
           after_block_id: { type: 'integer', description: '插入到该序号的块之后；填 -1 表示插到文档最前面' },
           content: { type: 'string', description: '要插入的 Markdown 内容' },
           reason: { type: 'string', description: '一句话说明插入原因' },
+          sources: SOURCES_PARAM,
         },
         required: ['after_block_id', 'content', 'reason'],
       },
@@ -357,6 +573,12 @@ const proposeInsert: Tool = {
     if (ctx.proposedKeys.has(dedupeKey)) return fail(`这处插入已经提过案了`, '不要重复提交同一处修改，继续处理其他位置。');
     ctx.proposedKeys.add(dedupeKey);
 
+    const cited = resolveProposalSources(args.sources, ctx);
+    if (cited.error) {
+      ctx.proposedKeys.delete(dedupeKey);
+      return cited.error;
+    }
+
     const edit: EditProposal = {
       id: nextEditId(ctx),
       kind: 'insert',
@@ -364,13 +586,15 @@ const proposeInsert: Tool = {
       blockText: afterId >= 0 ? (findBlock(ctx, afterId)?.text ?? '') : '',
       replacement: content,
       reason: asString(args.reason, '补充内容'),
+      sources: cited.sources,
     };
     ctx.edits.push(edit);
     ctx.emit({ type: 'edit', edit });
     syncInsert(ctx, afterId, content);
+    const citedSuffix = cited.sources ? ` · 依据 ${cited.sources.map((c) => c.ref).join(' ')}` : '';
     return {
       ok: true,
-      summary: afterId >= 0 ? `建议在块 ${afterId} 后插入内容` : '建议在文档开头插入内容',
+      summary: (afterId >= 0 ? `建议在块 ${afterId} 后插入内容` : '建议在文档开头插入内容') + citedSuffix,
       content: `已提出插入提案（等待用户 Accept）：${content.length} 字。`,
     };
   },
@@ -466,10 +690,10 @@ const rememberPreference: Tool = {
       },
     },
   },
-  handler: (args) => {
+  handler: (args, ctx) => {
     const content = asString(args.content).trim();
     if (!content) return fail('content 不能为空');
-    addMemory('agent_note', content);
+    addMemory('agent_note', content, ctx.projectId);
     return { ok: true, summary: '已记住偏好', content: '已记住，后续对话会自动带上这条偏好。' };
   },
 };
@@ -478,6 +702,8 @@ const ALL_TOOLS: Tool[] = [
   readBlocks,
   findInDocument,
   searchKnowledge,
+  listSources,
+  readSource,
   setPlan,
   rememberPreference,
   proposeReplace,
@@ -490,6 +716,8 @@ const TOOL_LABELS: Record<string, { label: string; description: string }> = {
   read_blocks: { label: '读取文档', description: '读取文档中连续若干块的完整正文' },
   find_in_document: { label: '定位内容', description: '按关键词在文档中检索定位' },
   search_knowledge: { label: '检索知识库', description: '在向量知识库中检索相关资料' },
+  list_sources: { label: '列出来源', description: '列出项目里可检索的文档，用于点名某一份办事' },
+  read_source: { label: '读取来源', description: '读取某一份知识库文档的正文（按章节优先级取）' },
   set_plan: { label: '制定计划', description: '给出分步执行计划' },
   remember_preference: { label: '记住偏好', description: '记住用户长期有效的偏好/规则' },
   propose_replace: { label: '提出修改', description: '对某一块提出替换建议' },
@@ -509,9 +737,14 @@ export const TOOL_CATALOG: AgentToolMeta[] = ALL_TOOLS.map((t) => {
  * ask 模式下无论预设怎么配置都不会拿到 propose_* 工具；enabledToolNames 只能在这个底线之上做子集过滤，
  * 不能反向放开。enabledToolNames 为 undefined 表示预设未设置工具开关（即"全部允许"）。
  */
-export function toolsForRequest(mode: AgentMode, enabledToolNames?: string[] | null): ToolDefinition[] {
+export function toolsForRequest(
+  mode: AgentMode,
+  enabledToolNames?: string[] | null,
+  excludeToolNames?: string[] | null,
+): ToolDefinition[] {
   return ALL_TOOLS.filter((t) => mode === 'agent' || !t.mutating)
     .filter((t) => !enabledToolNames || enabledToolNames.includes(t.definition.function.name))
+    .filter((t) => !excludeToolNames?.includes(t.definition.function.name))
     .map((t) => t.definition);
 }
 
@@ -532,11 +765,14 @@ export async function executeTool(
   ctx: ToolContext,
   mode: AgentMode = 'agent',
   enabledToolNames?: string[] | null,
+  excludeToolNames?: string[] | null,
 ): Promise<ToolOutcome> {
   const tool = ALL_TOOLS.find((t) => t.definition.function.name === name);
   if (!tool) return fail(`未知工具 ${name}`, `可用工具：${ALL_TOOLS.map((t) => t.definition.function.name).join(', ')}`);
   if (tool.mutating && mode !== 'agent') return fail(`工具 ${name} 仅在 agent 模式下可用`);
   if (enabledToolNames && !enabledToolNames.includes(name)) return fail(`工具 ${name} 未在当前预设中启用`);
+  // 与 mode/预设同理：只在工具定义里藏起来是不够的，模型仍可能凭记忆编出这个名字来调
+  if (excludeToolNames?.includes(name)) return fail(`工具 ${name} 在本轮被禁用`);
 
   let args: Record<string, unknown>;
   try {

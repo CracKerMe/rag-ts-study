@@ -17,6 +17,7 @@ import { FontSize } from '@/features/editor/extensions/font-size';
 import { AiCompletion } from '@/features/editor/extensions/ai-completion';
 import { AiSuggestion } from '@/features/editor/extensions/ai-suggestion';
 import { Citation } from '@/features/editor/extensions/citation';
+import { CitationStale } from '@/features/editor/extensions/citation-stale';
 import { SearchHighlight } from '@/features/editor/extensions/search-highlight';
 import { BackgroundLint } from '@/features/editor/extensions/background-lint';
 import { $$ } from '@/lib/dom';
@@ -55,6 +56,7 @@ export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
       AiSuggestion,
       AiCompletion,
       Citation,
+      CitationStale,
       BackgroundLint,
       SearchHighlight,
     ],

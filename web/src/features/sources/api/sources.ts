@@ -288,3 +288,28 @@ export async function ingestWebSource(
     duplicateOf: data.duplicateOf,
   };
 }
+
+/**
+ * 把一轮问答的结论沉淀回知识库。
+ *
+ * 复用的是与上传文档完全相同的入库管线（解析 -> 分块 -> embedding -> Weaviate），
+ * 所以沉淀下来的内容下次提问时会被正常召回——这正是"用着用着知识库自己会长"的那一步。
+ */
+export async function distillAnswer(
+  projectId: string,
+  content: string,
+  title?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sources/from-answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, title }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) return { ok: false, error: data.error ?? `HTTP ${res.status}` };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}

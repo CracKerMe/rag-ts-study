@@ -11,7 +11,7 @@ import { ReviewLayer, type ReviewLayerHandle } from "@/features/editor/component
 import { SelectionBubble, type SelectionBubbleHandle } from "@/features/editor/components/SelectionBubble";
 import { RunningHead } from "@/features/editor/components/RunningHead";
 import { Toolbar } from "@/features/editor/components/Toolbar";
-import { StatusBar, type SaveIndicatorState } from "@/components/layout/StatusBar";
+import { StatusBar, type CompletionToggleState, type SaveIndicatorState } from "@/components/layout/StatusBar";
 
 export interface EditorPaneProps {
   editor: Editor | null;
@@ -22,18 +22,9 @@ export interface EditorPaneProps {
   bubbleRef: React.RefObject<SelectionBubbleHandle | null>;
   stats: { blocks: number; words: number; format: string; chunks: number };
   save: SaveIndicatorState;
-  completion: {
-    enabled: boolean;
-    phase: CompletionPhase;
-    useKnowledge: boolean;
-    speed: CompletionSpeed;
-    projectId: string;
-    onToggle: () => void;
-    onToggleKnowledge: () => void;
-    onSpeedChange: (speed: CompletionSpeed) => void;
-    lintEnabled: boolean;
-    onToggleLint: () => void;
-  };
+  // 直接复用 StatusBar 的契约，不再在这里抄一份：这层只是把它原样透传下去，
+  // 各写一份的结果就是每加一个开关都要改两处、漏一处才发现
+  completion: CompletionToggleState;
   pageSetup: PageSetup;
   paperProps: {
     style: React.CSSProperties;
@@ -183,6 +174,7 @@ export function EditorPane({
         onToggleCompletionKnowledge={completion.onToggleKnowledge}
         onCompletionSpeedChange={completion.onSpeedChange}
         onToggleLint={completion.onToggleLint}
+        onToggleConsistency={completion.onToggleConsistency}
       />
     </section>
   );

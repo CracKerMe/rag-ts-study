@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { currentCompletion } from '@/features/editor/extensions/ai-completion';
-import { requestLint, type LintIssue } from '@/features/editor/api/lint';
+import { requestConsistency, requestLint, type ConsistencyIssue, type LintIssue } from '@/features/editor/api/lint';
+import type { LintIssueKind } from '@/features/editor/extensions/background-lint';
 
 export interface ParagraphContext {
   from: number;
@@ -39,10 +40,19 @@ export function paragraphContextAt(editor: Editor): ParagraphContext | null {
   return { from, to, text, heading, docSize: doc.content.size };
 }
 
+interface LocatableIssue {
+  quote: string;
+  message: string;
+  severity: 'suggestion' | 'warning';
+  kind: LintIssueKind;
+}
+
+type LocatedIssue = { from: number; to: number; message: string; severity: 'suggestion' | 'warning'; kind: LintIssueKind };
+
 /** 在段落文字里把 quote 定位成 [from, to)；同一 quote 多次出现时按顺序取未占用的那次，避免全部标同一处 */
-function locateIssues(ctx: ParagraphContext, issues: LintIssue[]): Array<{ from: number; to: number; message: string; severity: 'suggestion' | 'warning' }> {
+function locateIssues(ctx: ParagraphContext, issues: LocatableIssue[]): LocatedIssue[] {
   const used: number[] = [];
-  const located: Array<{ from: number; to: number; message: string; severity: 'suggestion' | 'warning' }> = [];
+  const located: LocatedIssue[] = [];
   for (const issue of issues) {
     let searchFrom = 0;
     let idx = -1;
@@ -55,7 +65,13 @@ function locateIssues(ctx: ParagraphContext, issues: LintIssue[]): Array<{ from:
     }
     if (idx < 0) continue;
     used.push(idx);
-    located.push({ from: ctx.from + idx, to: ctx.from + idx + issue.quote.length, message: issue.message, severity: issue.severity });
+    located.push({
+      from: ctx.from + idx,
+      to: ctx.from + idx + issue.quote.length,
+      message: issue.message,
+      severity: issue.severity,
+      kind: issue.kind,
+    });
   }
   return located;
 }
@@ -64,6 +80,21 @@ export interface LintControllerHooks {
   /** 外部闸门：功能开关关掉、Agent 在跑、浮层打开时都不该触发 */
   canRun: () => boolean;
   getProjectId: () => string;
+  /** 是否同时跑一致性巡检（比校对多一次知识库检索，所以是独立开关） */
+  consistencyEnabled?: () => boolean;
+  /** 「来源」面板里启用的文档；巡检的检索范围要跟着它走 */
+  getEnabledSources?: () => string[] | undefined;
+}
+
+/** 一致性巡检的三类问题都按「警告」呈现：它们说的都是"这里和已知的事实对不上"，不是风格建议 */
+function toLocatable(issues: ConsistencyIssue[]): LocatableIssue[] {
+  return issues.map((i) => ({
+    quote: i.quote,
+    // 冲突类把来源文件名带进提示里——只说"与资料冲突"而不说是哪份资料，用户无从核对
+    message: i.source ? `${i.message}（依据：${i.source.filename || '未命名来源'}）` : i.message,
+    severity: 'warning' as const,
+    kind: i.kind,
+  }));
 }
 
 /**
@@ -128,10 +159,29 @@ export class LintController {
     if (!this.hooks.canRun() || this.composing) return;
     const controller = new AbortController();
     this.inflight = controller;
+    const projectId = this.hooks.getProjectId();
     try {
-      const issues = await requestLint({ text: ctx.text, heading: ctx.heading, projectId: this.hooks.getProjectId() }, controller.signal);
+      // 两条检查并行发：它们查的是不同层面的问题（语言 vs 事实），没有先后依赖，
+      // 串行只会让用户多等一次 LLM 往返。任一条失败都不该拖累另一条，故用 allSettled。
+      const wantConsistency = this.hooks.consistencyEnabled?.() ?? false;
+      const [lintResult, consistencyResult] = await Promise.allSettled([
+        requestLint({ text: ctx.text, heading: ctx.heading, projectId }, controller.signal),
+        wantConsistency
+          ? requestConsistency(
+              { text: ctx.text, heading: ctx.heading, projectId, enabledSources: this.hooks.getEnabledSources?.() },
+              controller.signal,
+            )
+          : Promise.resolve<ConsistencyIssue[]>([]),
+      ]);
       if (controller.signal.aborted || !this.stillValid(ctx)) return;
+
+      const issues: LocatableIssue[] = [];
+      if (lintResult.status === 'fulfilled') {
+        issues.push(...lintResult.value.map((i) => ({ ...i, kind: 'language' as const })));
+      }
+      if (consistencyResult.status === 'fulfilled') issues.push(...toLocatable(consistencyResult.value));
       if (issues.length === 0) return;
+
       const located = locateIssues(ctx, issues);
       if (located.length === 0) return;
       this.lastRange = { from: ctx.from, to: ctx.to };

@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core';
 import type { DecorationSet } from '@tiptap/pm/view';
 
 import { backgroundLintPluginKey } from '@/features/editor/extensions/background-lint';
+import { citationStalePluginKey } from '@/features/editor/extensions/citation-stale';
 import { listSuggestions } from '@/features/editor/extensions/ai-suggestion';
 import { scanBlocks } from '@/features/editor/lib/blocks';
 
@@ -22,6 +23,8 @@ export interface OutlineSection {
   pendingIds: string[];
   /** 这一节里后台校对标出了几处问题 */
   issues: number;
+  /** 这一节里有几处引用的依据已过期（来源自那次改动后又被重新入库过） */
+  staleCitations: number;
 }
 
 function clip(text: string, max = 60): string {
@@ -32,7 +35,7 @@ function clip(text: string, max = 60): string {
 /**
  * 从编辑器状态派生文档大纲。
  *
- * 比普通目录多两列：每一节压着几处待审阅的 AI 改动、几处后台校对问题。
+ * 比普通目录多三列：每一节压着几处待审阅的 AI 改动、几处后台校对问题、几处依据已过期的引用。
  * 这是这个面板存在的理由——长文档里 diff 和校对标注散落在各处，滚动之前
  * 没人知道「AI 到底动了哪儿」；有了计数，大纲就成了一张改动地图。
  *
@@ -60,6 +63,7 @@ export function buildOutline(editor: Editor): OutlineSection[] {
         chars: 0,
         pendingIds: [],
         issues: 0,
+        staleCitations: 0,
       });
       continue;
     }
@@ -79,6 +83,7 @@ export function buildOutline(editor: Editor): OutlineSection[] {
         chars: block.text.trim().length,
         pendingIds: [],
         issues: 0,
+        staleCitations: 0,
       });
       continue;
     }
@@ -101,6 +106,13 @@ export function buildOutline(editor: Editor): OutlineSection[] {
   const lint = backgroundLintPluginKey.getState(editor.state) as DecorationSet | undefined;
   if (lint) {
     for (const sec of sections) sec.issues = lint.find(sec.from, sec.to).length;
+  }
+
+  // 第三类标记：依据已过期。和校对问题一样是"这一节需要你回头看看"，但成因完全不同——
+  // 不是文字写得不好，是它当初依据的那份资料已经换了版本。
+  const stale = citationStalePluginKey.getState(editor.state) as DecorationSet | undefined;
+  if (stale) {
+    for (const sec of sections) sec.staleCitations = stale.find(sec.from, sec.to).length;
   }
 
   return sections;

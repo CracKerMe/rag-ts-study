@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react';
+import { ArchiveIcon } from '@phosphor-icons/react';
 import { TOOL_LABELS } from '@/features/agent/model/tool-labels';
 import type { AgentMode } from '@/types/agent';
 import { md } from '@/lib/markdown';
@@ -154,6 +155,20 @@ const EditCard = memo(function EditCard({
         <div className="px-[11px] pb-[11px]">
           <div className="mb-[7px] text-[12.5px] leading-[1.6] text-ed-text">{edit.reason}</div>
           <DiffSnippet edit={edit} />
+          {edit.sources && edit.sources.length > 0 && (
+            /* 依据来自知识库时把出处摆在卡片上：审阅时最该问的问题是"凭什么这么改" */
+            <div className="mt-[7px] flex flex-wrap gap-1">
+              {edit.sources.map((src) => (
+                <span
+                  key={`${src.docId}-${src.chunkIndex}`}
+                  title={src.snippet}
+                  className="max-w-full cursor-help truncate rounded border border-ed-border bg-ed-panel-sunk px-[6px] py-px text-[10.5px] text-ed-text-faint"
+                >
+                  依据 · {src.filename || '未命名来源'}
+                </span>
+              ))}
+            </div>
+          )}
           {state === 'pending' && (
             <div className="mt-2 flex gap-1.5">
               <Button
@@ -201,6 +216,7 @@ export const TurnCard = memo(function TurnCard({
   onRegenerate,
   onFollowUp,
   followUpsDisabled,
+  onDistill,
 }: {
   turn: TurnData;
   now: number;
@@ -212,6 +228,8 @@ export const TurnCard = memo(function TurnCard({
   onRegenerate?: () => void;
   onFollowUp?: (prompt: string, mode: AgentMode) => void;
   followUpsDisabled?: boolean;
+  /** 把这轮的结论沉淀回知识库；缺省表示当前上下文不提供这个入口 */
+  onDistill?: (answer: string) => void | Promise<void>;
 }) {
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -288,6 +306,22 @@ export const TurnCard = memo(function TurnCard({
       )}
 
       {turn.answer && <div className="answer text-[13.5px] leading-[1.75] text-ed-text [&_p]:mb-2 [&_ul]:mb-2 [&_ul]:pl-5 [&_ol]:mb-2 [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-ed-panel-sunk [&_code]:px-1.5 [&_code]:py-px [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[#1e2230] [&_pre]:p-2.5 [&_pre]:text-[#e6e8f0]" dangerouslySetInnerHTML={{ __html: answerHtml }} />}
+
+      {/* 结论沉淀：Agent 检索了几份资料推出一个结论，用户觉得有用——在此之前只能手工复制粘贴
+          再传一遍。只对"够长的、已经跑完的"回答给这个入口，一句话的回答沉淀进库只是噪声。 */}
+      {onDistill && turn.answer && turn.answer.trim().length >= 60 && turn.statusKind === 'done' && (
+        <div className="flex items-center gap-2 text-[11px] text-ed-text-faint">
+          <ArchiveIcon className="h-3 w-3 flex-none" aria-hidden="true" />
+          <span className="flex-1">这个结论以后还用得上？</span>
+          <button
+            type="button"
+            className="rounded px-1.5 py-px font-semibold text-ed-primary transition-colors hover:bg-ed-primary-tint"
+            onClick={() => void onDistill(turn.answer)}
+          >
+            存进知识库
+          </button>
+        </div>
+      )}
 
       {turn.edits.length > 0 && (
         <div className="edit-list flex flex-col gap-[7px]">

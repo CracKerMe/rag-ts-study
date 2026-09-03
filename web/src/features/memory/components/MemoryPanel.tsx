@@ -13,7 +13,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 function formatDate(ts: number): string {
-  return new Date(ts).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
+  return new Date(ts).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 /**
@@ -21,13 +21,13 @@ function formatDate(ts: number): string {
  * 用户应该能看到 Agent 到底"记住"了什么、并能删掉记错或过期的条目，
  * 而不是一个只增不减、用户看不见的黑盒。
  */
-export function MemoryPanel() {
+export function MemoryPanel({ projectId }: { projectId?: string }) {
   const [rows, setRows] = useState<MemoryRow[] | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   useEffect(() => {
-    void fetchMemories().then(setRows);
-  }, []);
+    void fetchMemories(projectId).then(setRows);
+  }, [projectId]);
 
   async function remove(id: number): Promise<void> {
     const ok = await confirmDialog({ title: '删除这条记忆？', body: '删除后 Agent 不会再自动想起这条偏好。', okLabel: '删除', danger: true });
@@ -46,6 +46,8 @@ export function MemoryPanel() {
     <div className="ed-scroll flex flex-1 flex-col gap-2 overflow-y-auto p-3.5">
       <p className="text-[11.5px] leading-[1.6] text-ed-text-faint">
         Agent 主动记住的偏好，以及你 Reject 修改时留下的理由，每轮对话都会自动提醒给它，无需重复说明。
+        这里列出的就是<b className="font-semibold text-ed-text-secondary">当前项目实际会用到的那些</b>：
+        本项目学到的，加上标着「全局」的早期条目。
       </p>
       {rows === null ? (
         <div className="flex flex-col items-center gap-2.5 rounded-lg border border-dashed border-ed-border bg-ed-panel-soft px-6 py-10 text-center text-[12.5px] leading-[1.7] text-ed-text-faint">
@@ -72,7 +74,15 @@ export function MemoryPanel() {
             <div className="min-w-0 flex-1">
               <div className="mb-1 flex items-center gap-1.5 text-[10.5px] text-ed-text-faint">
                 <span className="rounded-full bg-ed-primary-soft px-1.5 py-px font-bold text-ed-primary">{KIND_LABEL[r.kind] ?? r.kind}</span>
-                <span>{formatDate(r.createdAt)}</span>
+                <span title={new Date(r.createdAt).toLocaleString('zh-CN')}>{formatDate(r.createdAt)}</span>
+                {!r.projectId && (
+                  <span
+                    className="rounded-full bg-ed-panel-sunk px-1.5 py-px font-bold text-ed-text-faint"
+                    title="项目隔离上线之前记下的，无从判断该归给谁，所以对所有项目都生效"
+                  >
+                    全局
+                  </span>
+                )}
               </div>
               <div className="break-words text-[12.5px] leading-[1.55] text-ed-text">{r.content}</div>
             </div>

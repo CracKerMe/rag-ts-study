@@ -7,6 +7,9 @@ import { fetchPresets } from "@/features/agent-presets/api/presets";
 import { PresetSettingsDialog } from "@/features/agent-presets/components/PresetSettingsDialog";
 import { loadPresetId, savePresetId } from "@/features/agent-presets/lib/preset-storage";
 import { SandboxPanel } from "@/features/agent-sandbox/components/SandboxPanel";
+import { JobsPanel } from "@/features/agent-jobs/components/JobsPanel";
+import { distillAnswer } from "@/features/sources/api/sources";
+import { summarizeProvenance } from "@/features/editor/extensions/citation";
 import { AgentRail } from "@/features/agent/components/AgentRail";
 import { deleteSession } from "@/features/agent/api/sessions";
 import { fetchCustomActions } from "@/features/custom-actions/api/custom-actions";
@@ -40,6 +43,7 @@ import { ExportDialog } from "@/features/editor/components/ExportDialog";
 import { PageSetupDialog } from "@/features/editor/components/PageSetupDialog";
 import { useInlineCompletion } from "@/features/editor/hooks/useInlineCompletion";
 import { useBackgroundLint } from "@/features/editor/hooks/useBackgroundLint";
+import { useCitationCheck } from "@/features/editor/hooks/useCitationCheck";
 import { useProject } from "@/features/projects/hooks/useProject";
 import type { SourcesPanelHandle } from "@/features/sources/components/SourcesPanel";
 import { TopBar } from "@/components/layout/TopBar";
@@ -91,6 +95,7 @@ export function EditorPage() {
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [presetSettingsOpen, setPresetSettingsOpen] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
+  const [jobsOpen, setJobsOpen] = useState(false);
   const [customActions, setCustomActions] = useState<CustomQuickAction[]>([]);
   const [customActionsOpen, setCustomActionsOpen] = useState(false);
   // 记住用户的选择；没选过时按屏宽给默认值——窄屏上正文、大纲、Agent 侧栏挤在一起谁都读不了，
@@ -175,6 +180,7 @@ export function EditorPage() {
             if (activeProjectRef.current !== projectId) return;
             setDocMeta((current) => ({ ...current, chunks }));
             await sourcesPanelRef.current?.refresh();
+            citations.recheck();
           })
           .catch((err) => toast(`正文已保存，但知识库索引更新失败：${err instanceof Error ? err.message : String(err)}`, 'err'));
       }, 5000);
@@ -250,7 +256,14 @@ export function EditorPage() {
       !confirmOpen() &&
       !addSourceOpen &&
       listSuggestions(editor).length === 0,
+    // 一致性巡检要检索知识库，范围必须跟着「来源」面板的勾选走——
+    // 用户关掉的来源不该被巡检偷偷放回来当作判断依据
+    () => sourcesPanelRef.current?.getEnabledSources(),
   );
+
+  // 引用角标的过期检查。与校对不同，它不共用那套闸门：只查一次 SQLite 版本号、不碰 LLM，
+  // 且"你依据的资料已经变了"在 Agent 正跑着的时候同样该说。
+  const citations = useCitationCheck(editor, projectId);
 
   const session = useAgentSession();
   const proposals = useProposalBridge(editor, editorRef, session, (id) =>
@@ -298,6 +311,7 @@ export function EditorPage() {
     onLoaded: (state) => {
       proposals.reset();
       setDocMeta({ name: state.name, loaded: true, format: state.format, chunks: state.chunks });
+      citations.recheck();
       stats.refresh();
       chips.sync();
       // 导入是 setContent(emitUpdate=false)，不会触发 onUpdate；这里主动存一次，
@@ -314,6 +328,7 @@ export function EditorPage() {
       if (cancelled || !doc?.html) return;
       editor.commands.setContent(doc.html, false);
       setDocMeta({ name: doc.source ?? "未命名文档", loaded: true, format: doc.format ?? "", chunks: doc.chunks });
+      citations.recheck();
       stats.refresh();
       chips.sync();
       // 刚从服务端读回来的就是已保存状态，登记成基线：不登记的话第一次编辑会以为整篇都变了
@@ -489,6 +504,8 @@ export function EditorPage() {
             onSpeedChange: completion.setSpeed,
             lintEnabled: lint.enabled,
             onToggleLint: () => lint.setEnabled(!lint.enabled),
+            consistencyEnabled: lint.consistencyEnabled,
+            onToggleConsistency: () => lint.setConsistencyEnabled(!lint.consistencyEnabled),
           }}
           onSetLink={() => {
             if (editor) void docIo.setLink(editor);
@@ -533,7 +550,20 @@ export function EditorPage() {
               const removed = session.regenerateFrom(turnId);
               if (removed) agent.run(removed.text, mode);
             }}
-            onSourcesChange={chips.sync}
+            onDistill={async (answer: string) => {
+              const result = await distillAnswer(projectId, answer);
+              if (!result.ok) {
+                toast(`沉淀失败：${result.error}`, 'err');
+                return;
+              }
+              toast('已存进知识库，下次提问就能检索到', 'ok');
+              await sourcesPanelRef.current?.refresh();
+              chips.sync();
+            }}
+            onSourcesChange={() => {
+              chips.sync();
+              citations.recheck();
+            }}
             onPreviewSource={setPreviewSource}
             inputRef={agentInputRef}
             presets={presets}
@@ -541,6 +571,7 @@ export function EditorPage() {
             onPresetChange={selectPreset}
             onOpenPresetSettings={() => setPresetSettingsOpen(true)}
             onOpenSandbox={() => setSandboxOpen(true)}
+            onOpenJobs={() => setJobsOpen(true)}
           />
         </div>
       </div>
@@ -550,6 +581,7 @@ export function EditorPage() {
         docTitle={runningContext.title}
         onClose={() => setExportOpen(false)}
         onExport={(format, name) => docIo.exportAs(format, name)}
+        provenance={exportOpen && editor ? summarizeProvenance(editor.state.doc) : null}
       />
       <PageSetupDialog
         open={pageSetup.open}
@@ -567,6 +599,7 @@ export function EditorPage() {
         onChanged={reloadPresets}
       />
       <SandboxPanel open={sandboxOpen} onClose={() => setSandboxOpen(false)} editor={editor} projectId={projectId} presets={presets} />
+      <JobsPanel open={jobsOpen} onClose={() => setJobsOpen(false)} projectId={projectId} editor={editor} />
       <CustomActionsDialog
         open={customActionsOpen}
         projectId={projectId}
@@ -598,6 +631,7 @@ export function EditorPage() {
             const html = doc.html || "<p></p>";
             editor.commands.setContent(html, false);
             setDocMeta({ name: doc.source ?? "未命名文档", loaded: true, format: doc.format ?? "", chunks: doc.chunks });
+            citations.recheck();
             stats.refresh();
             chips.sync();
             // 回退是服务端直接改的正文，本地已经和它一致，别再回存一遍
@@ -609,6 +643,7 @@ export function EditorPage() {
                   if (activeProjectRef.current !== projectId) return;
                   setDocMeta((current) => ({ ...current, chunks }));
                   await sourcesPanelRef.current?.refresh();
+                  citations.recheck();
                 })
                 .catch((err) => toast(`版本已恢复，但知识库索引更新失败：${err instanceof Error ? err.message : String(err)}`, "err"));
             }

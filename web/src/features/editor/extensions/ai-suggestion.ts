@@ -2,6 +2,7 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { DOMParser, Fragment, type Node as PMNode, type Schema } from '@tiptap/pm/model';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { addCitationMark, type CitationSource } from '@/features/editor/extensions/citation';
 
 export type SuggestionKind = 'replace' | 'insert' | 'delete';
 
@@ -24,6 +25,8 @@ export interface Suggestion {
   variantsHtml?: string[];
   /** variantsHtml 中当前展示的下标 */
   variantIndex?: number;
+  /** 这处改动依据的知识库来源；Accept 时给新文范围打上引用角标 */
+  sources?: CitationSource[];
 }
 
 export interface AiSuggestionStorage {
@@ -59,6 +62,18 @@ function getItems(state: EditorState): Suggestion[] {
   return aiSuggestionPluginKey.getState(state)?.items ?? [];
 }
 
+/**
+ * 采纳时把"这段是依据哪些资料写的"钉进正文。
+ *
+ * 只标新文范围：原文马上要被删掉，delete 类提案压根没有新文。
+ * 必须在删除原文之前调用——addMark 不改变文档坐标，而删除会，先标后删两边位置都还是对的。
+ */
+function markAcceptedSources(tr: Transaction, schema: Schema, item: Suggestion): void {
+  if (!item.sources || item.sources.length === 0) return;
+  if (item.newTo <= item.newFrom || item.newTo > tr.doc.content.size) return;
+  addCitationMark(tr, schema, item.newFrom, item.newTo, item.sources);
+}
+
 export interface ProposeEditParams {
   kind: SuggestionKind;
   /** 原文范围（replace / delete 必填；insert 时 from === to，表示插入点） */
@@ -73,6 +88,8 @@ export interface ProposeEditParams {
   id?: string;
   /** 该处改动的其他候选写法（HTML），不含当前这个 */
   extraVariantsHtml?: string[];
+  /** 这处改动依据的知识库来源，Accept 时落成正文里的引用角标 */
+  sources?: CitationSource[];
 }
 
 /**
@@ -162,6 +179,7 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
             replacement,
             reason: params.reason,
             origin: params.origin,
+            sources: params.sources && params.sources.length > 0 ? params.sources : undefined,
             variantsHtml:
               params.extraVariantsHtml && params.extraVariantsHtml.length > 0
                 ? [params.html ?? '', ...params.extraVariantsHtml]
@@ -178,6 +196,7 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
           const item = getItems(state).find((s) => s.id === id);
           if (!item) return false;
           // 采纳 = 保留新文、删掉原文
+          markAcceptedSources(tr, state.schema, item);
           if (item.oldTo > item.oldFrom && item.oldTo <= state.doc.content.size) {
             tr.delete(item.oldFrom, item.oldTo);
           }
@@ -241,6 +260,8 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
         ({ tr, state, dispatch }) => {
           const items = getItems(state);
           if (items.length === 0) return true;
+          // 打标要在所有删除之前做完：删一处会让其余提案记录的坐标失效
+          for (const s of items) markAcceptedSources(tr, state.schema, s);
           // 从后往前删，避免前面的删除让后面的位置失效
           for (const s of [...items].sort((a, b) => b.oldFrom - a.oldFrom)) {
             if (s.oldTo > s.oldFrom && s.oldTo <= state.doc.content.size) tr.delete(s.oldFrom, s.oldTo);
@@ -268,6 +289,7 @@ export const AiSuggestion = Extension.create<Record<string, never>, AiSuggestion
           const idSet = new Set(ids);
           const items = getItems(state).filter((s) => idSet.has(s.id));
           if (items.length === 0) return false;
+          for (const s of items) markAcceptedSources(tr, state.schema, s);
           for (const s of [...items].sort((a, b) => b.oldFrom - a.oldFrom)) {
             if (s.oldTo > s.oldFrom && s.oldTo <= state.doc.content.size) tr.delete(s.oldFrom, s.oldTo);
           }

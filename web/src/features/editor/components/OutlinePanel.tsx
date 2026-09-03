@@ -1,6 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { useMemo } from 'react';
-import { ListBulletsIcon, SparkleIcon, WarningIcon } from '@phosphor-icons/react';
+import { ClockCounterClockwiseIcon, ListBulletsIcon, SparkleIcon, WarningIcon } from '@phosphor-icons/react';
 
 import { buildOutline, type OutlineSection } from '@/features/editor/lib/outline';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -38,6 +38,7 @@ export function OutlinePanel({
 
   const totalPending = sections.reduce((n, s) => n + s.pendingIds.length, 0);
   const totalIssues = sections.reduce((n, s) => n + s.issues, 0);
+  const totalStale = sections.reduce((n, s) => n + s.staleCitations, 0);
 
   return (
     <aside className="ed-outline hidden w-[212px] flex-none flex-col overflow-hidden border-r border-ed-border bg-ed-panel-soft md:flex">
@@ -53,6 +54,14 @@ export function OutlinePanel({
         {totalIssues > 0 && (
           <span className="rounded-full bg-ed-warn-bg px-1.5 py-px text-[10.5px] font-bold text-ed-warn" title={`全文 ${totalIssues} 处校对问题`}>
             {totalIssues}
+          </span>
+        )}
+        {totalStale > 0 && (
+          <span
+            className="rounded-full bg-ed-danger-bg px-1.5 py-px text-[10.5px] font-bold text-ed-danger"
+            title={`全文 ${totalStale} 处引用的依据已过期`}
+          >
+            {totalStale}
           </span>
         )}
       </div>
@@ -119,6 +128,15 @@ export function OutlinePanel({
                     >
                       <WarningIcon className="h-2.5 w-2.5" weight="fill" aria-hidden="true" />
                       {s.issues}
+                    </span>
+                  )}
+                  {s.staleCitations > 0 && (
+                    <span
+                      className="flex flex-none items-center gap-0.5 rounded-full bg-ed-danger-bg px-1.5 py-px text-[10px] font-bold text-ed-danger"
+                      title={`${s.staleCitations} 处引用的依据已过期——这一节当初参考的资料已被重新入库`}
+                    >
+                      <ClockCounterClockwiseIcon className="h-2.5 w-2.5" weight="bold" aria-hidden="true" />
+                      {s.staleCitations}
                     </span>
                   )}
                   <button

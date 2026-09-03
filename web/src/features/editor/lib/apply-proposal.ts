@@ -32,6 +32,13 @@ export function applyProposal(editor: Editor, edit: EditProposal): string | null
       edit.kind === 'replace' && edit.variants && edit.variants.length > 0
         ? edit.variants.map(render)
         : undefined,
+    // ref 只在产出提案的那一轮内有意义，正文角标要长期存着，所以不带进 citation mark
+    sources: edit.sources?.map((s) => ({
+      docId: s.docId,
+      filename: s.filename,
+      chunkIndex: s.chunkIndex,
+      snippet: s.snippet,
+    })),
   });
   return ok ? id : null;
 }

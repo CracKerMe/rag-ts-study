@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircleIcon, CircleNotchIcon, TrayIcon, TrendUpIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react';
 import { StaggerItem, StaggerList } from '@/components/motion/StaggerList';
 import type { ProposalHistoryItem, ProposalStatsResponse } from '@/types/agent';
-import { fetchProposalHistory, fetchProposalStats } from '@/features/agent-stats/api/stats';
+import { fetchProposalHistory, fetchProposalStats, fetchTokenUsage, type TokenUsageResponse } from '@/features/agent-stats/api/stats';
 import { DiffSnippet } from '@/features/agent/components/DiffSnippet';
 import { Button } from '@/components/ui/button';
 
@@ -10,6 +10,13 @@ const STATUS_LABEL: Record<ProposalHistoryItem['status'], string> = { pending: '
 
 function pct(n: number): string {
   return `${Math.round(n * 100)}%`;
+}
+
+/** 大数字读起来费劲：1234567 -> 1.2M。统计面板要的是量级感，不是精确到个位 */
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
 }
 
 function formatDate(ts: number): string {
@@ -38,6 +45,7 @@ function Bar({ label, ratio, count }: { label: string; ratio: number; count: num
 /** Accept/Reject 采纳率统计 + 编辑历史；均只统计正式会话（沙盒预览排除在外，见后端 getProposalStats*） */
 export function StatsPanel({ projectId }: { projectId: string }) {
   const [stats, setStats] = useState<ProposalStatsResponse | null>(null);
+  const [usage, setUsage] = useState<TokenUsageResponse | null>(null);
   const [history, setHistory] = useState<ProposalHistoryItem[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [statsError, setStatsError] = useState<string | null>(null);
@@ -54,6 +62,12 @@ export function StatsPanel({ projectId }: { projectId: string }) {
   useEffect(() => {
     void loadStats();
   }, [loadStats]);
+
+  // 额度统计单独取：它可能整个是空的（上游网关不返回 usage），不该让它的缺失
+  // 连累采纳率那半边也显示不出来
+  useEffect(() => {
+    void fetchTokenUsage(projectId).then(setUsage).catch(() => setUsage(null));
+  }, [projectId]);
 
   useEffect(() => {
     if (showHistory && history === null) {
@@ -124,6 +138,45 @@ export function StatsPanel({ projectId }: { projectId: string }) {
           </StaggerItem>
         ))}
       </StaggerList>
+
+      {usage && (
+        <div className="flex flex-col gap-1.5">
+          <div className="text-[11.5px] font-bold text-ed-text-secondary">额度消耗</div>
+          {usage.overall.calls === 0 ? (
+            <p className="rounded-lg border border-dashed border-ed-border bg-ed-panel-soft p-2.5 text-[11.5px] leading-relaxed text-ed-text-faint">
+              暂无数据。额度要靠上游返回 <code className="text-[11px]">usage</code> 才统计得到
+              （需要网关支持 <code className="text-[11px]">stream_options.include_usage</code>）——
+              这里宁可空着，也不显示一个偏低的假数字。
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-ed-border bg-ed-panel-soft p-2.5">
+              <div className="flex items-baseline gap-2 text-[11.5px] text-ed-text-secondary">
+                <span className="text-[17px] font-bold tabular-nums text-ed-text">
+                  {formatTokens(usage.overall.totalTokens)}
+                </span>
+                <span>tokens · {usage.overall.calls} 次调用</span>
+              </div>
+              <div className="text-[11px] tabular-nums text-ed-text-faint">
+                输入 {formatTokens(usage.overall.promptTokens)} · 输出 {formatTokens(usage.overall.completionTokens)}
+              </div>
+              {usage.byModel.length > 1 && (
+                <div className="mt-1 flex flex-col gap-1 border-t border-ed-border pt-1.5">
+                  {usage.byModel.map((m) => (
+                    <div key={m.model} className="flex items-center gap-2 text-[11px]">
+                      <span className="min-w-0 flex-1 truncate text-ed-text-secondary" title={m.model}>
+                        {m.model}
+                      </span>
+                      <span className="flex-none tabular-nums text-ed-text-faint">
+                        {formatTokens(m.totalTokens)} · {m.calls} 次
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {byPreset.length > 0 && (
         <div className="flex flex-col gap-1.5">

@@ -106,6 +106,9 @@ export function initDb(): Database.Database {
   `);
   addColumnIfMissing('proposals', 'preset_id', 'TEXT');
   addColumnIfMissing('sessions', 'is_sandbox', 'INTEGER NOT NULL DEFAULT 0');
+  // 记忆此前是全库共享的：一个项目里学到的偏好会串到所有项目上。
+  // 老数据留 NULL 表示「全局」，行为不变；新写入一律带上项目。
+  addColumnIfMissing('memories', 'project_id', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS custom_quick_actions (
       id TEXT PRIMARY KEY,
@@ -149,6 +152,32 @@ export function initDb(): Database.Database {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_glossary_terms_project ON glossary_terms(project_id);
+    CREATE TABLE IF NOT EXISTS agent_jobs (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      instruction TEXT NOT NULL,
+      status TEXT NOT NULL,
+      blocks_json TEXT NOT NULL,
+      preset_id TEXT,
+      error TEXT,
+      steps INTEGER NOT NULL DEFAULT 0,
+      edits INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      started_at INTEGER,
+      finished_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_jobs_project ON agent_jobs(project_id, created_at);
+    CREATE TABLE IF NOT EXISTS token_usage (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      model TEXT NOT NULL,
+      prompt_tokens INTEGER NOT NULL,
+      completion_tokens INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_token_usage_project ON token_usage(project_id, created_at);
   `);
   return db;
 }
@@ -225,6 +254,10 @@ export function deleteProject(id: string): void {
     database.prepare('DELETE FROM document_snapshots WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM project_style_guide WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM glossary_terms WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM agent_jobs WHERE project_id = ?').run(projectId);
+    database.prepare('DELETE FROM token_usage WHERE project_id = ?').run(projectId);
+    // 只删属于这个项目的；project_id 为 NULL 的全局记忆留着
+    database.prepare('DELETE FROM memories WHERE project_id = ?').run(projectId);
     database.prepare('DELETE FROM projects WHERE id = ?').run(projectId);
   });
   tx(id);
@@ -313,6 +346,17 @@ export function appendMessage(sessionId: string, role: 'user' | 'assistant', con
   touchSession(sessionId);
 }
 
+/**
+ * 引用是否已过期：来源文档被删掉，或自引用成立以来又重新入库过（version 变了）。
+ *
+ * 会话里的来源快照与正文里的引用角标共用这一条判定——两处是同一个问题的两种粒度，
+ * 各写一遍迟早会在"删掉的文档算不算过期"这种边角上分叉。
+ */
+export function isSourceStale(sourceProjectId: string, docId: string, version: number): boolean {
+  const current = getDocument(sourceProjectId, docId);
+  return !current || current.version !== version;
+}
+
 export function listMessages(sessionId: string, limit = 200): MessageRow[] {
   const rows = d()
     .prepare(
@@ -325,11 +369,193 @@ export function listMessages(sessionId: string, limit = 200): MessageRow[] {
       ...r,
       sources: sources.map((source) => {
         if (!source.sourceProjectId || source.sourceVersion === undefined) return source;
-        const current = getDocument(source.sourceProjectId, source.docId);
-        return { ...source, stale: !current || current.version !== source.sourceVersion };
+        return { ...source, stale: isSourceStale(source.sourceProjectId, source.docId, source.sourceVersion) };
       }),
     };
   });
+}
+
+// ---------- token_usage（额度可见：轨迹里已经有耗时，缺的是花了多少） ----------
+
+export type TokenUsageKind = 'agent' | 'job';
+
+/**
+ * 记一次 LLM 往返的 token 消耗。
+ *
+ * 只记 Agent 与后台作业这两条主链路：续写/校对/巡检那些高频短任务已经分流到快模型，
+ * 逐条记账的写入量反而会盖过它们本身的成本，得不偿失。
+ * 上游网关不返回 usage 时（需要 stream_options.include_usage 支持）这里根本不会被调用，
+ * 统计面板会显示成"暂无数据"而不是一个偏低的假数字。
+ */
+export function recordTokenUsage(
+  projectId: string,
+  kind: TokenUsageKind,
+  model: string,
+  promptTokens: number,
+  completionTokens: number,
+): void {
+  if (promptTokens <= 0 && completionTokens <= 0) return;
+  d()
+    .prepare(
+      'INSERT INTO token_usage (project_id, kind, model, prompt_tokens, completion_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .run(projectId, kind, model, promptTokens, completionTokens, Date.now());
+}
+
+export interface TokenUsageStats {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface TokenUsageByModel extends TokenUsageStats {
+  model: string;
+}
+
+export interface TokenUsageByDay extends TokenUsageStats {
+  day: string;
+}
+
+const USAGE_AGG =
+  'COUNT(*) as calls, SUM(prompt_tokens) as promptTokens, SUM(completion_tokens) as completionTokens, ' +
+  'SUM(prompt_tokens + completion_tokens) as totalTokens';
+
+function emptyUsage(): TokenUsageStats {
+  return { calls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+}
+
+export function getTokenUsage(projectId: string, sinceMs = 0): TokenUsageStats {
+  const row = d()
+    .prepare(`SELECT ${USAGE_AGG} FROM token_usage WHERE project_id = ? AND created_at >= ?`)
+    .get(projectId, sinceMs) as TokenUsageStats | undefined;
+  // COUNT 恒有行，但没有记录时 SUM 全是 null——直接返回会让前端拿到 null 去做算术
+  return row && row.calls > 0 ? row : emptyUsage();
+}
+
+export function getTokenUsageByModel(projectId: string, sinceMs = 0): TokenUsageByModel[] {
+  return d()
+    .prepare(
+      `SELECT model, ${USAGE_AGG} FROM token_usage WHERE project_id = ? AND created_at >= ? GROUP BY model ORDER BY totalTokens DESC`,
+    )
+    .all(projectId, sinceMs) as TokenUsageByModel[];
+}
+
+export function getTokenUsageByDay(projectId: string, sinceMs = 0): TokenUsageByDay[] {
+  return d()
+    .prepare(
+      `SELECT date(created_at / 1000, 'unixepoch') as day, ${USAGE_AGG}
+       FROM token_usage WHERE project_id = ? AND created_at >= ? GROUP BY day ORDER BY day ASC`,
+    )
+    .all(projectId, sinceMs) as TokenUsageByDay[];
+}
+
+// ---------- agent_jobs（后台作业：Agent 不再绑在一个 HTTP 连接上） ----------
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
+
+export interface AgentJobRow {
+  id: string;
+  projectId: string;
+  sessionId: string;
+  instruction: string;
+  status: JobStatus;
+  /** 建任务时的正文块快照：跑完之后正文可能已经被改过，提案要靠它回落 */
+  blocks: Array<{ id: number; type: string; level?: number; text: string }>;
+  presetId: string | null;
+  error: string | null;
+  steps: number;
+  edits: number;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+const JOB_COLUMNS =
+  'id, project_id as projectId, session_id as sessionId, instruction, status, blocks_json as blocksJson, ' +
+  'preset_id as presetId, error, steps, edits, created_at as createdAt, started_at as startedAt, finished_at as finishedAt';
+
+type JobRaw = Omit<AgentJobRow, 'blocks'> & { blocksJson: string };
+
+function toJob(raw: JobRaw): AgentJobRow {
+  const { blocksJson, ...rest } = raw;
+  return { ...rest, blocks: JSON.parse(blocksJson) as AgentJobRow['blocks'] };
+}
+
+export function createJob(
+  id: string,
+  projectId: string,
+  sessionId: string,
+  instruction: string,
+  blocks: AgentJobRow['blocks'],
+  presetId?: string,
+): AgentJobRow {
+  const now = Date.now();
+  d()
+    .prepare(
+      'INSERT INTO agent_jobs (id, project_id, session_id, instruction, status, blocks_json, preset_id, created_at) ' +
+        "VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)",
+    )
+    .run(id, projectId, sessionId, instruction, JSON.stringify(blocks), presetId ?? null, now);
+  return {
+    id,
+    projectId,
+    sessionId,
+    instruction,
+    status: 'queued',
+    blocks,
+    presetId: presetId ?? null,
+    error: null,
+    steps: 0,
+    edits: 0,
+    createdAt: now,
+    startedAt: null,
+    finishedAt: null,
+  };
+}
+
+export function getJob(id: string): AgentJobRow | null {
+  const row = d().prepare(`SELECT ${JOB_COLUMNS} FROM agent_jobs WHERE id = ?`).get(id) as JobRaw | undefined;
+  return row ? toJob(row) : null;
+}
+
+export function listJobs(projectId: string, limit = 50): AgentJobRow[] {
+  const rows = d()
+    .prepare(`SELECT ${JOB_COLUMNS} FROM agent_jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT ?`)
+    .all(projectId, limit) as JobRaw[];
+  return rows.map(toJob);
+}
+
+export function markJobRunning(id: string): void {
+  d().prepare("UPDATE agent_jobs SET status = 'running', started_at = ? WHERE id = ?").run(Date.now(), id);
+}
+
+export function finishJob(id: string, status: Exclude<JobStatus, 'queued' | 'running'>, patch: { steps?: number; edits?: number; error?: string } = {}): void {
+  d()
+    .prepare('UPDATE agent_jobs SET status = ?, error = ?, steps = ?, edits = ?, finished_at = ? WHERE id = ?')
+    .run(status, patch.error ?? null, patch.steps ?? 0, patch.edits ?? 0, Date.now(), id);
+}
+
+/** 取消一个还没开跑的任务；已经在跑的由运行器自己处理（这里只负责队列里的） */
+export function cancelQueuedJob(id: string): boolean {
+  const info = d()
+    .prepare("UPDATE agent_jobs SET status = 'cancelled', finished_at = ? WHERE id = ? AND status = 'queued'")
+    .run(Date.now(), id);
+  return info.changes > 0;
+}
+
+/**
+ * 进程启动时把上次残留的 running / queued 任务标成 interrupted。
+ *
+ * 不做「自动续跑」：任务中断在一次 LLM 往返中间，上游那次调用的结果已经丢了，
+ * 硬接着跑只会得到一个上下文残缺的续篇。标明中断、让用户决定要不要重开一遍，
+ * 比假装无事发生更诚实——这与「提案定位不到就标失败，绝不猜位置」是同一条原则。
+ */
+export function markInterruptedJobs(): number {
+  const info = d()
+    .prepare("UPDATE agent_jobs SET status = 'interrupted', finished_at = ? WHERE status IN ('running', 'queued')")
+    .run(Date.now());
+  return info.changes;
 }
 
 // ---------- proposals (审阅决策，用于 reject 理由回灌) ----------
@@ -377,6 +603,41 @@ export function listProposals(projectId: string, limit = 50): ProposalHistoryRow
        ORDER BY p.created_at DESC LIMIT ?`,
     )
     .all(projectId, limit) as Array<Omit<ProposalHistoryRow, 'edit'> & { editJson: string }>;
+  return rows.map((r) => ({ ...r, edit: JSON.parse(r.editJson) as EditProposal }));
+}
+
+/** 评测用的一条已决策提案：提案本体 + 当初那轮的用户指令 + 人的决定 */
+export interface DecidedProposalRow {
+  id: string;
+  turnId: string | null;
+  edit: EditProposal;
+  status: 'accepted' | 'rejected';
+  rejectReason: string | null;
+  presetId: string | null;
+  createdAt: number;
+  /** 产出这条提案的那一轮用户说了什么；缺失（历史数据）时为空串 */
+  userMessage: string;
+}
+
+/**
+ * 导出「人已经表过态」的提案，作为编辑质量评测集的原料。
+ *
+ * 只取 accepted / rejected：pending 的没有人的判断，进了数据集只是噪声。
+ * 同样只取正式会话——沙盒里的提案本来就是拿来试的，不代表用户的真实取舍。
+ */
+export function listDecidedProposals(projectId: string, limit = 500): DecidedProposalRow[] {
+  const rows = d()
+    .prepare(
+      `SELECT p.id, p.turn_id as turnId, p.edit_json as editJson, p.status, p.reject_reason as rejectReason,
+              p.preset_id as presetId, p.created_at as createdAt,
+              COALESCE((SELECT m.content FROM messages m
+                        WHERE m.session_id = p.session_id AND m.turn_id = p.turn_id AND m.role = 'user'
+                        ORDER BY m.id ASC LIMIT 1), '') as userMessage
+       FROM proposals p JOIN sessions s ON p.session_id = s.id
+       WHERE s.project_id = ? AND s.is_sandbox = 0 AND p.status IN ('accepted', 'rejected')
+       ORDER BY p.created_at DESC LIMIT ?`,
+    )
+    .all(projectId, limit) as Array<Omit<DecidedProposalRow, 'edit'> & { editJson: string }>;
   return rows.map((r) => ({ ...r, edit: JSON.parse(r.editJson) as EditProposal }));
 }
 
@@ -775,21 +1036,44 @@ export interface MemoryRow {
   kind: string;
   content: string;
   createdAt: number;
+  /** 记忆所属项目；null 表示全局（引入项目隔离之前写下的老数据） */
+  projectId?: string | null;
 }
 
-export function addMemory(kind: string, content: string): void {
+export function addMemory(kind: string, content: string, projectId?: string): void {
   const trimmed = content.trim();
   if (!trimmed) return;
-  d().prepare('INSERT INTO memories (kind, content, created_at) VALUES (?, ?, ?)').run(kind, trimmed.slice(0, 500), Date.now());
+  d()
+    .prepare('INSERT INTO memories (kind, content, project_id, created_at) VALUES (?, ?, ?, ?)')
+    .run(kind, trimmed.slice(0, 500), projectId ?? null, Date.now());
 }
 
-/** 按时间倒序取最近的记忆条目，直接注入系统提示词（无向量检索——条目量小，全量近因即可覆盖大多数场景） */
-export function recentMemories(limit = config.sqlite.maxMemories): MemoryRow[] {
-  return d().prepare('SELECT id, kind, content, created_at as createdAt FROM memories ORDER BY id DESC LIMIT ?').all(limit) as MemoryRow[];
+const MEMORY_COLUMNS = 'id, kind, content, project_id as projectId, created_at as createdAt';
+
+/**
+ * 按时间倒序取最近的记忆条目，直接注入系统提示词
+ * （无向量检索——条目量小，全量近因即可覆盖大多数场景）。
+ *
+ * 按项目收窄：一个项目里学到的"这份文档要口语"，串到另一个项目上就是纯粹的干扰。
+ * project_id 为 NULL 的老数据仍然全局可见——它们是项目隔离上线之前写下的，
+ * 无从判断该归给谁，静默丢弃等于凭空抹掉用户教过的东西。
+ */
+export function recentMemories(projectId?: string, limit = config.sqlite.maxMemories): MemoryRow[] {
+  if (!projectId) {
+    return d().prepare(`SELECT ${MEMORY_COLUMNS} FROM memories ORDER BY id DESC LIMIT ?`).all(limit) as MemoryRow[];
+  }
+  return d()
+    .prepare(`SELECT ${MEMORY_COLUMNS} FROM memories WHERE project_id IS NULL OR project_id = ? ORDER BY id DESC LIMIT ?`)
+    .all(projectId, limit) as MemoryRow[];
 }
 
-export function listAllMemories(): MemoryRow[] {
-  return d().prepare('SELECT id, kind, content, created_at as createdAt FROM memories ORDER BY id DESC').all() as MemoryRow[];
+export function listAllMemories(projectId?: string): MemoryRow[] {
+  if (!projectId) {
+    return d().prepare(`SELECT ${MEMORY_COLUMNS} FROM memories ORDER BY id DESC`).all() as MemoryRow[];
+  }
+  return d()
+    .prepare(`SELECT ${MEMORY_COLUMNS} FROM memories WHERE project_id IS NULL OR project_id = ? ORDER BY id DESC`)
+    .all(projectId) as MemoryRow[];
 }
 
 export function deleteMemory(id: number): void {

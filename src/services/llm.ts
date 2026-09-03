@@ -230,6 +230,12 @@ export interface CompletionOptions {
   maxTokens?: number;
   temperature?: number;
   signal?: AbortSignal;
+  /**
+   * 覆盖模型。默认走 LLM_FAST_MODEL（未配置时即主模型）——complete 的调用方
+   * 全是高频短任务（续写 / 校对 / 巡检 / 查询改写），拿主模型跑纯属浪费额度，
+   * 而且慢下来会直接伤交互。需要更强判断力的调用点显式传 model 覆盖。
+   */
+  model?: string;
 }
 
 /**
@@ -240,9 +246,8 @@ export interface CompletionOptions {
  */
 export async function complete(messages: ChatMessage[], opts: CompletionOptions = {}): Promise<string> {
   const { url, headers } = endpoint();
-  const { model } = config.llm;
   const body = {
-    model,
+    model: opts.model ?? config.llm.fastModel,
     messages,
     stream: false,
     temperature: opts.temperature ?? 0.4,

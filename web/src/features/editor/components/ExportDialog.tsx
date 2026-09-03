@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import type { ProvenanceSummary } from '@/features/editor/extensions/citation';
 
 /**
  * 各格式的差别只有「保真到什么程度」这一条，所以选项里写清楚各自保得住什么：
@@ -76,12 +77,15 @@ export function ExportDialog({
   docTitle,
   onClose,
   onExport,
+  provenance,
 }: {
   open: boolean;
   /** 当前文档名：文件名默认跟着它走 */
   docTitle: string;
   onClose: () => void;
   onExport: (format: ExportFormat, name: string) => Promise<void>;
+  /** 这份文档的引用溯源概览；缺省表示当前上下文算不出来（例如编辑器还没就绪） */
+  provenance?: ProvenanceSummary | null;
 }) {
   const [format, setFormat] = useState<ExportFormat>('docx');
   const [name, setName] = useState(() => stripExt(docTitle));
@@ -120,6 +124,23 @@ export function ExportDialog({
         </DialogHeader>
 
         <div className="ed-scroll flex max-h-[64vh] flex-col gap-3 overflow-y-auto p-4">
+          {/* 溯源说明：引用绑定的直接副产品。文档要交出去之前，"这里面有多少话是有出处的、
+              出处是哪几份"往往是对方第一个问的问题，而这份答案本来就躺在角标里。 */}
+          {provenance && provenance.citedChars > 0 && (
+            <div className="rounded-lg border border-ed-border bg-ed-panel-soft px-3 py-2.5 text-[11.5px] leading-[1.6] text-ed-text-secondary">
+              <div className="mb-1 font-bold text-ed-text">
+                本文约 {Math.round(provenance.ratio * 100)}% 的内容标注了知识库依据
+              </div>
+              <div className="text-ed-text-faint">
+                共 {provenance.sources.length} 份来源：
+                {provenance.sources.slice(0, 4).map((src) => src.filename || '未命名来源').join('、')}
+                {provenance.sources.length > 4 && ` 等 ${provenance.sources.length} 份`}
+              </div>
+              <div className="mt-1 text-[11px] text-ed-text-faint">
+                这个比例统计的是<b>有出处的内容</b>，不是「AI 写了多少」——没有检索依据的改动与你自己写的都不计入。
+              </div>
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             {FORMATS.map((f) => {
               const Icon = f.icon;

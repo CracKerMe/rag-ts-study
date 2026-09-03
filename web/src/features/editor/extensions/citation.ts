@@ -5,6 +5,10 @@ export interface CitationSource {
   filename: string;
   chunkIndex: number;
   snippet: string;
+  /** 来源所属项目桶；判断过期要连它一起查（公共库来源不在当前项目桶下） */
+  sourceProjectId?: string;
+  /** 引用成立那一刻的来源版本号；缺省表示这是引用绑定上线前的老角标，无从判断新旧 */
+  version?: number;
 }
 
 function encodeSources(sources: CitationSource[]): string {
@@ -15,7 +19,7 @@ function encodeSources(sources: CitationSource[]): string {
   }
 }
 
-function decodeSources(raw: string | null): CitationSource[] {
+export function decodeSources(raw: string | null): CitationSource[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
@@ -105,4 +109,82 @@ declare module '@tiptap/core' {
       setCitation: (sources: CitationSource[]) => ReturnType;
     };
   }
+}
+
+/** 文档里的一处引用角标 */
+export interface CitationAnchor {
+  from: number;
+  to: number;
+  sources: CitationSource[];
+}
+
+/**
+ * 扫出文档里全部引用角标。
+ *
+ * 相邻文本节点若带着同一个 mark 实例会被合并成一段——ProseMirror 的 mark 相等性看的是
+ * attrs 值，而同一次 Accept 打的标 attrs 完全一致，所以一处改动不会碎成好几段。
+ */
+export function scanCitations(doc: import('@tiptap/pm/model').Node): CitationAnchor[] {
+  const anchors: CitationAnchor[] = [];
+  doc.descendants((node, pos) => {
+    if (!node.isText) return true;
+    const mark = node.marks.find((m) => m.type.name === 'citation');
+    if (!mark) return true;
+    const sources = decodeSources((mark.attrs as { sourcesJson?: string }).sourcesJson ?? null);
+    if (sources.length === 0) return true;
+    const last = anchors[anchors.length - 1];
+    // 同一处角标被切成多个文本节点（中间夹了加粗等其他 mark）时合并成一段
+    if (last && last.to === pos && JSON.stringify(last.sources) === JSON.stringify(sources)) {
+      last.to = pos + node.nodeSize;
+      return true;
+    }
+    anchors.push({ from: pos, to: pos + node.nodeSize, sources });
+    return true;
+  });
+  return anchors;
+}
+
+/** 一份文档的引用溯源概览 */
+export interface ProvenanceSummary {
+  /** 带引用角标的字符数 */
+  citedChars: number;
+  /** 正文总字符数（不含空白） */
+  totalChars: number;
+  /** citedChars / totalChars */
+  ratio: number;
+  /** 被引用到的来源，按引用次数降序 */
+  sources: Array<{ docId: string; filename: string; anchors: number }>;
+}
+
+/**
+ * 统计这份文档里有多少内容是有知识库依据的、依据了哪几份来源。
+ *
+ * 这是引用绑定的直接副产品：角标本来就记着「这段是依据哪份资料写的」，
+ * 数一遍就得到一份可以随文档交出去的溯源说明。
+ *
+ * 它**不是**「AI 写了百分之多少」——没有来源的 AI 改动不带角标，用户手写的内容也不带。
+ * 它回答的是一个更有用也更诚实的问题：这篇文档有多少话是有出处的。
+ */
+export function summarizeProvenance(doc: import('@tiptap/pm/model').Node): ProvenanceSummary {
+  const anchors = scanCitations(doc);
+  const byDoc = new Map<string, { docId: string; filename: string; anchors: number }>();
+  let citedChars = 0;
+
+  for (const anchor of anchors) {
+    citedChars += doc.textBetween(anchor.from, anchor.to, '').replace(/\s/g, '').length;
+    // 一处角标可能同时依据多份资料，每份都记一次引用
+    for (const source of anchor.sources) {
+      const entry = byDoc.get(source.docId);
+      if (entry) entry.anchors += 1;
+      else byDoc.set(source.docId, { docId: source.docId, filename: source.filename, anchors: 1 });
+    }
+  }
+
+  const totalChars = doc.textBetween(0, doc.content.size, '').replace(/\s/g, '').length;
+  return {
+    citedChars,
+    totalChars,
+    ratio: totalChars > 0 ? citedChars / totalChars : 0,
+    sources: [...byDoc.values()].sort((a, b) => b.anchors - a.anchors),
+  };
 }

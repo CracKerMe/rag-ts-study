@@ -43,10 +43,13 @@ export const AgentRail = forwardRef<
     onPresetChange: (id: string) => void;
     onOpenPresetSettings: () => void;
     onOpenSandbox: () => void;
+    onOpenJobs: () => void;
     onEditActionMany?: (proposalIds: string[], action: 'accept' | 'reject') => void;
     onRegenerate?: (turnId: string) => void;
     /** 「下一步」建议：带着自己的模式直接开跑，不受侧栏当前模式影响 */
     onFollowUp?: (prompt: string, mode: AgentMode) => void;
+    /** 把某轮结论沉淀回知识库 */
+    onDistill?: (answer: string) => void | Promise<void>;
     sessionId: string | null;
     onSwitchSession: (id: string) => void;
     onNewSession: () => void;
@@ -75,9 +78,11 @@ export const AgentRail = forwardRef<
     onPresetChange,
     onOpenPresetSettings,
     onOpenSandbox,
+    onOpenJobs,
     onEditActionMany,
     onRegenerate,
     onFollowUp,
+    onDistill,
     sessionId,
     onSwitchSession,
     onNewSession,
@@ -116,6 +121,7 @@ export const AgentRail = forwardRef<
         onPresetChange={onPresetChange}
         onOpenPresetSettings={onOpenPresetSettings}
         onOpenSandbox={onOpenSandbox}
+        onOpenJobs={onOpenJobs}
         hasMessages={session.messages.length > 0}
         onBeforeClear={onBeforeClear}
         onClear={onClear}
@@ -133,7 +139,7 @@ export const AgentRail = forwardRef<
         <SourcesPanel ref={sourcesRef} projectId={projectId} onChange={onSourcesChange} onPreview={onPreviewSource} />
       </div>
 
-      {tab === 'memory' && <MemoryPanel />}
+      {tab === 'memory' && <MemoryPanel projectId={projectId} />}
 
       {tab === 'stats' && <StatsPanel projectId={projectId} />}
 
@@ -177,6 +183,7 @@ export const AgentRail = forwardRef<
                           onRegenerate={onRegenerate ? () => onRegenerate(turnId) : undefined}
                           onFollowUp={onFollowUp}
                           followUpsDisabled={busy}
+                          onDistill={onDistill}
                         />
                       ) : null}
                     </div>

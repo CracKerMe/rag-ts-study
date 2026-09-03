@@ -2,11 +2,16 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
+/** 问题的成因分类：语言层来自 /lint，其余三类来自 /consistency（一致性巡检） */
+export type LintIssueKind = 'language' | 'conflict' | 'glossary' | 'contradiction';
+
 export interface LintDecoIssue {
   from: number;
   to: number;
   message: string;
   severity: 'suggestion' | 'warning';
+  /** 缺省按语言层处理，兼容只发 /lint 结果的旧调用点 */
+  kind?: LintIssueKind;
 }
 
 interface SetIssuesMeta {
@@ -32,8 +37,11 @@ type LintMeta = SetIssuesMeta | ClearRangeMeta | ClearAllMeta;
 export const backgroundLintPluginKey = new PluginKey<DecorationSet>('backgroundLint');
 
 function buildDecoration(issue: LintDecoIssue): Decoration {
+  const kind = issue.kind ?? 'language';
+  // 两个维度分开挂 class：severity 决定下划线的轻重，kind 决定它是"写错了"还是"与资料对不上"。
+  // 合成一个 class 会让"警告级的术语违规"没法既标红又标出成因。
   return Decoration.inline(issue.from, issue.to, {
-    class: `lint-underline lint-${issue.severity}`,
+    class: `lint-underline lint-${issue.severity} lint-kind-${kind}`,
     title: issue.message,
   });
 }

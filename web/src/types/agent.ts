@@ -12,6 +12,16 @@ export interface DocBlock {
   text: string;
 }
 
+/** 一条提案所依据的知识库来源；与服务端 src/agent/types.ts 的 ProposalSource 对齐 */
+export interface ProposalSource {
+  /** 本轮内的短编号（S1/S2…），仅用于回显 */
+  ref: string;
+  docId: string;
+  filename: string;
+  chunkIndex: number;
+  snippet: string;
+}
+
 export interface EditProposal {
   id: string;
   kind: 'replace' | 'insert' | 'delete';
@@ -22,6 +32,8 @@ export interface EditProposal {
   reason: string;
   /** 同一处改动的其他候选写法（replace 专用） */
   variants?: string[];
+  /** 这处改动依据的知识库来源；Accept 时写成正文里的引用角标 */
+  sources?: ProposalSource[];
 }
 
 export interface SourceChunk {

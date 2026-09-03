@@ -10,6 +10,8 @@ import { ingestText } from "./ingest.js";
 import { answerQuestion, improveText, searchSources } from "./rag.js";
 import { completeInline } from "./complete.js";
 import { lintParagraph } from "./lint.js";
+import { checkConsistency } from "./consistency.js";
+import { cancelJob, enqueueJob, getJobById, listProjectJobs, recoverJobsOnBoot } from "./agent/jobs.js";
 import { runAgent } from "./agent/loop.js";
 import { TOOL_CATALOG } from "./agent/tools.js";
 import {
@@ -68,10 +70,16 @@ import {
   getAgentPreset,
   getCompletionStats,
   getDocument,
+  isSourceStale,
   getDocumentContent,
   getDocumentSnapshot,
   findDocumentByFilename,
   getProject,
+  getProposal,
+  recordTokenUsage,
+  getTokenUsage,
+  getTokenUsageByModel,
+  getTokenUsageByDay,
   getProposalStats,
   getProposalStatsByDay,
   getProposalStatsByPreset,
@@ -1057,6 +1065,37 @@ app.post("/api/projects/:projectId/sources/web-search", async (req, res) => {
 });
 
 // 「添加来源 · 全网检索」：抓取选中的网页正文并入库（与本地上传共用 ingestText 与项目串行队列）
+// 知识沉淀回流：把一轮问答得出的结论直接存回知识库。
+//
+// 在此之前这条路是断的——Agent 辛苦检索几份资料、推出一个结论，用户觉得有用，
+// 却只能手工复制粘贴再传一遍。而复用 ingestText 这条管线本来就够了，
+// 差的只是一个入口。沉淀下来的内容下次提问时会被正常召回，知识库因此会长。
+app.post("/api/projects/:projectId/sources/from-answer", async (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const content = String(req.body?.content ?? "").trim();
+  const title = String(req.body?.title ?? "").trim();
+  if (!content) {
+    res.status(400).json({ ok: false, error: "content 不能为空" });
+    return;
+  }
+  if (content.length < 20) {
+    res.status(400).json({ ok: false, error: "内容太短，沉淀进知识库没有意义" });
+    return;
+  }
+  try {
+    // 文件名带上「结论」前缀与日期：来源列表里要一眼看出这条不是上传的原始资料，
+    // 而是这个项目自己讨论出来的，两者的可信度不是一回事。
+    const stamp = new Date().toISOString().slice(0, 10);
+    const filename = `结论 · ${(title || content.slice(0, 24)).replace(/\s+/g, " ")} (${stamp})`.slice(0, 200);
+    const result = await enqueueIngest(projectId, () => ingestText(content, filename, projectId));
+    logger.info(`[from-answer] 已沉淀为来源: ${filename} (project=${projectId})`);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 app.post("/api/projects/:projectId/sources/web-ingest", async (req, res) => {
   const projectId = requireProject(req, res);
   if (!projectId) return;
@@ -1334,6 +1373,95 @@ app.get("/api/projects/:projectId/stats/proposals", (req, res) => {
   });
 });
 
+// 正文引用角标的过期检查：前端把文档里所有 citation mark 的 (docId, 版本) 汇总上来，
+// 服务端只回答"哪些来源已经不是当初那一版了"。判定与会话来源快照共用 isSourceStale，
+// 避免"删掉的文档算不算过期"这类边角在两处分叉。
+app.post("/api/projects/:projectId/citations/check", (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const refs = Array.isArray(req.body?.refs) ? req.body.refs : [];
+  if (refs.length > 500) {
+    res.status(400).json({ ok: false, error: "refs 过多（上限 500）" });
+    return;
+  }
+  const stale: string[] = [];
+  for (const ref of refs) {
+    const docId = typeof ref?.docId === "string" ? ref.docId : "";
+    const version = Number(ref?.version);
+    // 老角标没存版本号（引用绑定上线前写下的），无从判断新旧，一律当作未过期：
+    // 报一个说不出依据的"已过期"比不报更糟。
+    if (!docId || !Number.isFinite(version)) continue;
+    const owner = typeof ref?.sourceProjectId === "string" && ref.sourceProjectId ? ref.sourceProjectId : projectId;
+    if (isSourceStale(owner, docId, version)) stale.push(docId);
+  }
+  res.json({ ok: true, stale: [...new Set(stale)] });
+});
+
+// ---------- 后台作业 ----------
+// 与 /agent 的分工：/agent 是"当场干完"的同步 SSE（改这一段），jobs 是"接活慢慢干"
+// （按新术语表对齐全文）。产出落在同一张 proposals 表里，所以编辑器不需要第二套审阅逻辑。
+
+app.post("/api/projects/:projectId/jobs", (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const instruction = String(req.body?.instruction ?? "").trim();
+  if (!instruction) {
+    res.status(400).json({ ok: false, error: "instruction 不能为空" });
+    return;
+  }
+  const blocks = Array.isArray(req.body?.blocks) ? req.body.blocks : [];
+  if (blocks.length === 0) {
+    res.status(400).json({ ok: false, error: "blocks 不能为空——后台任务要在建任务那一刻的正文快照上跑" });
+    return;
+  }
+  const presetId = typeof req.body?.presetId === "string" ? req.body.presetId : undefined;
+  const job = enqueueJob({ projectId, instruction, blocks, presetId });
+  res.json({ ok: true, job });
+});
+
+app.get("/api/projects/:projectId/jobs", (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+  res.json({ ok: true, jobs: listProjectJobs(projectId, limit) });
+});
+
+app.get("/api/projects/:projectId/jobs/:id", (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const job = getJobById(String(req.params.id));
+  if (!job || job.projectId !== projectId) {
+    res.status(404).json({ ok: false, error: "任务不存在" });
+    return;
+  }
+  res.json({ ok: true, job });
+});
+
+app.post("/api/projects/:projectId/jobs/:id/cancel", (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const job = getJobById(String(req.params.id));
+  if (!job || job.projectId !== projectId) {
+    res.status(404).json({ ok: false, error: "任务不存在" });
+    return;
+  }
+  res.json({ ok: true, cancelled: cancelJob(job.id) });
+});
+
+// 额度统计：与采纳率统计并列。上游网关不返回 usage（需要 stream_options.include_usage）时
+// 这里会是空的——显示"暂无数据"，而不是一个偏低的假数字。
+app.get("/api/projects/:projectId/stats/tokens", (req, res) => {
+  const projectId = requireProject(req, res);
+  if (!projectId) return;
+  const sinceMs = parseSince(req.query.since);
+  res.json({
+    ok: true,
+    overall: getTokenUsage(projectId, sinceMs),
+    byModel: getTokenUsageByModel(projectId, sinceMs),
+    byDay: getTokenUsageByDay(projectId, sinceMs),
+  });
+});
+
 app.get("/api/projects/:projectId/proposals", (req, res) => {
   const projectId = requireProject(req, res);
   if (!projectId) return;
@@ -1378,9 +1506,13 @@ app.post("/proposals/:id/decision", (req, res) => {
       : "";
   decideProposal(id, status, reason || undefined);
   if (status === "rejected" && reason) {
+    // 归到提案所属的项目：拒绝理由几乎都是"这份文档要怎样"，串到别的项目上就是干扰
+    const owner = getProposal(id);
+    const projectId = owner ? getSession(owner.sessionId)?.projectId : undefined;
     addMemory(
       "reject_feedback",
       `用户拒绝过一处修改，理由："${reason}"——下次同类改动请避免同样的问题。`,
+      projectId,
     );
   }
   res.json({ ok: true });
@@ -1388,8 +1520,10 @@ app.post("/proposals/:id/decision", (req, res) => {
 
 // 长期记忆的透明化管理：用户应该能看到 Agent 记住了什么、并能删掉记错/过期的条目，
 // 而不是一个只增不减的黑盒。
-app.get("/memories", (_req, res) => {
-  res.json({ ok: true, memories: listAllMemories() });
+app.get("/memories", (req, res) => {
+  // 带 projectId 时只看这个项目的（外加没有归属的全局老数据）；不带则看全部，供总览用
+  const projectId = typeof req.query.projectId === "string" ? req.query.projectId : undefined;
+  res.json({ ok: true, memories: listAllMemories(projectId) });
 });
 
 app.delete("/memories/:id", (req, res) => {
@@ -1659,6 +1793,40 @@ app.post("/lint", async (req, res) => {
   }
 });
 
+// 一致性巡检：与 /lint 同样的防抖/中断形态，但多了一次知识库检索。
+// 刻意是独立端点而不是给 /lint 加个开关——两者的成本差一个数量级（一次 embedding + 一次检索），
+// 混在一个端点里会让"我只想查错别字"的用户也付上检索的钱。
+app.post("/consistency", async (req, res) => {
+  const text = String(req.body?.text ?? "");
+  const heading = String(req.body?.heading ?? "").trim() || undefined;
+  const projectId = String(req.body?.projectId ?? "").trim();
+  const enabledSources = Array.isArray(req.body?.enabledSources)
+    ? (req.body.enabledSources as unknown[]).filter((x): x is string => typeof x === "string")
+    : undefined;
+  if (!projectId || text.trim().length < 20) {
+    res.json({ issues: [] });
+    return;
+  }
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  try {
+    const issues = await checkConsistency({
+      text,
+      heading,
+      projectId,
+      enabledSources,
+      signal: controller.signal,
+    });
+    if (!res.writableEnded) res.json({ issues });
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    logger.error(`[consistency] ${err instanceof Error ? err.message : String(err)}`);
+    if (!res.writableEnded) res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 app.post("/api/projects/:projectId/improve", async (req, res) => {
   const projectId = requireProject(req, res);
   if (!projectId) return;
@@ -1800,14 +1968,23 @@ app.post("/api/projects/:projectId/agent", async (req, res) => {
   send({ type: "session", sessionId: session.id } satisfies AgentEvent);
   const edits: EditProposal[] = [];
   let presetId: string | undefined;
+  let usageModel = "";
   try {
     const result = await runAgent(
       payload,
       (event) => {
-        if (event.type === "meta") presetId = event.presetId;
+        if (event.type === "meta") {
+          presetId = event.presetId;
+          usageModel = event.model;
+        }
         if (event.type === "edit") {
           edits.push(event.edit);
           saveProposal(session.id, turnId, event.edit, presetId);
+        }
+        // 轨迹里早就有耗时，缺的是花了多少额度。落库而不是只推给前端：
+        // 关掉页面这轮的账就没了，而成本恰恰是要跨天累计才看得出问题的东西。
+        if (event.type === "usage") {
+          recordTokenUsage(projectId, "agent", usageModel, event.promptTokens, event.completionTokens);
         }
         send(event);
       },
@@ -1875,6 +2052,8 @@ app.use(
 
 async function bootstrap(): Promise<void> {
   initDb();
+  // 上次进程退出时正在跑的任务已经断在某次 LLM 往返中间，标明中断而不是假装无事发生
+  recoverJobsOnBoot();
   logger.info("等待 Weaviate 就绪...");
   await waitForReady();
   await ensureSchema();

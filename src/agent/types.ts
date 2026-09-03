@@ -12,6 +12,27 @@ export interface DocBlock {
   text: string;
 }
 
+/**
+ * 一条提案所依据的知识库来源。
+ *
+ * Agent 在 propose_* 里只填本轮检索结果的短编号（`S1`/`S2`…），由工具层解析成这个结构：
+ * 编号是模型能可靠复述的东西，docId 是 64 位 sha256，让模型抄它只会抄错。
+ */
+export interface ProposalSource {
+  /** 本轮内的短编号，如 S1；仅用于回显与调试，跨轮不稳定 */
+  ref: string;
+  docId: string;
+  /** 展示用文件名（displayName 的结果，可能为空串） */
+  filename: string;
+  chunkIndex: number;
+  /** 原文片段，供正文角标悬停时展示 */
+  snippet: string;
+  /** 来源文档所属的项目桶（公共库来源即 COMMON_PROJECT_ID），判断过期时要连它一起查 */
+  sourceProjectId?: string;
+  /** 引用成立那一刻来源文档的版本号；来源重新入库后版本会变，据此判定「依据已过期」 */
+  version?: number;
+}
+
 /** Agent 提出的一处文档编辑（提案，不直接落库/落文档，需人工 Accept） */
 export interface EditProposal {
   id: string;
@@ -28,6 +49,11 @@ export interface EditProposal {
   reason: string;
   /** 同一处改动的其他候选写法（replace 专用），供用户在审阅时切换 */
   variants?: string[];
+  /**
+   * 这处改动依据的知识库来源。Accept 时会作为 citation mark 写进正文，
+   * 让"依据知识库改的"和"模型自己编的"在正文里可区分。
+   */
+  sources?: ProposalSource[];
 }
 
 /** Agent 执行过程中通过 SSE 推给前端的事件 */
@@ -108,4 +134,10 @@ export interface AgentRequest {
   presetId?: string;
   /** 沙盒/预览模式：提案仍会写入 proposals 表（支持沙盒内 Accept/Reject），但所属会话不计入正式会话列表与统计 */
   sandbox?: boolean;
+  /**
+   * 本轮禁用的工具名。用于评测回放这类「跑一遍但绝不能留下痕迹」的场景：
+   * `remember_preference` 是提案流之外唯一会写持久状态的工具，回放时必须挡掉，
+   * 否则跑一次评测就把一堆模型自说自话的"用户偏好"塞进了长期记忆。
+   */
+  excludeTools?: string[];
 }

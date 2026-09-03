@@ -177,6 +177,14 @@
   cursor: help;
 }
 
+/* 依据已过期：把角标的点线换成红色实线并轻微着底。
+   保持"下划线"这个形态不变——它仍然是同一处引用，变的只是这份依据还作不作数。 */
+.ProseMirror .citation-stale {
+  border-bottom: 1px solid var(--color-ed-danger);
+  background: var(--color-ed-danger-bg);
+  cursor: help;
+}
+
 /* 后台校对：警告/建议两档，都只做提示性下划线，不改变文字外观，避免和正文抢注意力 */
 .ProseMirror .lint-underline {
   cursor: help;
@@ -187,6 +195,19 @@
 }
 .ProseMirror .lint-underline.lint-warning { text-decoration-color: var(--color-ed-danger, #e0574c); }
 .ProseMirror .lint-underline.lint-suggestion { text-decoration-color: var(--color-ed-text-faint); }
+
+/* 一致性巡检的三类问题：换成双下划线，与语言层的波浪线一眼可分。
+   两者说的是完全不同的事——波浪线是"这里写错了"，双线是"这里和已知的事实/约定对不上"，
+   用同一种线型只会让用户以为巡检就是更啰嗦的校对。 */
+.ProseMirror .lint-underline.lint-kind-conflict,
+.ProseMirror .lint-underline.lint-kind-glossary,
+.ProseMirror .lint-underline.lint-kind-contradiction {
+  text-decoration-style: double;
+  text-underline-offset: 4px;
+}
+.ProseMirror .lint-underline.lint-kind-conflict { text-decoration-color: var(--color-ed-danger); }
+.ProseMirror .lint-underline.lint-kind-glossary { text-decoration-color: var(--color-ed-warn, #c98a1a); }
+.ProseMirror .lint-underline.lint-kind-contradiction { text-decoration-color: var(--color-ed-danger); }
 
 /* ---------- 页面设置：纸张容器 ----------
  * 几何全部来自 usePageSetup 注入的 CSS 变量（--ed-page-*），

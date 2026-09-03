@@ -1,4 +1,4 @@
-import { FlaskIcon, SparkleIcon, TrashIcon } from '@phosphor-icons/react';
+import { FlaskIcon, QueueIcon, SparkleIcon, TrashIcon } from '@phosphor-icons/react';
 import type { AgentMode, AgentPreset, SessionSummary } from '@/types/agent';
 import { PresetPicker } from '@/features/agent-presets/components/PresetPicker';
 import { SessionPicker } from '@/features/agent/components/SessionPicker';
@@ -18,6 +18,7 @@ export function RailHeader({
   onPresetChange,
   onOpenPresetSettings,
   onOpenSandbox,
+  onOpenJobs,
   hasMessages,
   onBeforeClear,
   onClear,
@@ -38,6 +39,7 @@ export function RailHeader({
   onPresetChange: (id: string) => void;
   onOpenPresetSettings: () => void;
   onOpenSandbox: () => void;
+  onOpenJobs: () => void;
   hasMessages: boolean;
   onBeforeClear: () => Promise<boolean>;
   onClear: () => void;
@@ -78,6 +80,17 @@ export function RailHeader({
               onClick={onOpenSandbox}
             >
               <FlaskIcon className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-ed-text-secondary hover:bg-ed-primary-tint hover:text-ed-text-secondary"
+              title="后台任务（关掉页面也继续跑）"
+              aria-label="后台任务"
+              onClick={onOpenJobs}
+            >
+              <QueueIcon className="h-4 w-4" />
             </Button>
             <Button
               type="button"

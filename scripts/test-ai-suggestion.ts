@@ -38,6 +38,12 @@ const { default: StarterKit } = await import("@tiptap/starter-kit");
 const { AiSuggestion, listSuggestions, suggestionAt } = await import(
   "../web/src/features/editor/extensions/ai-suggestion.js"
 );
+const { Citation, scanCitations, summarizeProvenance } = await import(
+  "../web/src/features/editor/extensions/citation.js"
+);
+const { CitationStale, citationStalePluginKey } = await import(
+  "../web/src/features/editor/extensions/citation-stale.js"
+);
 
 let failures = 0;
 function assert(cond: any, msg: string): void {
@@ -332,6 +338,310 @@ assert(
 assert(
   !html().includes("ai-strike") && !html().includes("ai-add"),
   "rejectAll 后无装饰",
+);
+
+// ============ 引用角标：Accept 时把"依据哪份资料"钉进正文 ============
+// 单独建一个带 Citation 的 editor——上面那个 editor 的 schema 里没有 citation mark，
+// addCitationMark 会静默跳过（这本身也是刻意的容错），测不出真实行为。
+section("引用角标");
+
+const citeRoot = document.createElement("div");
+document.body.appendChild(citeRoot);
+const citeEditor = new Editor({
+  element: citeRoot,
+  extensions: [StarterKit, AiSuggestion, Citation, CitationStale],
+  content: "<p>本季度营收持平。</p><p>毛利率未披露。</p>",
+});
+
+const citeSources = [
+  {
+    docId: "doc-a",
+    filename: "年报.pdf",
+    chunkIndex: 3,
+    snippet: "2024 Q3 营收 12.4 亿元，同比增长 12%。",
+    sourceProjectId: "common",
+    version: 2,
+  },
+];
+
+/** 在 citeEditor 里定位一段文字 */
+function citeRange(needle: string): { from: number; to: number } {
+  let from = -1;
+  let to = -1;
+  citeEditor.state.doc.descendants((node, pos) => {
+    if (from >= 0) return false;
+    if (node.isText && node.text && node.text.includes(needle)) {
+      const offset = node.text.indexOf(needle);
+      from = pos + offset;
+      to = from + needle.length;
+      return false;
+    }
+    return true;
+  });
+  return { from, to };
+}
+
+const c1 = citeRange("营收持平");
+citeEditor.commands.proposeEdit({
+  kind: "replace",
+  from: c1.from,
+  to: c1.to,
+  html: "营收同比增长 12%",
+  reason: "与知识库口径不一致",
+  sources: citeSources,
+});
+assert(
+  !citeEditor.getHTML().includes("citation-anchor"),
+  "提案待审阅期间不写引用角标（Accept 才是真正落笔）",
+);
+
+citeEditor.commands.acceptSuggestion(listSuggestions(citeEditor)[0].id);
+const citedHtml = citeEditor.getHTML();
+assert(citedHtml.includes("citation-anchor"), "Accept 后新文带上了引用角标");
+assert(citedHtml.includes("doc-a"), "角标里存了来源 docId");
+assert(citedHtml.includes("年报.pdf"), "角标里存了展示用文件名");
+assert(
+  citeEditor.getText().includes("营收同比增长 12%"),
+  "Accept 后新文正常保留",
+);
+assert(
+  !citeEditor.getText().includes("营收持平"),
+  "Accept 后原文正常删除",
+);
+
+// 没有来源的改动不应该凭空长出角标——"有依据"和"模型自己编的"必须在正文里可区分
+const c2 = citeRange("毛利率未披露");
+citeEditor.commands.proposeEdit({
+  kind: "replace",
+  from: c2.from,
+  to: c2.to,
+  html: "毛利率暂未披露",
+  reason: "措辞统一",
+});
+citeEditor.commands.acceptSuggestion(
+  listSuggestions(citeEditor).find((s: any) => s.replacement.includes("暂未披露")).id,
+);
+const anchorCount = (citeEditor.getHTML().match(/citation-anchor/g) ?? []).length;
+assert(
+  anchorCount === 1,
+  `无来源的改动不产生角标（文档里仍只有 1 个，实际 ${anchorCount}）`,
+);
+
+// Reject 掉的改动同样不该留下角标残留
+const c3 = citeRange("毛利率暂未披露");
+citeEditor.commands.proposeEdit({
+  kind: "replace",
+  from: c3.from,
+  to: c3.to,
+  html: "毛利率 38%",
+  reason: "补充数据",
+  sources: citeSources,
+});
+citeEditor.commands.rejectSuggestion(listSuggestions(citeEditor)[0].id);
+assert(
+  (citeEditor.getHTML().match(/citation-anchor/g) ?? []).length === 1,
+  "Reject 后不留下引用角标",
+);
+assert(
+  !citeEditor.getText().includes("毛利率 38%"),
+  "Reject 后新文被删除",
+);
+
+// acceptAll 走的是"先全部打标、再从后往前删原文"的路径，位置不能串
+const citeRoot2 = document.createElement("div");
+document.body.appendChild(citeRoot2);
+const batchEditor = new Editor({
+  element: citeRoot2,
+  extensions: [StarterKit, AiSuggestion, Citation, CitationStale],
+  content: "<p>甲段原文。</p><p>乙段原文。</p>",
+});
+for (const [needle, next] of [
+  ["甲段原文。", "甲段新文。"],
+  ["乙段原文。", "乙段新文。"],
+] as const) {
+  let from = -1;
+  let to = -1;
+  batchEditor.state.doc.descendants((node, pos) => {
+    if (from >= 0) return false;
+    if (node.isText && node.text && node.text.includes(needle)) {
+      from = pos + node.text.indexOf(needle);
+      to = from + needle.length;
+      return false;
+    }
+    return true;
+  });
+  batchEditor.commands.proposeEdit({
+    kind: "replace",
+    from,
+    to,
+    html: next,
+    sources: citeSources,
+  });
+}
+batchEditor.commands.acceptAllSuggestions();
+const batchHtml = batchEditor.getHTML();
+assert(
+  (batchHtml.match(/citation-anchor/g) ?? []).length === 2,
+  `acceptAll 后两处都带上角标（实际 ${(batchHtml.match(/citation-anchor/g) ?? []).length}）`,
+);
+assert(
+  batchEditor.getText().includes("甲段新文。") &&
+    batchEditor.getText().includes("乙段新文。"),
+  "acceptAll 后两处新文都保留",
+);
+assert(
+  !batchEditor.getText().includes("原文"),
+  "acceptAll 后原文全部删除（打标没有干扰删除的位置计算）",
+);
+
+// ============ 依据已过期：来源换版本后正文里对应的句子要能被指出来 ============
+section("依据已过期");
+
+// 角标里必须存下版本号，否则事后无从判断新旧——这是整条过期链路的地基
+const anchors = scanCitations(citeEditor.state.doc);
+assert(anchors.length === 1, `扫出 1 处引用角标（实际 ${anchors.length}）`);
+assert(
+  anchors[0].sources[0].version === 2,
+  `角标里存下了引用成立时的来源版本（${anchors[0].sources[0].version}）`,
+);
+assert(
+  anchors[0].sources[0].sourceProjectId === "common",
+  "角标里存下了来源所属项目桶（公共库来源不在当前项目桶下）",
+);
+
+const staleCount = (): number =>
+  (citationStalePluginKey.getState(citeEditor.state) as any)?.find().length ?? 0;
+
+assert(staleCount() === 0, "检查之前不标任何过期");
+
+// doc-a 换了版本：正文里依据它的那处应该被标出来
+citeEditor.commands.markStaleCitations(["doc-a"]);
+assert(staleCount() === 1, `来源过期后标出 1 处（实际 ${staleCount()}）`);
+assert(
+  citeEditor.view.dom.outerHTML.includes("citation-stale"),
+  "过期标记渲染成了装饰",
+);
+assert(
+  !citeEditor.getHTML().includes("citation-stale"),
+  "过期只是装饰，没有写进文档（导出的正文不该带这种随时会被推翻的外部状态）",
+);
+
+// 不相干的来源过期不该误伤
+citeEditor.commands.markStaleCitations(["doc-别的"]);
+assert(staleCount() === 0, "无关来源过期不误标");
+
+// 标记要随文档编辑漂移：在角标前面插一段，标记应该跟着走而不是留在原地
+citeEditor.commands.markStaleCitations(["doc-a"]);
+const beforeDeco = (citationStalePluginKey.getState(citeEditor.state) as any).find()[0];
+citeEditor.commands.insertContentAt(1, "前置补充。");
+const afterDeco = (citationStalePluginKey.getState(citeEditor.state) as any).find()[0];
+assert(
+  afterDeco && afterDeco.from === beforeDeco.from + "前置补充。".length,
+  `过期标记随前置插入漂移（${beforeDeco?.from} → ${afterDeco?.from}）`,
+);
+
+citeEditor.commands.clearStaleCitations();
+assert(staleCount() === 0, "clear 后标记清空");
+
+// ============ 大纲改动地图：过期引用作为第三类标记计入 ============
+section("大纲计数");
+
+const { buildOutline } = await import("../web/src/features/editor/lib/outline.js");
+
+const outlineRoot = document.createElement("div");
+document.body.appendChild(outlineRoot);
+const outlineEditor = new Editor({
+  element: outlineRoot,
+  extensions: [StarterKit, AiSuggestion, Citation, CitationStale],
+  content:
+    "<h2>第一节</h2><p>依据资料写的结论。</p><h2>第二节</h2><p>与知识库无关的段落。</p>",
+});
+
+// 给「第一节」那段打上引用角标（模拟一次已被 Accept 的、有依据的改动）
+let f = -1;
+let t = -1;
+outlineEditor.state.doc.descendants((node: any, pos: number) => {
+  if (f >= 0) return false;
+  if (node.isText && node.text?.includes("依据资料写的结论")) {
+    f = pos;
+    t = pos + node.nodeSize;
+    return false;
+  }
+  return true;
+});
+outlineEditor
+  .chain()
+  .setTextSelection({ from: f, to: t })
+  .setCitation(citeSources)
+  .run();
+outlineEditor.commands.markStaleCitations(["doc-a"]);
+
+const outline = buildOutline(outlineEditor);
+assert(outline.length === 2, `大纲有 2 节（实际 ${outline.length}）`);
+assert(
+  outline[0].staleCitations === 1,
+  `第一节记到 1 处依据已过期（实际 ${outline[0].staleCitations}）`,
+);
+assert(
+  outline[1].staleCitations === 0,
+  `第二节没有过期引用（实际 ${outline[1].staleCitations}）`,
+);
+assert(
+  outline[0].issues === 0 && outline[0].pendingIds.length === 0,
+  "过期计数独立于校对问题与待审阅改动，不会互相串台",
+);
+
+// ============ 溯源概览：引用绑定的直接副产品 ============
+section("溯源概览");
+
+const provRoot = document.createElement("div");
+document.body.appendChild(provRoot);
+const provEditor = new Editor({
+  element: provRoot,
+  extensions: [StarterKit, AiSuggestion, Citation, CitationStale],
+  content: "<p>有依据的那句话。</p><p>没有依据的那句话。</p>",
+});
+
+const empty = summarizeProvenance(provEditor.state.doc);
+assert(empty.citedChars === 0, "还没有角标时引用字数为 0");
+assert(empty.ratio === 0, "比例为 0 而不是 NaN（除零要兜住）");
+assert(empty.sources.length === 0, "来源列表为空");
+
+let pf = -1;
+let pt = -1;
+provEditor.state.doc.descendants((node: any, pos: number) => {
+  if (pf >= 0) return false;
+  if (node.isText && node.text?.includes("有依据的那句话")) {
+    pf = pos;
+    pt = pos + node.nodeSize;
+    return false;
+  }
+  return true;
+});
+provEditor
+  .chain()
+  .setTextSelection({ from: pf, to: pt })
+  .setCitation([
+    { docId: "doc-a", filename: "年报.pdf", chunkIndex: 3, snippet: "片段", version: 1 },
+    { docId: "doc-b", filename: "口径说明.md", chunkIndex: 0, snippet: "片段", version: 1 },
+  ])
+  .run();
+
+const prov = summarizeProvenance(provEditor.state.doc);
+assert(prov.citedChars === "有依据的那句话。".length, `引用字数按角标范围算（${prov.citedChars}）`);
+assert(
+  prov.totalChars === "有依据的那句话。".length + "没有依据的那句话。".length,
+  `总字数含未标注的部分（${prov.totalChars}）`,
+);
+assert(prov.ratio > 0.4 && prov.ratio < 0.6, `比例落在合理区间（${prov.ratio.toFixed(2)}）`);
+assert(prov.sources.length === 2, `一处角标依据两份资料时两份都计入（实际 ${prov.sources.length}）`);
+assert(
+  prov.sources.every((s: any) => s.anchors === 1),
+  "每份来源各记一次引用",
+);
+assert(
+  prov.sources.some((s: any) => s.filename === "年报.pdf"),
+  "来源带上展示用文件名，可直接写进导出说明",
 );
 
 if (failures > 0) {
