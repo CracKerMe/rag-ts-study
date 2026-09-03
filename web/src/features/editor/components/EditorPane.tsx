@@ -3,10 +3,15 @@ import type { CompletionPhase } from "@/features/editor/extensions/inline-comple
 import type { CompletionSpeed } from "@/features/editor/hooks/useInlineCompletion";
 import type { SelectionAction } from "@/features/editor/lib/selection-actions";
 import type { PageSetup } from "@/features/editor/lib/page-setup";
+import type { RunningContext } from "@/features/editor/lib/running-head";
+import { FindBar } from "@/features/editor/components/FindBar";
+import { OutlinePanel } from "@/features/editor/components/OutlinePanel";
+import type { OutlineSection } from "@/features/editor/lib/outline";
 import { ReviewLayer, type ReviewLayerHandle } from "@/features/editor/components/ReviewLayer";
 import { SelectionBubble, type SelectionBubbleHandle } from "@/features/editor/components/SelectionBubble";
+import { RunningHead } from "@/features/editor/components/RunningHead";
 import { Toolbar } from "@/features/editor/components/Toolbar";
-import { StatusBar } from "@/components/layout/StatusBar";
+import { StatusBar, type SaveIndicatorState } from "@/components/layout/StatusBar";
 
 export interface EditorPaneProps {
   editor: Editor | null;
@@ -16,6 +21,7 @@ export interface EditorPaneProps {
   reviewRef: React.RefObject<ReviewLayerHandle | null>;
   bubbleRef: React.RefObject<SelectionBubbleHandle | null>;
   stats: { blocks: number; words: number; format: string; chunks: number };
+  save: SaveIndicatorState;
   completion: {
     enabled: boolean;
     phase: CompletionPhase;
@@ -36,10 +42,21 @@ export interface EditorPaneProps {
     "data-page-guides": string;
   };
   onOpenPageSetup: () => void;
+  /** 页眉页脚里 {title} / {project} / {pages} 等字段的求值上下文 */
+  runningContext: RunningContext;
+  /** Agent 当前在干什么；running 时正文区顶部会挂一条实时状态带 */
+  agent: { running: boolean; text: string; onStop: () => void };
+  find: { open: boolean; onClose: () => void; onAskAgent: (prompt: string) => void };
+  outline: {
+    open: boolean;
+    onJump: (section: OutlineSection) => void;
+    onSectionAction: (section: OutlineSection) => void;
+    onSectionReview: (ids: string[], action: "accept" | "reject") => void;
+  };
   onSetLink: () => void;
   onInsertImage: () => void;
   onAskAI: () => void;
-  onQuickAction: (prompt: string) => void;
+  onQuickAction: (prompt: string, mode?: 'ask' | 'agent') => void;
   onReviewItemsChange: () => void;
   onDecision: (suggestionId: string, state: "accepted" | "rejected", reason?: string) => void;
   customActions?: SelectionAction[];
@@ -58,10 +75,15 @@ export function EditorPane({
   reviewRef,
   bubbleRef,
   stats,
+  save,
   completion,
   pageSetup,
   paperProps,
   onOpenPageSetup,
+  runningContext,
+  agent,
+  find,
+  outline,
   onSetLink,
   onInsertImage,
   onAskAI,
@@ -88,21 +110,43 @@ export function EditorPane({
         />
       )}
 
-      <div className="editor-scroll ed-scroll flex-1 overflow-y-auto px-6 pb-28 pt-10 sm:px-10 lg:px-14 lg:pt-12">
-        {/* 纸张容器：页面设置编译出的 CSS 全部挂在 .ed-paper 之下，
-            正文、页眉页脚都活在它的版心里，屏幕上看到的就是打印出来的样子。 */}
-        <div className="ed-paper" {...paperProps}>
-          {pageSetup.layout.header.enabled && (
-            <div className="ed-paper-running ed-paper-header" style={{ textAlign: pageSetup.layout.header.align }}>
-              {pageSetup.layout.header.text}
-            </div>
-          )}
-          <div ref={editorRef} id="editor" />
-          {pageSetup.layout.footer.enabled && (
-            <div className="ed-paper-running ed-paper-footer" style={{ textAlign: pageSetup.layout.footer.align }}>
-              {pageSetup.layout.footer.text}
-            </div>
-          )}
+      {/* Agent 在改的是正文，反馈就该长在正文上方——而不是只在顶栏闪一下让人怀疑点没点动 */}
+      {agent.running && (
+        <div className="ed-agent-strip relative flex flex-none items-center gap-2 overflow-hidden border-b border-ed-border bg-ed-primary-tint px-4 py-1.5 text-[12px] font-semibold text-ed-primary">
+          <span className="h-[11px] w-[11px] flex-none animate-[spin_0.7s_linear_infinite] rounded-full border-2 border-current border-t-transparent" />
+          <span className="min-w-0 flex-1 truncate">{agent.text || 'Agent 正在处理'}</span>
+          <button
+            type="button"
+            className="flex-none rounded-full px-2 py-0.5 text-[11.5px] font-bold text-ed-danger transition-colors hover:bg-ed-danger-bg"
+            onClick={agent.onStop}
+          >
+            停止
+          </button>
+          <span className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[image:var(--ed-grad)] opacity-70" />
+        </div>
+      )}
+
+      {editor && find.open && <FindBar editor={editor} revision={revision} onClose={find.onClose} onAskAgent={find.onAskAgent} />}
+
+      <div className="ed-editor-body flex min-h-0 flex-1">
+        {outline.open && (
+          <OutlinePanel
+            editor={editor}
+            revision={revision}
+            onJump={outline.onJump}
+            onSectionAction={outline.onSectionAction}
+            onSectionReview={outline.onSectionReview}
+          />
+        )}
+
+        <div className="editor-scroll ed-scroll min-w-0 flex-1 overflow-y-auto overflow-x-auto px-6 pb-28 pt-10 sm:px-10 lg:px-14 lg:pt-12">
+          {/* 纸张容器：页面设置编译出的 CSS 全部挂在 .ed-paper 之下，
+              正文、页眉页脚都活在它的版心里，屏幕上看到的就是打印出来的样子。 */}
+          <div className="ed-paper" {...paperProps}>
+            <RunningHead box={pageSetup.layout.header} kind="header" context={runningContext} />
+            <div ref={editorRef} id="editor" />
+            <RunningHead box={pageSetup.layout.footer} kind="footer" context={runningContext} />
+          </div>
         </div>
       </div>
 
@@ -133,6 +177,7 @@ export function EditorPane({
         words={stats.words}
         format={stats.format}
         chunks={stats.chunks}
+        save={save}
         completion={completion}
         onToggleCompletion={completion.onToggle}
         onToggleCompletionKnowledge={completion.onToggleKnowledge}

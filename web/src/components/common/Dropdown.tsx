@@ -60,9 +60,14 @@ export function Dropdown({
       <div className={cn('relative flex-none', className)}>
         <DropdownMenuTrigger
           className={cn(
-            'inline-flex h-8 items-center gap-1 rounded-lg border border-transparent px-3 text-[12.5px] font-semibold text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
-            hit && '!bg-ed-primary !text-white shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
+            'inline-flex h-8 items-center gap-1 rounded-lg border border-transparent px-3 text-[12px] font-semibold text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
             triggerClassName,
+            // 高亮态必须排在 triggerClassName 之后：底色和白字是一对，
+            // twMerge 只会保留同一属性的最后一个类，调用方传的 `!bg-transparent`
+            // 会把这里的紫色底吃掉、只剩白字，按钮就在白底工具栏上彻底看不见了。
+            // hover 也一并锁死，否则调用方的 hover:!bg-* 会在悬停时复现同一个问题。
+            hit &&
+              '!bg-ed-primary !text-white shadow-[0_3px_9px_rgba(91,84,214,0.34)] hover:!bg-ed-primary hover:!text-white',
           )}
           title={tooltip}
           data-tooltip={tooltip}
@@ -79,7 +84,7 @@ export function Dropdown({
               key={it.key}
               variant={it.danger ? 'destructive' : 'default'}
               className={cn(
-                'w-full rounded-md px-[9px] py-1.5 text-[12.5px] font-medium text-ed-text',
+                'w-full rounded-md px-[9px] py-1.5 text-[12px] font-medium text-ed-text',
                 it.active && 'bg-ed-primary-soft font-bold text-ed-primary',
               )}
               onSelect={() => it.onSelect()}

@@ -1,6 +1,7 @@
 import { FlaskIcon, SparkleIcon, TrashIcon } from '@phosphor-icons/react';
-import type { AgentMode, AgentPreset } from '@/types/agent';
+import type { AgentMode, AgentPreset, SessionSummary } from '@/types/agent';
 import { PresetPicker } from '@/features/agent-presets/components/PresetPicker';
+import { SessionPicker } from '@/features/agent/components/SessionPicker';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -22,6 +23,12 @@ export function RailHeader({
   onClear,
   mode,
   onModeChange,
+  projectId,
+  sessionId,
+  busy,
+  onSwitchSession,
+  onNewSession,
+  onDeleteSession,
 }: {
   tab: RailTab;
   onTabChange: (tab: RailTab) => void;
@@ -36,6 +43,12 @@ export function RailHeader({
   onClear: () => void;
   mode: AgentMode;
   onModeChange: (mode: AgentMode) => void;
+  projectId: string;
+  sessionId: string | null;
+  busy: boolean;
+  onSwitchSession: (id: string) => void;
+  onNewSession: () => void;
+  onDeleteSession: (session: SessionSummary) => void;
 }) {
   return (
     <>
@@ -47,6 +60,14 @@ export function RailHeader({
           <PresetPicker presets={presets} activeId={activePresetId} onChange={onPresetChange} onOpenSettings={onOpenPresetSettings} />
           <div className="flex-1" />
           <div className="flex items-center gap-0.5">
+            <SessionPicker
+              projectId={projectId}
+              currentId={sessionId}
+              disabled={busy}
+              onSwitch={onSwitchSession}
+              onNew={onNewSession}
+              onDelete={onDeleteSession}
+            />
             <Button
               type="button"
               variant="ghost"
@@ -82,7 +103,7 @@ export function RailHeader({
               role="tab"
               aria-selected={tab === t}
               className={cn(
-                'relative flex-1 rounded-t-md px-2 pb-2.5 pt-1.5 text-[12.5px] font-semibold transition-colors',
+                'relative flex-1 rounded-t-md px-2 pb-2.5 pt-1.5 text-[12px] font-semibold transition-colors',
                 'after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:content-[""]',
                 tab === t
                   ? 'text-ed-primary after:bg-ed-primary'

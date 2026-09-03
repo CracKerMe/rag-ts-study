@@ -85,7 +85,7 @@ export function ProjectsPage() {
             <p className="m-0 text-[13px] text-ed-text-secondary">每个项目拥有独立的编辑器工作区与知识库，互不干扰</p>
           </div>
           <Button
-            className="ml-auto h-9 gap-1.5 px-4 text-[13px]"
+            className="ml-auto h-9 gap-1.5 px-4"
             disabled={creating}
             onClick={() => void createProject()}
           >
@@ -119,7 +119,7 @@ export function ProjectsPage() {
                   variant="outline"
                   size="sm"
                   asChild
-                  className="flex-none text-xs opacity-80 transition-opacity group-hover:opacity-100"
+                  className="flex-none opacity-80 transition-opacity group-hover:opacity-100"
                 >
                   <Link to="/editor/$projectId" params={{ projectId: p.id }}>
                     打开

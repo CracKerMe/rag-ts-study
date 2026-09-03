@@ -77,7 +77,7 @@ export function PlaygroundPage() {
           <Button variant="ghost" size="icon-lg" onClick={cycle} title={`主题：${THEME_LABEL[theme]}`} aria-label={`主题：${THEME_LABEL[theme]}`}>
             <ThemeIcon className="size-4" />
           </Button>
-          <Button variant="outline" size="lg" asChild className="group gap-1.5 border-ed-primary px-3.5 text-[13px] text-ed-primary transition-colors hover:bg-ed-primary hover:text-white">
+          <Button variant="outline" size="lg" asChild className="group gap-1.5 border-ed-primary px-3.5 text-ed-primary transition-colors hover:bg-ed-primary hover:text-white">
             <Link to="/projects" reloadDocument>
               <SparkleIcon className="size-4" />
               Agent Editor

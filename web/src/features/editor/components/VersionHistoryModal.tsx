@@ -6,6 +6,7 @@ import {
   fetchSnapshots,
   restoreSnapshot,
   type DocumentSnapshotSummary,
+  type SavedDocument,
 } from "@/features/editor/api/document";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,7 +53,7 @@ export function VersionHistoryModal({
   projectId: string;
   onClose: () => void;
   /** 恢复成功后通知外层把编辑器内容换成恢复后的正文 */
-  onRestored: (doc: { html: string; source: string | null; format: string | null; chunks: number }) => void;
+  onRestored: (doc: SavedDocument) => void;
 }) {
   const [snapshots, setSnapshots] = useState<DocumentSnapshotSummary[]>([]);
   const [loading, setLoading] = useState(false);

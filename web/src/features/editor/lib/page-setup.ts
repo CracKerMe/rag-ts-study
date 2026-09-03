@@ -1,4 +1,10 @@
 import { FONT_CATALOG } from '@/features/editor/lib/fonts';
+import {
+  DEFAULT_FOOTER,
+  DEFAULT_HEADER,
+  normalizeRunningBox,
+  type RunningBox,
+} from '@/features/editor/lib/running-head';
 
 /**
  * Word 式「页面设置」的领域模型：纸张 / 页边距 / 版式 / 缩进 / 行文风格 /
@@ -64,8 +70,6 @@ export interface PageConfig {
   /** 装订线：额外加到内侧（或顶部）的空白 */
   gutterMm: number;
   gutterPosition: 'left' | 'top';
-  /** 对称页边距（书籍装订）：奇偶页左右互换 */
-  mirrorMargins: boolean;
   /** 页眉/页脚距页边界 */
   headerMm: number;
   footerMm: number;
@@ -73,14 +77,6 @@ export interface PageConfig {
 }
 
 /* ---------------- 版式 ---------------- */
-
-export type BoxAlign = 'left' | 'center' | 'right';
-
-export interface RunningBox {
-  enabled: boolean;
-  text: string;
-  align: BoxAlign;
-}
 
 export interface LayoutConfig {
   /** 分栏数与栏间距 */
@@ -214,7 +210,6 @@ export const DEFAULT_PAGE_SETUP: PageSetup = {
     margins: presetMargins('normal'),
     gutterMm: 0,
     gutterPosition: 'left',
-    mirrorMargins: false,
     headerMm: 12.7,
     footerMm: 12.7,
     paperColor: '',
@@ -226,8 +221,8 @@ export const DEFAULT_PAGE_SETUP: PageSetup = {
     paperView: false,
     marginGuides: false,
     pageBreakGuides: false,
-    header: { enabled: false, text: '', align: 'center' },
-    footer: { enabled: false, text: '', align: 'center' },
+    header: { ...DEFAULT_HEADER },
+    footer: { ...DEFAULT_FOOTER },
   },
   typography: {
     baseFontFamily: '',
@@ -352,7 +347,7 @@ export const STYLE_PRESETS: StylePreset[] = [
     hint: '对称页边距、两端对齐、首行缩进、章节另起一页',
     apply: (s) => ({
       ...s,
-      page: { ...s.page, paper: 'b5', widthMm: 182, heightMm: 257, mirrorMargins: true, gutterMm: 8, margins: { top: 22, bottom: 22, left: 20, right: 20 } },
+      page: { ...s.page, paper: 'b5', widthMm: 182, heightMm: 257, gutterMm: 8, margins: { top: 22, bottom: 22, left: 20, right: 20 } },
       typography: {
         ...s.typography,
         baseFontFamily: song,
@@ -423,7 +418,7 @@ function fontOf(style: BlockStyle, base: string): string {
 }
 
 /** 一个段落级样式 → CSS 声明列表（不含选择器） */
-function blockDecls(style: BlockStyle, base: string, opts: { indentUnitEm?: boolean } = {}): string[] {
+function blockDecls(style: BlockStyle, base: string): string[] {
   const decls: string[] = [];
   const family = fontOf(style, base);
   if (family) decls.push(`font-family: ${family}`);
@@ -439,11 +434,10 @@ function blockDecls(style: BlockStyle, base: string, opts: { indentUnitEm?: bool
   decls.push(`margin-bottom: ${pt(style.spaceAfterPt)}`);
 
   // 缩进以「字符」为单位，即相对该段自身字号的 em——和 Word 的字符缩进语义一致
-  const unit = opts.indentUnitEm === false ? 'rem' : 'em';
-  decls.push(`text-indent: ${num(style.firstLineIndentChars)}${unit}`);
+  decls.push(`text-indent: ${num(style.firstLineIndentChars)}em`);
   const hanging = Math.max(0, -style.firstLineIndentChars);
-  decls.push(`margin-left: ${num(style.indentLeftChars + hanging)}${unit}`);
-  decls.push(`margin-right: ${num(style.indentRightChars)}${unit}`);
+  decls.push(`margin-left: ${num(style.indentLeftChars + hanging)}em`);
+  decls.push(`margin-right: ${num(style.indentRightChars)}em`);
   if (style.keepWithNext) decls.push('break-after: avoid', 'page-break-after: avoid');
   if (style.pageBreakBefore) decls.push('break-before: page', 'page-break-before: always');
   return decls;
@@ -518,8 +512,12 @@ export function buildPageSetupCss(setup: PageSetup, options: CssOptions = {}): s
 
   // ---- 正文段落（含引用、表格单元格里的段落） ----
   out.push(`${sel} p { ${bodyDecls.join('; ')}; }`);
-  // 表格与引用内部不该再吃一遍首行缩进，否则单元格里全是空半行
-  out.push(`${sel} td p, ${sel} th p, ${sel} li p { text-indent: 0; margin-left: 0; margin-right: 0; }`);
+  // 表格与列表内部不该再吃一遍首行缩进和段间距：
+  // 缩进会让单元格里全是空半行，段前间距会把单元格首行顶下去、和相邻单元格错位。
+  out.push(
+    `${sel} td p, ${sel} th p, ${sel} li p { text-indent: 0; margin-left: 0; margin-right: 0; margin-top: 0; }`,
+    `${sel} td p:last-child, ${sel} th p:last-child, ${sel} li p:last-child { margin-bottom: 0; }`,
+  );
 
   // ---- 列表 ----
   out.push(
@@ -547,25 +545,58 @@ export function buildPageSetupCss(setup: PageSetup, options: CssOptions = {}): s
     );
   }
 
+  // ---- 页眉 / 页脚 ----
+  out.push(...runningDecls(scope, layout.header, 'header'), ...runningDecls(scope, layout.footer, 'footer'));
+
+  // 「距边界」：Word 的语义是距纸张边界，而页眉/页脚在 DOM 里是版心头尾的兄弟节点，
+  // 天然落在页边距线上；差值取负就把它顶进页边距里，正好还原 Word 的位置。
+  // :not([data-paper-view="off"]) —— 关掉页面视图时没有 padding 可供顶入，
+  // 负外边距只会把页眉拽到容器外面；导出的 .ed-doc 不带这个属性，规则照常生效。
+  if (geometry) {
+    const box = `${scope}:not([data-paper-view="off"]) >`;
+    out.push(
+      `${box} .ed-run-header { margin-top: calc(${mm(page.headerMm)} - ${mm(resolved.margins.top)}); }`,
+      `${box} .ed-run-footer { margin-bottom: calc(${mm(page.footerMm)} - ${mm(resolved.margins.bottom)}); }`,
+    );
+  }
+
   return out.filter(Boolean).join('\n');
+}
+
+/**
+ * 一条页眉/页脚的样式：三格网格 + 自定义字号颜色 + 分隔线。
+ *
+ * 三格用 `1fr 1fr 1fr` 而不是 flex——等分之后中间那格的居中就是**页面的居中**，
+ * 不会因为左右两格字数不同而被推歪，这正是 Word 页眉的行为。
+ */
+function runningDecls(scope: string, box: RunningBox, kind: 'header' | 'footer'): string[] {
+  const sel = `${scope} > .ed-run-${kind}`;
+  const decls = [
+    'display: grid',
+    'grid-template-columns: 1fr 1fr 1fr',
+    'align-items: baseline',
+    'gap: 0 12px',
+    `font-size: ${pt(box.fontSizePt)}`,
+    'line-height: 1.5',
+  ];
+  if (box.color) decls.push(`color: ${box.color}`);
+  const line = kind === 'header' ? 'border-bottom' : 'border-top';
+  const pad = kind === 'header' ? 'padding-bottom' : 'padding-top';
+  decls.push(box.rule ? `${line}: 1px solid var(--ed-run-line, currentColor)` : `${line}: 0`);
+  decls.push(`${pad}: ${box.rule ? '6px' : '0'}`);
+  return [
+    `${sel} { ${decls.join('; ')}; }`,
+    `${sel} > .ed-run-left { text-align: left; }`,
+    `${sel} > .ed-run-center { text-align: center; }`,
+    `${sel} > .ed-run-right { text-align: right; }`,
+  ];
 }
 
 /** 打印 / 导出用的 @page 规则：真正决定纸张尺寸和页边距的是它 */
 export function buildPrintCss(setup: PageSetup): string {
-  const { page } = setup;
-  const r = resolvePage(page);
+  const r = resolvePage(setup.page);
   const m = r.margins;
-  if (!page.mirrorMargins) {
-    return `@page { size: ${mm(r.widthMm)} ${mm(r.heightMm)}; margin: ${mm(m.top)} ${mm(m.right)} ${mm(m.bottom)} ${mm(m.left)}; }`;
-  }
-  // 对称页边距：内侧（订口）在奇数页靠左、偶数页靠右
-  const inner = m.left;
-  const outer = m.right;
-  return [
-    `@page { size: ${mm(r.widthMm)} ${mm(r.heightMm)}; margin: ${mm(m.top)} ${mm(outer)} ${mm(m.bottom)} ${mm(inner)}; }`,
-    `@page :left { margin-left: ${mm(outer)}; margin-right: ${mm(inner)}; }`,
-    `@page :right { margin-left: ${mm(inner)}; margin-right: ${mm(outer)}; }`,
-  ].join('\n');
+  return `@page { size: ${mm(r.widthMm)} ${mm(r.heightMm)}; margin: ${mm(m.top)} ${mm(m.right)} ${mm(m.bottom)} ${mm(m.left)}; }`;
 }
 
 /* ---------------- 序列化 ---------------- */
@@ -578,8 +609,9 @@ export function normalizePageSetup(raw: unknown): PageSetup {
   const page = { ...d.page, ...(input.page ?? {}) };
   page.margins = { ...d.page.margins, ...(input.page?.margins ?? {}) };
   const layout = { ...d.layout, ...(input.layout ?? {}) };
-  layout.header = { ...d.layout.header, ...(input.layout?.header ?? {}) };
-  layout.footer = { ...d.layout.footer, ...(input.layout?.footer ?? {}) };
+  // 页眉页脚自己做迁移：旧版是「一段文字 + 对齐方式」，要落到新的三格结构里
+  layout.header = normalizeRunningBox(input.layout?.header, d.layout.header);
+  layout.footer = normalizeRunningBox(input.layout?.footer, d.layout.footer);
   const typography = { ...d.typography, ...(input.typography ?? {}) };
   typography.body = { ...d.typography.body, ...(input.typography?.body ?? {}) };
   typography.headings = {

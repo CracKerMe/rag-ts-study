@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { Link } from '@tanstack/react-router';
-import { FileTextIcon, QuestionIcon, SidebarSimpleIcon } from '@phosphor-icons/react';
+import { FileTextIcon, ListBulletsIcon, QuestionIcon, SidebarSimpleIcon } from '@phosphor-icons/react';
 import type { ThemePref } from '@/hooks/useTheme';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -45,12 +45,12 @@ export function TopBar({
   projectName,
   agentRailOpen,
   onToggleAgentRail,
+  outlineOpen,
+  onToggleOutline,
   onOpenHelp,
   onUploadDoc,
   onAddSource,
-  onExportMd,
-  onExportHtml,
-  onPrint,
+  onOpenExport,
   onOpenPageSetup,
   onScanDocument,
   onOpenVersionHistory,
@@ -62,12 +62,12 @@ export function TopBar({
   projectName: string;
   agentRailOpen: boolean;
   onToggleAgentRail: () => void;
+  outlineOpen: boolean;
+  onToggleOutline: () => void;
   onOpenHelp: () => void;
   onUploadDoc: (file: File) => void;
   onAddSource: () => void;
-  onExportMd: () => void;
-  onExportHtml: () => void;
-  onPrint: () => void;
+  onOpenExport: () => void;
   onOpenPageSetup: () => void;
   onScanDocument: () => void;
   onOpenVersionHistory: () => void;
@@ -126,10 +126,8 @@ export function TopBar({
             { key: 'scan', content: 'AI 审阅全文…', onSelect: onScanDocument },
             { key: 'version-history', content: '版本历史…', onSelect: onOpenVersionHistory },
             { key: 'glossary', content: '术语表与风格…', onSelect: onOpenGlossary },
-            { key: 'export-md', content: '导出为 Markdown', onSelect: onExportMd },
-            { key: 'export-html', content: '导出为 HTML', onSelect: onExportHtml },
+            { key: 'export', content: '导出…', onSelect: onOpenExport },
             { key: 'page-setup', content: '页面设置…', onSelect: onOpenPageSetup },
-            { key: 'print', content: '打印 / 导出 PDF…', onSelect: onPrint },
           ]}
         />
       </DropGroup>
@@ -160,8 +158,23 @@ export function TopBar({
       <Button
         type="button"
         variant="outline"
+        size="icon"
         className={cn(
-          'flex-none gap-1.5 border-ed-border px-2.5 text-[12.5px] font-semibold text-ed-text hover:border-ed-border-strong hover:bg-ed-panel-sunk sm:px-3',
+          'flex-none border-ed-border text-ed-text hover:border-ed-border-strong hover:bg-ed-panel-sunk',
+          outlineOpen ? 'bg-ed-primary-soft text-ed-primary' : 'bg-ed-panel',
+        )}
+        aria-pressed={outlineOpen}
+        title={outlineOpen ? '收起大纲（⌘⇧O）' : '展开大纲（⌘⇧O）'}
+        onClick={onToggleOutline}
+      >
+        <ListBulletsIcon className="h-4 w-4" aria-hidden="true" />
+      </Button>
+
+      <Button
+        type="button"
+        variant="outline"
+        className={cn(
+          'flex-none gap-1.5 border-ed-border px-2.5 font-semibold text-ed-text hover:border-ed-border-strong hover:bg-ed-panel-sunk sm:px-3',
           agentRailOpen ? 'bg-ed-primary-soft text-ed-primary' : 'bg-ed-panel',
         )}
         aria-pressed={agentRailOpen}

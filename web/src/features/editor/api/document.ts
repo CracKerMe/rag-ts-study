@@ -10,6 +10,15 @@ export interface SavedDocument {
   source: string | null;
   format: string | null;
   chunks: number;
+  /** 服务端记下的落盘时间，状态栏的「已保存 hh:mm」用的就是它 */
+  updatedAt: number;
+}
+
+export interface SaveDocumentPatch {
+  html: string;
+  source?: string;
+  format?: string;
+  chunks?: number;
 }
 
 /** 编辑器挂载时加载该项目上次保存的正文（若从未保存过则为 null） */
@@ -20,18 +29,26 @@ export async function fetchDocument(projectId: string): Promise<SavedDocument | 
   return data.document ?? null;
 }
 
-/** 编辑器自动保存正文（防抖调用）；不传 source/format/chunks 时沿用上次保存的值 */
+/**
+ * 编辑器自动保存正文（防抖调用）；不传 source/format/chunks 时沿用上次保存的值。
+ *
+ * keepalive：页面正在关闭/隐藏时发的那一次兜底保存要带上它，
+ * 否则请求会随文档一起被浏览器取消，最后一段输入就没了。
+ */
 export async function saveDocument(
   projectId: string,
-  patch: { html: string; source?: string; format?: string; chunks?: number },
-): Promise<void> {
+  patch: SaveDocumentPatch,
+  options: { keepalive?: boolean } = {},
+): Promise<SavedDocument> {
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/document`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
+    keepalive: options.keepalive,
   });
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  const data = (await res.json().catch(() => ({}))) as { error?: string; document?: SavedDocument };
+  if (!res.ok || !data.document) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.document;
 }
 
 /** 将用户已经确认的当前正文重新分块并更新知识库索引。 */

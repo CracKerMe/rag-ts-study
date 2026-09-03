@@ -23,6 +23,13 @@ import {
   type PageSetup,
   type PaperKey,
 } from '@/features/editor/lib/page-setup';
+import {
+  RUNNING_FIELDS,
+  RUNNING_SLOTS,
+  renderRunningText,
+  type RunningBox,
+  type RunningContext,
+} from '@/features/editor/lib/running-head';
 import { FontPicker } from '@/components/common/FontPicker';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -62,7 +69,7 @@ function Num({
     <span className="relative flex items-center">
       <Input
         type="number"
-        className="h-8 pr-9 text-[12.5px]"
+        className="h-8 pr-9"
         value={Number.isFinite(value) ? value : 0}
         step={step}
         min={min}
@@ -121,7 +128,7 @@ function Seg<T extends string>({
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'flex h-6.5 flex-1 items-center justify-center gap-1 rounded-md px-2 text-[11.5px] font-semibold transition-colors',
+            'flex h-6 flex-1 items-center justify-center gap-1 rounded-md px-2 text-[11.5px] font-semibold transition-colors',
             value === o.value ? 'bg-ed-primary text-white shadow-[0_2px_6px_rgba(91,84,214,0.28)]' : 'text-ed-text-secondary hover:bg-ed-panel',
           )}
         >
@@ -148,7 +155,14 @@ function Section({ title, children, cols = 3 }: { title: string; children: React
   return (
     <section className="flex flex-col gap-2">
       <h4 className="text-[11px] font-bold tracking-wide text-ed-text-faint uppercase">{title}</h4>
-      <div className={cn('grid gap-2.5', cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : 'grid-cols-3')}>{children}</div>
+        <div
+        className={cn(
+          'grid gap-2.5',
+          cols === 1 ? 'grid-cols-1' : cols === 2 ? 'grid-cols-2' : cols === 4 ? 'grid-cols-4' : 'grid-cols-3',
+        )}
+      >
+        {children}
+      </div>
     </section>
   );
 }
@@ -205,7 +219,7 @@ function BlockStyleForm({
               value={style.color || '#16181f'}
               onChange={(e) => onChange({ color: e.target.value })}
             />
-            <Input className="h-8 text-[12px]" value={style.color} placeholder="继承" onChange={(e) => onChange({ color: e.target.value })} />
+            <Input className="h-8" value={style.color} placeholder="继承" onChange={(e) => onChange({ color: e.target.value })} />
           </div>
         </Field>
       </Section>
@@ -225,7 +239,7 @@ function BlockStyleForm({
                 aria-pressed={style[key]}
                 onClick={() => onChange({ [key]: !style[key] } as Partial<BlockStyle>)}
                 className={cn(
-                  'h-6.5 flex-1 rounded-md text-[12px] font-bold transition-colors',
+                  'h-6 flex-1 rounded-md text-[12px] font-bold transition-colors',
                   key === 'italic' && 'italic',
                   key === 'underline' && 'underline',
                   style[key] ? 'bg-ed-primary text-white' : 'text-ed-text-secondary hover:bg-ed-panel',
@@ -275,6 +289,111 @@ function BlockStyleForm({
   );
 }
 
+/* ---------------- 页眉 / 页脚 ---------------- */
+
+const SLOT_PLACEHOLDER: Record<'header' | 'footer', Record<string, string>> = {
+  header: { left: '例如：{project}', center: '例如：{title}', right: '例如：{date}' },
+  footer: { left: '例如：内部资料，请勿外传', center: '', right: '例如：第 {page} 页 / 共 {pages} 页' },
+};
+
+/**
+ * 一条页眉或页脚的编辑器：三格文本 + 字段变量 + 字号/颜色/分隔线。
+ *
+ * 三格而不是「一段文字 + 对齐方式」，是因为「项目名 … 文档名 … 日期」这种最常见的排法
+ * 用后者根本排不出来；字段变量则让页眉不必手抄文档名，改名之后自己跟着变。
+ * 表单正下方直接给一条实时预览——页眉是少数「填的时候看不见效果」的设置，
+ * 而它又恰好长在纸张最顶端，填错了要滚很远才发现。
+ */
+function RunningForm({
+  kind,
+  box,
+  preview,
+  onChange,
+}: {
+  kind: 'header' | 'footer';
+  box: RunningBox;
+  preview: RunningContext;
+  onChange: (patch: Partial<RunningBox>) => void;
+}) {
+  const [focused, setFocused] = useState<'left' | 'center' | 'right'>('left');
+  const title = kind === 'header' ? '页眉' : '页脚';
+
+  /** 插入字段：落到最后一个获得焦点的格子里，省得用户先点框再点字段 */
+  const insert = (token: string): void => onChange({ [focused]: `${box[focused]}${token}` } as Partial<RunningBox>);
+
+  return (
+    <Section title={title} cols={1}>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <Toggle label={`启用${title}`} checked={box.enabled} onChange={(v) => onChange({ enabled: v })} />
+          <Toggle label="分隔线" checked={box.rule} onChange={(v) => onChange({ rule: v })} />
+          <label className="flex items-center gap-1.5 text-[11.5px] font-semibold text-ed-text-secondary">
+            字号
+            <div className="w-24">
+              <Num value={box.fontSizePt} onChange={(n) => onChange({ fontSizePt: n })} step={0.5} min={5} max={24} unit="pt" />
+            </div>
+          </label>
+          <label className="flex items-center gap-1.5 text-[11.5px] font-semibold text-ed-text-secondary">
+            颜色
+            <input
+              type="color"
+              className="h-7 w-9 cursor-pointer rounded border border-ed-border bg-ed-panel p-0.5"
+              value={box.color || '#8a8f9c'}
+              onChange={(e) => onChange({ color: e.target.value })}
+            />
+            <Button type="button" variant="outline" size="xs" onClick={() => onChange({ color: '' })}>
+              跟随主题
+            </Button>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {RUNNING_SLOTS.map((slot) => (
+            <Field key={slot.key} label={slot.label}>
+              <Input
+                className="h-8"
+                value={box[slot.key]}
+                placeholder={SLOT_PLACEHOLDER[kind][slot.key]}
+                onFocus={() => setFocused(slot.key)}
+                onChange={(e) => onChange({ [slot.key]: e.target.value } as Partial<RunningBox>)}
+              />
+            </Field>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-ed-text-faint">插入字段（写进「{RUNNING_SLOTS.find((s) => s.key === focused)?.label}」格）：</span>
+          {RUNNING_FIELDS.map((f) => (
+            <button
+              key={f.token}
+              type="button"
+              title={`${f.token} — ${f.hint}`}
+              onClick={() => insert(f.token)}
+              className="rounded-md border border-ed-border bg-ed-panel-soft px-2 py-0.5 text-[11px] font-semibold text-ed-text-secondary transition-colors hover:border-ed-primary hover:text-ed-primary"
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="rounded-lg border border-dashed border-ed-border bg-ed-panel-sunk px-3 py-2">
+          <div className="mb-1 text-[10.5px] text-ed-text-faint">预览</div>
+          <div
+            className="grid grid-cols-3 items-baseline gap-x-3"
+            style={{ fontSize: `${box.fontSizePt}pt`, color: box.color || 'var(--color-ed-text-faint)' }}
+          >
+            {RUNNING_SLOTS.map((slot, i) => (
+              <span key={slot.key} className={cn('min-w-0 truncate', ['text-left', 'text-center', 'text-right'][i])}>
+                {renderRunningText(box[slot.key], preview)}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 /* ---------------- 纸张缩略预览 ---------------- */
 
 function PagePreview({ setup }: { setup: PageSetup }) {
@@ -286,8 +405,15 @@ function PagePreview({ setup }: { setup: PageSetup }) {
     <div className="flex flex-col items-center gap-1.5">
       <div
         className="relative rounded-[2px] border border-ed-border bg-white shadow-[0_4px_14px_rgba(24,30,60,0.14)]"
-        style={{ width: `${w}px`, height: `${h}px` }}
+        style={{ width: `${w}px`, height: `${h}px`, background: setup.page.paperColor || undefined }}
       >
+        {/* 页眉/页脚位置线：这两个值改的是「距纸张边界多少」，画在纸上才看得出它们在页边距里的位置 */}
+        {setup.layout.header.enabled && (
+          <div className="absolute inset-x-0 border-t border-dotted border-ed-accent" style={{ top: `${setup.page.headerMm * scale}px` }} />
+        )}
+        {setup.layout.footer.enabled && (
+          <div className="absolute inset-x-0 border-t border-dotted border-ed-accent" style={{ bottom: `${setup.page.footerMm * scale}px` }} />
+        )}
         <div
           className="absolute border border-dashed border-ed-primary/45 bg-ed-primary/6"
           style={{
@@ -320,17 +446,21 @@ function PagePreview({ setup }: { setup: PageSetup }) {
 export function PageSetupDialog({
   open,
   setup,
+  runningContext,
   onChange,
   onReset,
   onClose,
 }: {
   open: boolean;
   setup: PageSetup;
+  /** 页眉页脚预览要用真实的文档名 / 项目名 / 页数，填的时候就能看出字段展开成什么 */
+  runningContext: RunningContext;
   onChange: (next: PageSetup) => void;
   onReset: () => void;
   onClose: () => void;
 }) {
   const [level, setLevel] = useState<HeadingLevel>('h1');
+  const previewContext = runningContext;
 
   const patchPage = (patch: Partial<PageSetup['page']>): void => onChange({ ...setup, page: { ...setup.page, ...patch } });
   const patchMargins = (patch: Partial<PageSetup['page']['margins']>): void =>
@@ -421,7 +551,7 @@ export function PageSetupDialog({
                         onChange={(e) => patchPage({ paperColor: e.target.value })}
                       />
                       <Input
-                        className="h-8 text-[12px]"
+                        className="h-8"
                         value={setup.page.paperColor}
                         placeholder="继承"
                         onChange={(e) => patchPage({ paperColor: e.target.value })}
@@ -437,10 +567,10 @@ export function PageSetupDialog({
                   <Field label="下">
                     <Num value={setup.page.margins.bottom} onChange={(n) => patchMargins({ bottom: n })} step={1} min={0} max={120} unit="mm" />
                   </Field>
-                  <Field label="左（内侧）">
+                  <Field label="左">
                     <Num value={setup.page.margins.left} onChange={(n) => patchMargins({ left: n })} step={1} min={0} max={120} unit="mm" />
                   </Field>
-                  <Field label="右（外侧）">
+                  <Field label="右">
                     <Num value={setup.page.margins.right} onChange={(n) => patchMargins({ right: n })} step={1} min={0} max={120} unit="mm" />
                   </Field>
                 </Section>
@@ -484,14 +614,6 @@ export function PageSetupDialog({
                   <Field label="页脚距边界">
                     <Num value={setup.page.footerMm} onChange={(n) => patchPage({ footerMm: n })} step={1} min={0} max={60} unit="mm" />
                   </Field>
-                  <div className="col-span-2">
-                    <Toggle
-                      label="对称页边距"
-                      hint="书籍装订：奇偶页内外侧互换（打印时生效）"
-                      checked={setup.page.mirrorMargins}
-                      onChange={(v) => patchPage({ mirrorMargins: v })}
-                    />
-                  </div>
                 </Section>
               </div>
 
@@ -552,51 +674,24 @@ export function PageSetupDialog({
                 />
               </Section>
 
-              <Section title="页眉" cols={3}>
-                <Toggle label="启用页眉" checked={setup.layout.header.enabled} onChange={(v) => patchLayout({ header: { ...setup.layout.header, enabled: v } })} />
-                <Field label="页眉文字">
-                  <Input
-                    className="h-8 text-[12.5px]"
-                    value={setup.layout.header.text}
-                    placeholder="例如：项目周报"
-                    onChange={(e) => patchLayout({ header: { ...setup.layout.header, text: e.target.value } })}
-                  />
-                </Field>
-                <Field label="对齐">
-                  <Seg
-                    value={setup.layout.header.align}
-                    onChange={(v) => patchLayout({ header: { ...setup.layout.header, align: v } })}
-                    options={[
-                      { value: 'left', label: '左' },
-                      { value: 'center', label: '中' },
-                      { value: 'right', label: '右' },
-                    ]}
-                  />
-                </Field>
-              </Section>
-
-              <Section title="页脚" cols={3}>
-                <Toggle label="启用页脚" checked={setup.layout.footer.enabled} onChange={(v) => patchLayout({ footer: { ...setup.layout.footer, enabled: v } })} />
-                <Field label="页脚文字">
-                  <Input
-                    className="h-8 text-[12.5px]"
-                    value={setup.layout.footer.text}
-                    placeholder="例如：内部资料，请勿外传"
-                    onChange={(e) => patchLayout({ footer: { ...setup.layout.footer, text: e.target.value } })}
-                  />
-                </Field>
-                <Field label="对齐">
-                  <Seg
-                    value={setup.layout.footer.align}
-                    onChange={(v) => patchLayout({ footer: { ...setup.layout.footer, align: v } })}
-                    options={[
-                      { value: 'left', label: '左' },
-                      { value: 'center', label: '中' },
-                      { value: 'right', label: '右' },
-                    ]}
-                  />
-                </Field>
-              </Section>
+              <p className="rounded-lg border border-ed-border bg-ed-panel-soft px-3 py-2 text-[11.5px] leading-relaxed text-ed-text-secondary">
+                页眉页脚是<b>左 / 中 / 右三格</b>，各写各的；花括号字段会自动求值。
+                <br />
+                <b>{'{pages}'}</b> 按版心高度估算；<b>{'{page}'}</b> 在编辑器与导出 HTML 里恒为 <b>1</b>——
+                两者都是连续长页、没有真正的分页，逐页页码需要分页引擎才能给出。要页码请用浏览器打印对话框自带的页眉页脚。
+              </p>
+              <RunningForm
+                kind="header"
+                box={setup.layout.header}
+                preview={previewContext}
+                onChange={(patch) => patchLayout({ header: { ...setup.layout.header, ...patch } })}
+              />
+              <RunningForm
+                kind="footer"
+                box={setup.layout.footer}
+                preview={previewContext}
+                onChange={(patch) => patchLayout({ footer: { ...setup.layout.footer, ...patch } })}
+              />
             </div>
           </TabsContent>
 

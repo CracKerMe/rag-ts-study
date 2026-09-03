@@ -360,7 +360,7 @@ export const ReviewLayer = forwardRef<
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-auto flex-none rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text"
+                  className="h-auto flex-none rounded-lg px-2.5 py-1.5 font-bold text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text"
                   title={`换一种写法（${(active.variantIndex ?? 0) + 1}/${active.variantsHtml.length}）`}
                   onClick={cycleVariant}
                 >
@@ -372,7 +372,7 @@ export const ReviewLayer = forwardRef<
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="h-auto flex-none rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text"
+                  className="h-auto flex-none rounded-lg px-2.5 py-1.5 font-bold text-ed-text-secondary hover:bg-ed-panel-sunk hover:text-ed-text"
                   title="编辑候选文本后再采纳"
                   onClick={() => setEditing(true)}
                 >
@@ -384,7 +384,7 @@ export const ReviewLayer = forwardRef<
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-auto rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold text-ed-text hover:bg-ed-danger-bg hover:text-ed-danger"
+                className="h-auto rounded-lg px-2.5 py-1.5 font-bold text-ed-text hover:bg-ed-danger-bg hover:text-ed-danger"
                 title="拒绝（恢复原文）"
                 onClick={() => void reject()}
               >
@@ -394,7 +394,7 @@ export const ReviewLayer = forwardRef<
                 type="button"
                 variant="default"
                 size="sm"
-                className="h-auto rounded-lg bg-ed-success px-2.5 py-1.5 text-[12.5px] font-bold text-white hover:bg-[#12805d]"
+                className="h-auto rounded-lg bg-ed-success px-2.5 py-1.5 font-bold text-white hover:bg-[#12805d]"
                 title="采纳（采用新文）"
                 onClick={accept}
               >
@@ -404,7 +404,7 @@ export const ReviewLayer = forwardRef<
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-auto rounded-lg px-2.5 py-1.5 text-[12.5px] font-bold text-ed-text-faint hover:bg-ed-panel-sunk"
+                className="h-auto rounded-lg px-2.5 py-1.5 font-bold text-ed-text-faint hover:bg-ed-panel-sunk"
                 title="收起"
                 onClick={hide}
               >

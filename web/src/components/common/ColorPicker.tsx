@@ -52,7 +52,7 @@ export function ColorPicker({
         {/* 触发器保持和其余按钮一样的单行居中，颜色指示条改成绝对定位贴底，
            这样图标本身的视觉重心和相邻按钮对齐，不会因为多出一行内容而显得偏上 */}
         <DropdownMenuTrigger
-          className="relative inline-flex h-8 items-center gap-0.5 rounded-lg border border-transparent px-1.5 text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]"
+          className="relative inline-flex h-8 items-center gap-0.5 rounded-lg border border-transparent px-1.5 text-[12px] text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]"
           title={tooltip}
           data-tooltip={tooltip}
         >
@@ -67,7 +67,7 @@ export function ColorPicker({
           <button
             type="button"
             onClick={onClear}
-            className="mb-2 flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[12.5px] font-medium text-ed-text-secondary transition-colors hover:bg-ed-panel-sunk hover:text-ed-text"
+            className="mb-2 flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-[12px] font-medium text-ed-text-secondary transition-colors hover:bg-ed-panel-sunk hover:text-ed-text"
           >
             <span className="grid size-5 flex-none place-items-center rounded-md border border-dashed border-ed-border-strong bg-ed-panel text-[10px] text-ed-text-faint">A</span>
             {clearLabel}

@@ -560,7 +560,7 @@ export function AddSourceModal({
                   }}
                 />
                 <select
-                  className="h-9 rounded-md border border-ed-border bg-ed-panel px-2 text-[12.5px] text-ed-text hover:border-ed-border-strong focus:border-ed-accent focus:outline-none"
+                  className="h-8 rounded-lg border border-ed-border bg-ed-panel px-2 text-[12.5px] text-ed-text hover:border-ed-border-strong focus:border-ed-accent focus:outline-none"
                   value={webFiletype}
                   onChange={(e) =>
                     setWebFiletype(e.target.value as typeof webFiletype)

@@ -118,12 +118,12 @@ export function ChatPanel({
           autoComplete="off"
         />
         {busy ? (
-          <Button variant="outline" size="lg" className="h-10 gap-1.5 px-4 text-sm" onClick={onStop}>
+          <Button variant="outline" size="lg" className="h-10 gap-1.5 px-4" onClick={onStop}>
             <StopIcon className="size-4" weight="fill" />
             停止
           </Button>
         ) : (
-          <Button size="lg" className="h-10 gap-1.5 px-4 text-sm" disabled={!canSend} onClick={() => send()}>
+          <Button size="lg" className="h-10 gap-1.5 px-4" disabled={!canSend} onClick={() => send()}>
             <PaperPlaneRightIcon className="size-4" />
             发送
           </Button>

@@ -58,7 +58,7 @@ export function FontSizePicker({
         type="button"
         title="减小字号"
         onClick={() => step(-1)}
-        className="hidden size-7 flex-none place-items-center rounded-lg text-ed-text-secondary transition-colors hover:bg-ed-primary-tint hover:text-ed-text 2xl:grid"
+        className="hidden size-8 flex-none place-items-center rounded-lg text-ed-text-secondary transition-colors hover:bg-ed-primary-tint hover:text-ed-text 2xl:grid"
       >
         <MinusIcon className="size-3.5" weight="bold" />
       </button>
@@ -67,9 +67,9 @@ export function FontSizePicker({
         <div className="relative flex-none">
           <DropdownMenuTrigger
             title={`字号${currentPt ? `：${currentPt}pt` : '：跟随页面设置'}`}
-            className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-transparent px-1.5 text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]"
+            className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-transparent px-1.5 text-[12px] text-ed-text-secondary outline-none transition-colors hover:bg-ed-primary-tint hover:text-ed-text focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]"
           >
-            <span className={cn('min-w-[26px] text-[12.5px] font-semibold tabular-nums', !currentPt && 'opacity-60')}>
+            <span className={cn('min-w-[26px] text-[12px] font-semibold tabular-nums', !currentPt && 'opacity-60')}>
               {shownPt ? String(shownPt) : '—'}
             </span>
             <CaretDownIcon className="h-[11px] w-[11px] flex-none" weight="bold" />
@@ -80,7 +80,7 @@ export function FontSizePicker({
               type="button"
               onClick={() => onChange(null)}
               className={cn(
-                'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
+                'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors',
                 !currentPt ? 'bg-ed-primary-soft text-ed-primary' : 'text-ed-text-secondary hover:bg-ed-panel-sunk',
               )}
             >
@@ -95,7 +95,7 @@ export function FontSizePicker({
                   type="button"
                   onClick={() => onChange(`${s.pt}pt`)}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
+                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors',
                     currentPt === s.pt ? 'bg-ed-primary-soft text-ed-primary' : 'text-ed-text hover:bg-ed-panel-sunk',
                   )}
                 >
@@ -137,7 +137,7 @@ export function FontSizePicker({
         type="button"
         title="增大字号"
         onClick={() => step(1)}
-        className="hidden size-7 flex-none place-items-center rounded-lg text-ed-text-secondary transition-colors hover:bg-ed-primary-tint hover:text-ed-text 2xl:grid"
+        className="hidden size-8 flex-none place-items-center rounded-lg text-ed-text-secondary transition-colors hover:bg-ed-primary-tint hover:text-ed-text 2xl:grid"
       >
         <PlusIcon className="size-3.5" weight="bold" />
       </button>

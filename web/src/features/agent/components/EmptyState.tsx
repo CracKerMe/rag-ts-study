@@ -46,7 +46,7 @@ export const EmptyState = memo(function EmptyState({
 
       <Button
         type="button"
-        className="mt-3 h-9 w-full gap-1.5 rounded-[10px] bg-ed-primary text-[13px] font-semibold text-white hover:bg-ed-primary-hover disabled:opacity-60"
+        className="mt-3 h-9 w-full gap-1.5 rounded-[10px] bg-ed-primary font-semibold text-white hover:bg-ed-primary-hover disabled:opacity-60"
         disabled={busy}
         onClick={() => run(ANALYZE_PROMPT)}
       >
@@ -66,7 +66,7 @@ export const EmptyState = memo(function EmptyState({
             <button
               type="button"
               disabled={busy}
-              className="group flex w-full items-center gap-2.5 rounded-[10px] border border-ed-border-soft bg-ed-panel-soft px-2.5 py-2 text-left transition-colors hover:border-[rgba(91,91,214,0.3)] hover:bg-ed-primary-tint disabled:pointer-events-none disabled:opacity-60"
+              className="group flex w-full items-center gap-2.5 rounded-[10px] border border-ed-border-soft bg-ed-panel-soft px-2.5 py-2 text-[12px] text-left transition-colors hover:border-[rgba(91,91,214,0.3)] hover:bg-ed-primary-tint disabled:pointer-events-none disabled:opacity-60"
               onClick={() => run(prompt)}
             >
               <span className="flex h-7 w-7 flex-none items-center justify-center rounded-[8px] bg-ed-primary-soft text-ed-primary">
@@ -86,7 +86,8 @@ export const EmptyState = memo(function EmptyState({
       </ul>
 
       <div className="mt-3 text-center text-[11.5px] text-ed-text-faint">
-        先在文档里选中一段文字，Agent 会只针对选区回答；切到<b className="font-semibold text-ed-text">问答</b>模式可以只提问，不改文档。
+        选中正文里的一段话按 <b className="font-semibold text-ed-text">⌘K</b>，就在选区旁边直接下指令；
+        输入框里打 <b className="font-semibold text-ed-text">@</b> 可以指定这一轮只看哪份资料。
       </div>
     </div>
   );

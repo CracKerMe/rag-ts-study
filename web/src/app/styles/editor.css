@@ -194,19 +194,50 @@
  */
 .ed-paper {
   position: relative;
-  width: var(--ed-page-w, 720px);
-  max-width: 100%;
-  margin: 0 auto;
+  /* 纸张的实际排布宽度：页面视图开着时是整张纸，关掉时只剩版心（见下面的 off 分支）。
+     两处都从这一个变量取值，居中和最小宽度才不会和实际宽度对不上。 */
+  --ed-paper-w: var(--ed-page-w, 720px);
+  width: var(--ed-paper-w);
+  /* 刻意不设 max-width：纸宽是 mm，页边距 padding 也是 mm，一旦让纸被容器压窄，
+     padding 却纹丝不动，被压掉的全是版心——正文会比页面设置声明的窄一大截。
+     装不下时按 Word / Docs 的做法保住版心、让容器横向滚动。 */
+  min-width: min(var(--ed-paper-w), 360px);
+  /* 居中，但装不下时靠左而不是溢出到不可滚动的左侧：
+     `margin: 0 auto` 在子元素比容器宽时会把左半边推到滚动范围之外，永远够不着。 */
+  margin-block: 0;
+  margin-inline: max(0px, calc((100% - var(--ed-paper-w)) / 2));
   padding: var(--ed-page-mt, 0) var(--ed-page-mr, 0) var(--ed-page-mb, 0) var(--ed-page-ml, 0);
+  /* 纸张颜色和「页面视图」解绑：用户明确挑了一个纸色，就该是写字的那块底色，
+     不该因为关掉页面视图（少画一圈投影和留白）而悄悄退回主题色。
+     没挑过（--ed-paper-bg 未定义）时才回落——页面视图开着回落到面板色，关着保持透明。 */
+  background-color: var(--ed-paper-bg, transparent);
 }
-/* 页面视图关掉时不画纸，只保留版心宽度与左右留白，免得平时被投影框住 */
+/* 正文区按自身宽度（而不是窗口宽度）决定放不放得下大纲：
+   大纲 + 纸张 + Agent 侧栏三者抢宽度时，该让路的是大纲，不是正文。
+   容器标记刻意挂在内层而不是 .editor-pane 上——inline-size 容器会带上 layout
+   containment，把 SelectionBubble / ReviewLayer 的 position:fixed 锚到面板上而不是视口。 */
+.ed-editor-body {
+  container-type: inline-size;
+}
+@container (max-width: 680px) {
+  .ed-outline {
+    display: none;
+  }
+}
+
+/* 页面视图关掉时不画纸，就只排版心本身：页边距既然没有纸面可依附，
+   再以 padding 形式占着位就纯粹是白边——左右各吃掉几厘米，看起来跟页面设置对不上。 */
 .ed-paper[data-paper-view="off"] {
-  padding-top: 0;
-  padding-bottom: 0;
+  --ed-paper-w: max(0px, calc(var(--ed-page-w, 720px) - var(--ed-page-ml, 0px) - var(--ed-page-mr, 0px)));
+  padding: 0;
 }
 .ed-paper[data-paper-view="on"] {
   min-height: var(--ed-page-h, auto);
   background-color: var(--ed-paper-bg, var(--color-ed-panel));
+  /* 纸张有了固定高度，页脚才谈得上「距下边界多少」——用列向 flex 把它压到纸的底部，
+     正文吃掉中间剩下的高度。页面视图关掉时纸高本来就是内容高，不需要这一层。 */
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--color-ed-border);
   border-radius: 2px;
   box-shadow: 0 8px 30px rgba(24, 30, 60, 0.12);
@@ -232,21 +263,26 @@
   pointer-events: none;
   z-index: 0;
 }
+.ed-paper[data-paper-view="on"] > #editor {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 页眉/页脚：三格网格、字号、颜色、分隔线开关、「距边界多少」全部来自
+   usePageSetup 注入的 `.ed-paper > .ed-run-header/.ed-run-footer` 规则——
+   导出 HTML 复用的是同一份编译产物，屏幕与导出才不会各长各的。
+   这里只留主题相关的默认色，以及两条不该进编译产物的间隔。 */
 .ed-paper-running {
+  flex: none;
   color: var(--color-ed-text-faint);
-  font-size: 11px;
   letter-spacing: 0.02em;
+  --ed-run-line: var(--color-ed-border-soft);
 }
-.ed-paper-header {
-  margin-bottom: 10px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--color-ed-border-soft);
+.ed-paper-running > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.ed-paper-footer {
-  margin-top: 14px;
-  padding-top: 6px;
-  border-top: 1px solid var(--color-ed-border-soft);
-}
+.ed-paper-running.ed-run-header { margin-bottom: 10px; }
+.ed-paper-running.ed-run-footer { margin-top: 14px; }
 
 /* ---------- 打印 / 导出 PDF：只留纸面，页边距交给 @page ---------- */
 @media print {
@@ -262,6 +298,7 @@
   }
   .editor-scroll { overflow: visible !important; padding: 0 !important; }
   .ed-paper {
+    display: block !important;
     width: auto !important;
     max-width: none !important;
     min-height: 0 !important;
@@ -272,6 +309,10 @@
     background-image: none !important;
   }
   .ed-paper::before { display: none !important; }
+  /* 页眉/页脚的「距边界」是顶进 .ed-paper 的 padding 实现的；打印时 padding 归零、
+     页边距改由 @page 提供，那份负外边距会把它们挤到纸面之外。 */
+  .ed-paper > .ed-run-header { margin-top: 0 !important; }
+  .ed-paper > .ed-run-footer { margin-bottom: 0 !important; }
   .ProseMirror .ai-ghost, .ProseMirror .lint-underline { text-decoration: none !important; border-bottom: 0 !important; }
 }
 
@@ -319,4 +360,15 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* 查找命中：普通命中用淡黄底，当前停留的那一处用主色描边突出，
+   两者都只加背景不改字距，避免高亮出现时正文重新排版跳动 */
+.search-hit {
+  background: rgba(233, 178, 30, 0.28);
+  border-radius: 2px;
+}
+.search-hit-active {
+  background: rgba(91, 84, 214, 0.3);
+  box-shadow: 0 0 0 1.5px var(--color-ed-primary);
 }

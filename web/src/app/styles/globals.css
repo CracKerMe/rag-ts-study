@@ -177,12 +177,6 @@ body {
   margin: 0;
 }
 
-button,
-input,
-textarea {
-  font: inherit;
-}
-
 .route-error {
   display: grid;
   min-height: 100vh;

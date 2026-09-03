@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 
-import type { AgentMode, AgentPreset } from "@/types/agent";
+import type { AgentMode, AgentPreset, SessionSummary } from "@/types/agent";
 
 import { fetchPresets } from "@/features/agent-presets/api/presets";
 import { PresetSettingsDialog } from "@/features/agent-presets/components/PresetSettingsDialog";
 import { loadPresetId, savePresetId } from "@/features/agent-presets/lib/preset-storage";
 import { SandboxPanel } from "@/features/agent-sandbox/components/SandboxPanel";
 import { AgentRail } from "@/features/agent/components/AgentRail";
+import { deleteSession } from "@/features/agent/api/sessions";
 import { fetchCustomActions } from "@/features/custom-actions/api/custom-actions";
 import { CustomActionsDialog } from "@/features/custom-actions/components/CustomActionsDialog";
 import { toSelectionAction } from "@/features/custom-actions/lib/to-selection-action";
 import type { CustomQuickAction } from "@/types/agent";
-import { fetchDocument, reindexDocument, saveDocument, type SavedDocument } from "@/features/editor/api/document";
+import { fetchDocument, reindexDocument, type SavedDocument } from "@/features/editor/api/document";
 import { getCleanHTML } from "@/features/editor/lib/clean-html";
 import { useAgentRail } from "@/features/agent/hooks/useAgentRail";
 import { useAgentRunner } from "@/features/agent/hooks/useAgentRunner";
@@ -26,11 +27,16 @@ import type { ReviewLayerHandle } from "@/features/editor/components/ReviewLayer
 import type { SelectionBubbleHandle } from "@/features/editor/components/SelectionBubble";
 import { listSuggestions } from "@/features/editor/extensions/ai-suggestion";
 import { useCommandPalette } from "@/features/editor/hooks/useCommandPalette";
+import { useAutoSave } from "@/features/editor/hooks/useAutoSave";
 import { useDocIo } from "@/features/editor/hooks/useDocIo";
 import { useDocStats } from "@/features/editor/hooks/useDocStats";
 import { useEditorInstance } from "@/features/editor/hooks/useEditorInstance";
 import { useEditorShortcuts } from "@/features/editor/hooks/useEditorShortcuts";
+import { usePageEstimate } from "@/features/editor/hooks/usePageEstimate";
 import { usePageSetup } from "@/features/editor/hooks/usePageSetup";
+import type { OutlineSection } from "@/features/editor/lib/outline";
+import type { RunningContext } from "@/features/editor/lib/running-head";
+import { ExportDialog } from "@/features/editor/components/ExportDialog";
 import { PageSetupDialog } from "@/features/editor/components/PageSetupDialog";
 import { useInlineCompletion } from "@/features/editor/hooks/useInlineCompletion";
 import { useBackgroundLint } from "@/features/editor/hooks/useBackgroundLint";
@@ -70,7 +76,6 @@ export function EditorPage() {
   const agentInputRef = useRef<HTMLTextAreaElement>(null);
   const activeProjectRef = useRef(projectId);
   activeProjectRef.current = projectId;
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reindexTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [docMeta, setDocMeta] = useState({ name: "未导入文档", loaded: false, format: "", chunks: 0 });
@@ -79,6 +84,7 @@ export function EditorPage() {
   const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [addSourceOpen, setAddSourceOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [previewSource, setPreviewSource] = useState<{ docId: string; filename: string } | null>(null);
   const [mode, setMode] = useState<AgentMode>("agent");
   const [presets, setPresets] = useState<AgentPreset[]>([]);
@@ -87,6 +93,32 @@ export function EditorPage() {
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const [customActions, setCustomActions] = useState<CustomQuickAction[]>([]);
   const [customActionsOpen, setCustomActionsOpen] = useState(false);
+  // 记住用户的选择；没选过时按屏宽给默认值——窄屏上正文、大纲、Agent 侧栏挤在一起谁都读不了，
+  // 与 Agent 侧栏「≤900px 默认收起」是同一个取舍，只是大纲要跟正文和侧栏三者分宽度，门槛更高
+  const [findOpen, setFindOpen] = useState(false);
+  // onSelectionUpdate 的闭包跟着 editor 建一次就不再重建，读 state 会永远拿到 false
+  const findOpenRef = useRef(false);
+  findOpenRef.current = findOpen;
+  const [outlineOpen, setOutlineOpen] = useState(() => {
+    try {
+      const stored = localStorage.getItem("agent-editor:outline");
+      if (stored !== null) return stored === "1";
+    } catch {
+      /* 隐私模式下读不到，退回按屏宽判断 */
+    }
+    return !window.matchMedia("(max-width: 1180px)").matches;
+  });
+
+  function toggleOutline(): void {
+    setOutlineOpen((open) => {
+      try {
+        localStorage.setItem("agent-editor:outline", open ? "0" : "1");
+      } catch {
+        /* 隐私模式下写不了 localStorage，本次会话内的开合仍然生效 */
+      }
+      return !open;
+    });
+  }
 
   function reloadCustomActions(): void {
     void fetchCustomActions(projectId).then(setCustomActions);
@@ -121,7 +153,8 @@ export function EditorPage() {
 
   const { editorRef, editor, revision } = useEditorInstance({
     onSelectionUpdate: () => {
-      bubbleRef.current?.refresh(agent.runningRef.current);
+      // 查找条开着时每跳一处都会改选区，再弹出浮窗就正好盖住刚跳到的那处命中
+      bubbleRef.current?.refresh(agent.runningRef.current || findOpenRef.current);
       chips.sync();
       completion.schedule();
       lint.schedule(false);
@@ -131,16 +164,7 @@ export function EditorPage() {
       chips.sync();
       completion.schedule();
       lint.schedule(true);
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = setTimeout(() => {
-        if (!editor) return;
-        // 用 getCleanHTML 而不是 editor.getHTML()：正文里可能有未审阅的 Agent 提案，
-        // 直接存原始 HTML 会把「新旧两份文本」一起固化进服务端，刷新后就再也分不开了。
-        void saveDocument(projectId, {
-          html: getCleanHTML(editor),
-          ...(docMeta.loaded ? { source: docMeta.name, format: docMeta.format, chunks: docMeta.chunks } : {}),
-        }).catch(() => {});
-      }, 1000);
+      autoSave.markDirty();
       if (reindexTimerRef.current) clearTimeout(reindexTimerRef.current);
       reindexTimerRef.current = setTimeout(() => {
         if (!editor || !docMeta.loaded || listSuggestions(editor).length > 0) return;
@@ -166,12 +190,36 @@ export function EditorPage() {
   });
 
   useEffect(() => () => {
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     if (reindexTimerRef.current) clearTimeout(reindexTimerRef.current);
   }, [projectId]);
 
+  /**
+   * 自动保存。载荷用 getCleanHTML 而不是 editor.getHTML()：正文里可能有未审阅的 Agent 提案，
+   * 直接存原始 HTML 会把「新旧两份文本」一起固化进服务端，刷新后就再也分不开了。
+   */
+  const autoSave = useAutoSave(projectId, {
+    // useAutoSave 每次渲染都会刷新这个回调，所以直接读闭包里的 editor / docMeta 就是最新的
+    payload: () =>
+      editor
+        ? {
+            html: getCleanHTML(editor),
+            ...(docMeta.loaded ? { source: docMeta.name, format: docMeta.format, chunks: docMeta.chunks } : {}),
+          }
+        : null,
+  });
+
   const pageSetup = usePageSetup(projectId);
+  const pageCount = usePageEstimate(editorRef, revision, pageSetup.setup);
   const stats = useDocStats(editor, revision);
+
+  // 页眉页脚里 {title} / {project} / {pages} 的取值来源。
+  // {page} 恒为 1：连续流里只有一条页眉，没有「第几页」可言——UI 上也是这么说的。
+  const runningContext: RunningContext = {
+    title: docMeta.name,
+    project: projectName || "",
+    page: 1,
+    pages: pageCount,
+  };
   const palette = useCommandPalette(editor);
   const { theme, cycle: cycleTheme } = useTheme();
   const chips = useContextChips(editor, sourcesPanelRef);
@@ -246,11 +294,15 @@ export function EditorPage() {
   const docIo = useDocIo(editor, projectId, {
     beforeReplaceContent: confirmDiscardSuggestions,
     pageSetup: () => pageSetup.setup,
+    runningContext: () => runningContext,
     onLoaded: (state) => {
       proposals.reset();
       setDocMeta({ name: state.name, loaded: true, format: state.format, chunks: state.chunks });
       stats.refresh();
       chips.sync();
+      // 导入是 setContent(emitUpdate=false)，不会触发 onUpdate；这里主动存一次，
+      // 否则用户导入完直接关页面，服务端还停在上一份正文上。
+      autoSave.markDirty();
     },
   });
 
@@ -264,6 +316,8 @@ export function EditorPage() {
       setDocMeta({ name: doc.source ?? "未命名文档", loaded: true, format: doc.format ?? "", chunks: doc.chunks });
       stats.refresh();
       chips.sync();
+      // 刚从服务端读回来的就是已保存状态，登记成基线：不登记的话第一次编辑会以为整篇都变了
+      autoSave.markSaved(getCleanHTML(editor));
     });
     return () => {
       cancelled = true;
@@ -288,23 +342,89 @@ export function EditorPage() {
     session.clear();
   }
 
+  /**
+   * 换会话前的确认。和「清空」的区别要说清楚：旧会话没被删，只是被放下了，
+   * 但正文里那些 diff 的理由会跟着旧会话一起离开视野——用户随时能切回去看。
+   */
+  async function confirmLeaveSession(action: string): Promise<boolean> {
+    const pending = editor ? listSuggestions(editor).length : 0;
+    if (session.messages.length === 0 || pending === 0) return true;
+    return confirmDialog({
+      title: `${action}？`,
+      body: `文档里还有 <b>${pending}</b> 处 diff 没审阅。它们会<b>留在正文里</b>，但对应的理由会跟着当前会话一起收起来——切回这个会话就能重新看到。`,
+      okLabel: action,
+    });
+  }
+
+  function switchSession(id: string | null): void {
+    void (async () => {
+      if (!(await confirmLeaveSession(id ? "切换会话" : "开始新对话"))) return;
+      agent.switchSession(id);
+    })();
+  }
+
+  /** 删除历史会话：删的正好是当前这个时，界面要一起退回空态 */
+  function removeSession(target: SessionSummary): void {
+    void deleteSession(projectId, target.id);
+    if (target.id === agent.sessionId) {
+      agent.switchSession(null);
+      session.clear();
+    }
+  }
+
+  // 正文上方那条状态带要跟着 Agent 的步子走（「第 2 步 · 检索知识库…」），
+  // 而不是从头到尾停在开跑那一刻的一句「正在处理」
+  const lastTurnId = session.messages[session.messages.length - 1]?.turnId;
+  const liveTurn = lastTurnId ? session.turns[lastTurnId] : undefined;
+  const liveStatusText = liveTurn?.statusKind === 'running' ? liveTurn.statusText : status.text;
+
+  /** 大纲点击：把光标放到这一节的标题上并滚过去，同时清掉可能挡视线的浮层 */
+  function jumpToSection(section: OutlineSection): void {
+    if (!editor) return;
+    bubbleRef.current?.hide();
+    editor.chain().focus().setTextSelection(section.pos).scrollIntoView().run();
+  }
+
+  /**
+   * 「只让 AI 处理这一节」：先把整节选中，再走和选区一样的路径——
+   * run() 本来就是从编辑器当前选区取上下文的，所以这里不需要另开一条参数通道。
+   */
+  function askAboutSection(section: OutlineSection): void {
+    if (!editor) return;
+    editor.chain().focus().setTextSelection({ from: section.from + 1, to: section.to - 1 }).scrollIntoView().run();
+    // 等选区落定后再展开就地输入框，否则它测到的还是上一处选区的坐标
+    requestAnimationFrame(() => {
+      if (!bubbleRef.current?.openAsk()) palette.show();
+    });
+  }
+
   useEditorShortcuts({
     editor,
     editorRef,
     bubbleRef,
     reviewRef,
     agentInputRef,
-    modalOpen: () => addSourceOpen || helpOpen,
+    modalOpen: () => addSourceOpen || helpOpen || exportOpen,
     paletteOpen: () => palette.openRef.current,
     openPalette: palette.show,
-    togglePalette: () => (palette.openRef.current ? palette.hide() : palette.show()),
+    openInlineAsk: () => bubbleRef.current?.openAsk() ?? false,
     closePalette: palette.hide,
     toggleAgentRail: rail.toggle,
+    toggleOutline,
+    openFind: () => setFindOpen(true),
+    findOpen: () => findOpen,
+    closeFind: () => {
+      setFindOpen(false);
+      editor?.commands.focus();
+    },
     cancelCompletion: completion.cancel,
     triggerCompletion: completion.trigger,
     regenerateCompletion: completion.regenerate,
     agentRunning: () => agent.runningRef.current,
     stopAgent: agent.stop,
+    saveNow: () => {
+      void autoSave.flush().then(() => toast("已保存", "ok"));
+    },
   });
 
   return (
@@ -314,12 +434,12 @@ export function EditorPage() {
         projectName={projectName}
         agentRailOpen={rail.open}
         onToggleAgentRail={rail.toggle}
+        outlineOpen={outlineOpen}
+        onToggleOutline={toggleOutline}
         onOpenHelp={() => setHelpOpen(true)}
         onUploadDoc={(file) => void docIo.upload(file)}
         onAddSource={() => setAddSourceOpen(true)}
-        onExportMd={() => void docIo.exportMd()}
-        onExportHtml={() => void docIo.exportHtml()}
-        onPrint={() => void docIo.printDoc()}
+        onOpenExport={() => setExportOpen(true)}
         onOpenPageSetup={() => pageSetup.setOpen(true)}
         onScanDocument={() => agent.run(SCAN_PROMPT, "ask")}
         onOpenVersionHistory={() => setVersionHistoryOpen(true)}
@@ -337,9 +457,27 @@ export function EditorPage() {
           reviewRef={reviewRef}
           bubbleRef={bubbleRef}
           stats={{ blocks: stats.blocks, words: stats.words, format: docMeta.format, chunks: docMeta.chunks }}
+          save={{ state: autoSave.state, lastSavedAt: autoSave.lastSavedAt, error: autoSave.error, onSaveNow: () => void autoSave.flush() }}
+          runningContext={runningContext}
           pageSetup={pageSetup.setup}
           paperProps={pageSetup.paperProps}
           onOpenPageSetup={() => pageSetup.setOpen(true)}
+          agent={{ running: status.running, text: liveStatusText, onStop: agent.stop }}
+          find={{
+            open: findOpen,
+            onClose: () => {
+              setFindOpen(false);
+              editor?.commands.focus();
+            },
+            onAskAgent: (prompt) => agent.run(prompt, "agent"),
+          }}
+          outline={{
+            open: outlineOpen,
+            onJump: jumpToSection,
+            onSectionAction: askAboutSection,
+            onSectionReview: (ids, action) =>
+              action === "accept" ? reviewRef.current?.acceptMany(ids) : reviewRef.current?.rejectMany(ids),
+          }}
           completion={{
             enabled: completion.enabled,
             phase: completion.phase,
@@ -359,7 +497,7 @@ export function EditorPage() {
             if (editor) void docIo.insertImage(editor);
           }}
           onAskAI={palette.show}
-          onQuickAction={(prompt) => agent.run(prompt, "agent")}
+          onQuickAction={(prompt, m) => agent.run(prompt, m ?? "agent")}
           onReviewItemsChange={chips.sync}
           onDecision={proposals.onDecision}
           customActions={customActions.map(toSelectionAction)}
@@ -376,7 +514,15 @@ export function EditorPage() {
             mode={mode}
             onModeChange={setMode}
             contextChips={chips.chips}
-            onSubmit={(message) => agent.run(message, mode)}
+            onSubmit={(message, mentions) => agent.run(message, mode, { sourceOverride: mentions })}
+            sessionId={agent.sessionId}
+            onSwitchSession={(id) => switchSession(id)}
+            onNewSession={() => switchSession(null)}
+            onDeleteSession={removeSession}
+            onFollowUp={(prompt, m) => {
+              setMode(m);
+              agent.run(prompt, m);
+            }}
             onStop={agent.stop}
             onBeforeClear={beforeClearSession}
             onClear={clearSession}
@@ -399,9 +545,16 @@ export function EditorPage() {
         </div>
       </div>
 
+      <ExportDialog
+        open={exportOpen}
+        docTitle={runningContext.title}
+        onClose={() => setExportOpen(false)}
+        onExport={(format, name) => docIo.exportAs(format, name)}
+      />
       <PageSetupDialog
         open={pageSetup.open}
         setup={pageSetup.setup}
+        runningContext={runningContext}
         onChange={pageSetup.setSetup}
         onReset={pageSetup.reset}
         onClose={() => pageSetup.setOpen(false)}
@@ -447,6 +600,8 @@ export function EditorPage() {
             setDocMeta({ name: doc.source ?? "未命名文档", loaded: true, format: doc.format ?? "", chunks: doc.chunks });
             stats.refresh();
             chips.sync();
+            // 回退是服务端直接改的正文，本地已经和它一致，别再回存一遍
+            autoSave.markSaved(getCleanHTML(editor));
             if (doc.source) {
               const markdown = turndown.turndown(html).trim();
               void reindexDocument(projectId, markdown)

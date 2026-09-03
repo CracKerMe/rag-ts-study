@@ -1,3 +1,5 @@
+import type { SessionSummary } from '@/types/agent';
+
 /** 服务端 sqlite 里存下来的一条历史消息 */
 export interface StoredMessage {
   role: 'user' | 'assistant';
@@ -37,5 +39,17 @@ export async function deleteSession(projectId: string, sessionId: string): Promi
     });
   } catch {
     /* 网络失败就算了——本地状态已经清空，用户能看到的结果是对的 */
+  }
+}
+
+/** 这个项目下的历史会话，按最近更新排序（服务端已按首条消息自动起好标题） */
+export async function fetchSessions(projectId: string): Promise<SessionSummary[]> {
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sessions`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { sessions?: SessionSummary[] };
+    return data.sessions ?? [];
+  } catch {
+    return [];
   }
 }

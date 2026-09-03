@@ -1,8 +1,10 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { TOOL_LABELS } from '@/features/agent/model/tool-labels';
+import type { AgentMode } from '@/types/agent';
 import { md } from '@/lib/markdown';
 import type { EditCardState, TraceRow, TurnData } from '@/features/agent/hooks/useAgentSession';
 import { DiffSnippet } from '@/features/agent/components/DiffSnippet';
+import { followUpsFor } from '@/features/agent/lib/follow-ups';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ChunkCard } from '@/components/chunks/ChunkCard';
@@ -197,6 +199,8 @@ export const TurnCard = memo(function TurnCard({
   onToggleTrace,
   isLatest,
   onRegenerate,
+  onFollowUp,
+  followUpsDisabled,
 }: {
   turn: TurnData;
   now: number;
@@ -206,6 +210,8 @@ export const TurnCard = memo(function TurnCard({
   onToggleTrace: (open: boolean) => void;
   isLatest?: boolean;
   onRegenerate?: () => void;
+  onFollowUp?: (prompt: string, mode: AgentMode) => void;
+  followUpsDisabled?: boolean;
 }) {
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -218,6 +224,8 @@ export const TurnCard = memo(function TurnCard({
   const pendingIds = turn.edits.filter((e) => e.state === 'pending').map((e) => e.edit.id);
   const canBatch = !!onEditActionMany && pendingIds.length > 1;
   const answerHtml = useMemo(() => (turn.answer ? md.render(turn.answer) : ''), [turn.answer]);
+  // 「下一步」只挂在最后一轮上：翻回历史里点它没有意义，上下文早就不是那时候了
+  const followUps = useMemo(() => (isLatest && onFollowUp ? followUpsFor(turn) : []), [isLatest, onFollowUp, turn]);
 
   function toggleSelect(id: string, checked: boolean): void {
     setSelected((prev) => {
@@ -342,6 +350,25 @@ export const TurnCard = memo(function TurnCard({
             })}
           </div>
         </details>
+      )}
+
+      {followUps.length > 0 && (
+        <div className="follow-ups flex flex-wrap items-center gap-1.5 pt-0.5">
+          <span className="text-[11px] font-semibold text-ed-text-faint">下一步</span>
+          {followUps.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              disabled={followUpsDisabled}
+              className="rounded-full border border-ed-border bg-ed-panel-soft px-2.5 py-1 text-[11.5px] font-semibold text-ed-text-secondary transition-colors hover:border-[rgba(91,91,214,0.35)] hover:bg-ed-primary-tint hover:text-ed-primary disabled:pointer-events-none disabled:opacity-45"
+              title={f.prompt}
+              onClick={() => onFollowUp?.(f.prompt, f.mode)}
+            >
+              {f.mode === 'ask' && <span className="mr-1 opacity-60">?</span>}
+              {f.label}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );

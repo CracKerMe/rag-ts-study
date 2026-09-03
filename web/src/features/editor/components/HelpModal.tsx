@@ -9,7 +9,12 @@ import {
 } from "@/components/ui/dialog";
 
 const ROWS: Array<{ label: string; keys: string[] }> = [
-  { label: "指令面板", keys: [MOD, "K"] },
+  { label: "就地问 AI（选中文字后）", keys: [MOD, "K"] },
+  { label: "查找 / 替换", keys: [MOD, "F"] },
+  { label: "立即保存（正文本来就在自动保存）", keys: [MOD, "S"] },
+  { label: "收起 / 展开大纲", keys: [MOD, "⇧", "O"] },
+  { label: "在空段落唤起 AI", keys: ["/"] },
+  { label: "在输入框里引用某份来源", keys: ["@"] },
   { label: "采纳当前改动", keys: [MOD, "↩"] },
   { label: "拒绝当前改动", keys: [MOD, "⌫"] },
   { label: "聚焦 Agent 输入框", keys: [MOD, "J"] },

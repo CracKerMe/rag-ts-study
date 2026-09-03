@@ -33,8 +33,15 @@ export interface AgentRunner {
   now: number;
   /** 同步可读的「正在跑」标记，供事件回调与快捷键判断（state 在闭包里会过期） */
   runningRef: React.RefObject<boolean>;
-  run: (message: string, mode: AgentMode, opts?: { sandbox?: boolean }) => void;
+  run: (message: string, mode: AgentMode, opts?: { sandbox?: boolean; sourceOverride?: string[] }) => void;
   stop: () => void;
+  /** 当前会话 id；从未跑过任何一轮时为 null（服务端还没建） */
+  sessionId: string | null;
+  /**
+   * 换一个会话继续聊：null 表示「开一个新对话」——不删旧的，只是把它放下，
+   * 下一轮 run() 时服务端会新建一个并通过 'session' 事件回传 id。
+   */
+  switchSession: (id: string | null) => void;
   /** 清空会话时调用：删掉服务端存的这个 session（消息/提案），并清掉本地记的 session id */
   clearPersisted: () => void;
 }
@@ -57,6 +64,12 @@ export function useAgentRunner(
   const runningRef = useRef(false);
   const abortRef = useRef<(() => void) | null>(null);
   const sessionIdRef = useRef<string | null>(null);
+  // ref 供事件回调同步读，state 供会话切换器高亮当前项；两者一起改
+  const [sessionId, setSessionIdState] = useState<string | null>(null);
+  const setSessionId = useCallback((id: string | null): void => {
+    sessionIdRef.current = id;
+    setSessionIdState(id);
+  }, []);
 
   const hooksRef = useRef(hooks);
   hooksRef.current = hooks;
@@ -77,7 +90,7 @@ export function useAgentRunner(
     if (hooksRef.current.persistSession === false) return;
     const stored = loadSessionId(projectId);
     if (!stored) return;
-    sessionIdRef.current = stored;
+    setSessionId(stored);
     let cancelled = false;
     void fetchSessionMessages(projectId, stored).then((messages) => {
       if (!cancelled && messages.length > 0) sessionRef.current.restore(messages);
@@ -93,7 +106,7 @@ export function useAgentRunner(
       switch (event.type) {
         case 'session':
           if (sessionIdRef.current !== event.sessionId) {
-            sessionIdRef.current = event.sessionId;
+            setSessionId(event.sessionId);
             if (hooksRef.current.persistSession !== false) saveSessionId(projectId, event.sessionId);
           }
           break;
@@ -138,11 +151,11 @@ export function useAgentRunner(
           break;
       }
     },
-    [projectId],
+    [projectId, setSessionId],
   );
 
   const run = useCallback(
-    (message: string, mode: AgentMode, opts?: { sandbox?: boolean }): void => {
+    (message: string, mode: AgentMode, opts?: { sandbox?: boolean; sourceOverride?: string[] }): void => {
       if (!editor) return;
       if (runningRef.current) {
         toast('Agent 正在执行，请先等待或点击停止', 'err');
@@ -154,11 +167,12 @@ export function useAgentRunner(
       const selection = selectionInfo(editor, ranges);
 
       hooksRef.current.onBeforeRun();
+      const scopeLabel = selection
+        ? `选区 · ${selection.text.trim().length} 字`
+        : `整篇文档 · ${blocks.length} 块`;
       s.addUserMessage(
         message,
-        selection
-          ? `选区 · ${selection.text.trim().length} 字`
-          : `整篇文档 · ${blocks.length} 块`,
+        opts?.sourceOverride?.length ? `${scopeLabel} · 限定 ${opts.sourceOverride.length} 份来源` : scopeLabel,
       );
       const turnId = s.startTurn();
 
@@ -175,7 +189,8 @@ export function useAgentRunner(
           blocks,
           selection,
           history: s.history,
-          enabledSources: hooksRef.current.enabledSources(),
+          // 用户用 `@` 点名了来源就以它为准：显式意图优先于「来源」面板里的勾选状态
+          enabledSources: opts?.sourceOverride?.length ? opts.sourceOverride : hooksRef.current.enabledSources(),
           sessionId: sessionIdRef.current ?? undefined,
           presetId: hooksRef.current.presetId?.(),
           sandbox: opts?.sandbox,
@@ -222,11 +237,35 @@ export function useAgentRunner(
 
   const clearPersisted = useCallback((): void => {
     if (hooksRef.current.persistSession === false) return;
-    const sessionId = sessionIdRef.current;
-    sessionIdRef.current = null;
+    const current = sessionIdRef.current;
+    setSessionId(null);
     clearSessionId(projectId);
-    if (sessionId) void deleteSession(projectId, sessionId);
-  }, [projectId]);
+    if (current) void deleteSession(projectId, current);
+  }, [projectId, setSessionId]);
 
-  return { busy, now, runningRef, run, stop, clearPersisted };
+  const switchSession = useCallback(
+    (id: string | null): void => {
+      if (runningRef.current) {
+        toast('Agent 正在执行，先等它跑完或点停止再切换会话', 'err');
+        return;
+      }
+      if (id === sessionIdRef.current) return;
+      setSessionId(id);
+      if (hooksRef.current.persistSession !== false) {
+        if (id) saveSessionId(projectId, id);
+        else clearSessionId(projectId);
+      }
+      // 先清空再拉：拉取是异步的，不先清会让旧会话的消息在新会话上多留一帧
+      sessionRef.current.clear();
+      if (!id) return;
+      void fetchSessionMessages(projectId, id).then((messages) => {
+        // 拉回来的中途用户可能又切走了，这时候不该把旧结果盖上去
+        if (sessionIdRef.current !== id || messages.length === 0) return;
+        sessionRef.current.restore(messages);
+      });
+    },
+    [projectId, setSessionId],
+  );
+
+  return { busy, now, runningRef, run, stop, clearPersisted, sessionId, switchSession };
 }

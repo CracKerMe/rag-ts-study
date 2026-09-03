@@ -174,8 +174,8 @@ export function FontPicker({
           className={cn(
             'inline-flex items-center outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50',
             variant === 'field'
-              ? 'h-8 w-full justify-between gap-1 rounded-lg border border-ed-border bg-ed-panel px-2 text-[12.5px] text-ed-text data-open:border-ed-primary'
-              : 'h-8 gap-0.5 rounded-lg border border-transparent px-1.5 text-ed-text-secondary hover:bg-ed-primary-tint hover:text-ed-text data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
+              ? 'h-8 w-full justify-between gap-1 rounded-lg border border-ed-border bg-ed-panel px-2 text-[12px] text-ed-text data-open:border-ed-primary'
+              : 'h-8 gap-0.5 rounded-lg border border-transparent px-1.5 text-[12px] text-ed-text-secondary hover:bg-ed-primary-tint hover:text-ed-text data-open:!bg-ed-primary data-open:!text-white data-open:shadow-[0_3px_9px_rgba(91,84,214,0.34)]',
           )}
         >
           {variant === 'field' ? (
@@ -183,7 +183,7 @@ export function FontPicker({
               {current ? label : clearLabel}
             </span>
           ) : (
-            (trigger ?? <span className="max-w-[92px] truncate text-[12.5px] font-semibold">{label}</span>)
+            (trigger ?? <span className="max-w-[92px] truncate text-[12px] font-semibold">{label}</span>)
           )}
           <CaretDownIcon className="h-[11px] w-[11px] flex-none" weight="bold" />
         </DropdownMenuTrigger>

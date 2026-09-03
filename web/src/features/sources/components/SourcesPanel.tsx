@@ -22,6 +22,8 @@ export interface SourcesPanelHandle {
   /** 传给后端的启用来源列表，元素是 docId */
   getEnabledSources: () => string[] | undefined;
   summary: () => { total: number; enabled: number } | null;
+  /** 当前项目下的全部来源，供输入框 `@` 引用用 */
+  list: () => SourceDoc[];
   enabledDocIds: () => string[];
   addSources: (docIds: string[]) => Promise<void>;
   /** 外部重索引改变 docId/版本后刷新来源列表。 */
@@ -188,6 +190,7 @@ export const SourcesPanel = forwardRef<
         const enabled = docsRef.current.filter((d) => d.enabled).length;
         return { total: docsRef.current.length, enabled };
       },
+      list: () => docsRef.current,
       enabledDocIds: () => docsRef.current.filter((d) => d.enabled).map((d) => d.docId),
       addSources: async (docIds: string[]) => {
         if (docIds.length === 0) return;

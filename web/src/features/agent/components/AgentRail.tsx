@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { AgentMode, AgentPreset, SourceDoc } from '@/types/agent';
+import type { AgentMode, AgentPreset, SessionSummary, SourceDoc } from '@/types/agent';
 import type { AgentSession } from '@/features/agent/hooks/useAgentSession';
 import { MemoryPanel } from '@/features/memory/components/MemoryPanel';
 import { StatsPanel } from '@/features/agent-stats/components/StatsPanel';
@@ -28,7 +28,8 @@ export const AgentRail = forwardRef<
     mode: AgentMode;
     onModeChange: (mode: AgentMode) => void;
     contextChips: ContextChip[];
-    onSubmit: (message: string) => void;
+    /** mentions 是用户用 `@` 显式圈定的来源 docId，空数组表示不收窄 */
+    onSubmit: (message: string, mentions?: string[]) => void;
     onStop: () => void;
     onBeforeClear: () => Promise<boolean>;
     onClear: () => void;
@@ -44,6 +45,12 @@ export const AgentRail = forwardRef<
     onOpenSandbox: () => void;
     onEditActionMany?: (proposalIds: string[], action: 'accept' | 'reject') => void;
     onRegenerate?: (turnId: string) => void;
+    /** 「下一步」建议：带着自己的模式直接开跑，不受侧栏当前模式影响 */
+    onFollowUp?: (prompt: string, mode: AgentMode) => void;
+    sessionId: string | null;
+    onSwitchSession: (id: string) => void;
+    onNewSession: () => void;
+    onDeleteSession: (session: SessionSummary) => void;
   }
 >(function AgentRail(
   {
@@ -70,6 +77,11 @@ export const AgentRail = forwardRef<
     onOpenSandbox,
     onEditActionMany,
     onRegenerate,
+    onFollowUp,
+    sessionId,
+    onSwitchSession,
+    onNewSession,
+    onDeleteSession,
   },
   sourcesRef,
 ) {
@@ -109,6 +121,12 @@ export const AgentRail = forwardRef<
         onClear={onClear}
         mode={mode}
         onModeChange={onModeChange}
+        projectId={projectId}
+        sessionId={sessionId}
+        busy={busy}
+        onSwitchSession={onSwitchSession}
+        onNewSession={onNewSession}
+        onDeleteSession={onDeleteSession}
       />
 
       <div className={tab === 'sources' ? 'flex flex-1 flex-col overflow-hidden' : 'hidden'}>
@@ -157,6 +175,8 @@ export const AgentRail = forwardRef<
                           onToggleTrace={(open) => session.setTraceOpen(turnId, open)}
                           isLatest={isLatest}
                           onRegenerate={onRegenerate ? () => onRegenerate(turnId) : undefined}
+                          onFollowUp={onFollowUp}
+                          followUpsDisabled={busy}
                         />
                       ) : null}
                     </div>
@@ -166,7 +186,15 @@ export const AgentRail = forwardRef<
             )}
           </div>
 
-          <Composer contextChips={contextChips} mode={mode} busy={busy} onStop={onStop} onSubmit={onSubmit} inputRef={inputRef} />
+          <Composer
+            contextChips={contextChips}
+            mode={mode}
+            busy={busy}
+            onStop={onStop}
+            onSubmit={onSubmit}
+            inputRef={inputRef}
+            listSources={() => (sourcesRef && 'current' in sourcesRef ? sourcesRef.current?.list() ?? [] : [])}
+          />
         </>
       )}
     </aside>

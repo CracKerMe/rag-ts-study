@@ -16,14 +16,21 @@ export interface EditorShortcutDeps {
   modalOpen: () => boolean;
   paletteOpen: () => boolean;
   openPalette: () => void;
-  togglePalette: () => void;
+  /** 先试就地 AI 指令条；接不住（返回 false）时才回退到 ⌘K 模态面板 */
+  openInlineAsk: () => boolean;
   closePalette: () => void;
   toggleAgentRail: () => void;
+  toggleOutline: () => void;
+  openFind: () => void;
+  findOpen: () => boolean;
+  closeFind: () => void;
   cancelCompletion: () => void;
   triggerCompletion: () => void;
   regenerateCompletion: () => void;
   agentRunning: () => boolean;
   stopAgent: () => void;
+  /** ⌘S：正文本来就在自动保存，这里只是把「立刻落盘 + 给个确认」显式化 */
+  saveNow: () => void;
 }
 
 /**
@@ -47,12 +54,32 @@ export function useEditorShortcuts(deps: EditorShortcutDeps): void {
 
       if (isModKey(e) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        d.togglePalette();
+        // 有落点（选区/光标在正文里）就在原地展开输入框，视线不离开正文；
+        // 接不住时才退回居中模态面板。
+        if (d.paletteOpen()) d.closePalette();
+        else if (d.bubbleRef.current?.askOpen) d.bubbleRef.current.hide();
+        else if (!d.openInlineAsk()) d.openPalette();
         return;
       }
       if (isModKey(e) && e.key === '\\') {
         e.preventDefault();
         d.toggleAgentRail();
+        return;
+      }
+      // ⌘S 拦下浏览器的「保存网页」：在编辑器里按它，用户想存的是正文
+      if (isModKey(e) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        d.saveNow();
+        return;
+      }
+      if (isModKey(e) && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        d.openFind();
+        return;
+      }
+      if (isModKey(e) && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        d.toggleOutline();
         return;
       }
       if (e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -92,10 +119,26 @@ export function useEditorShortcuts(deps: EditorShortcutDeps): void {
         d.regenerateCompletion();
         return;
       }
+      // 空段落里打 `/` 就地唤起 AI 指令条；段落里已经有字就当普通斜杠。
+      // 挂在 document 上而不是编辑器 DOM 上：编辑器节点由 Tiptap 接管，
+      // 用 editorRef.current 在 effect 里取一次会拿到 null，监听器压根装不上。
+      if (e.key === '/' && d.editor?.isFocused) {
+        const { $from, empty } = d.editor.state.selection;
+        if (empty && $from.parent.type.name === 'paragraph' && $from.parent.textContent.length === 0) {
+          e.preventDefault();
+          if (!d.openInlineAsk()) d.openPalette();
+        }
+        return;
+      }
+
       if (e.key !== 'Escape') return;
 
       if (d.paletteOpen()) {
         d.closePalette();
+        return;
+      }
+      if (d.findOpen()) {
+        d.closeFind();
         return;
       }
       if (d.editor && currentCompletion(d.editor)) {
@@ -120,24 +163,11 @@ export function useEditorShortcuts(deps: EditorShortcutDeps): void {
       d.reviewRef.current?.hide();
     }
 
-    // 空段落里打 `/` 唤起面板；段落里已经有字就当普通斜杠
-    function onSlashKey(e: KeyboardEvent): void {
-      if (e.key !== '/') return;
-      const { $from, empty } = editor!.state.selection;
-      if (!empty) return;
-      if ($from.parent.type.name !== 'paragraph' || $from.parent.textContent.length > 0) return;
-      e.preventDefault();
-      ref.current.openPalette();
-    }
-
-    const editorEl = ref.current.editorRef.current;
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('mousedown', onMouseDown);
-    editorEl?.addEventListener('keydown', onSlashKey);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onMouseDown);
-      editorEl?.removeEventListener('keydown', onSlashKey);
     };
   }, [editor]);
 }

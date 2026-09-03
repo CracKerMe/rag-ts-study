@@ -74,6 +74,8 @@ export function usePageSetup(projectId: string) {
         '--ed-page-mb': `${r.margins.bottom}mm`,
         '--ed-page-ml': `${r.margins.left}mm`,
         '--ed-page-content-h': `${r.contentHeightMm}mm`,
+        '--ed-page-header': `${setup.page.headerMm}mm`,
+        '--ed-page-footer': `${setup.page.footerMm}mm`,
         ...(setup.page.paperColor ? { '--ed-paper-bg': setup.page.paperColor } : {}),
       } as React.CSSProperties,
       'data-paper-view': setup.layout.paperView ? 'on' : 'off',

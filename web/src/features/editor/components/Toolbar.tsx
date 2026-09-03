@@ -342,7 +342,7 @@ export function Toolbar({
         <span className="flex-1" />
         <Button
           type="button"
-          className="ask-ai h-8 gap-1.5 rounded-full bg-[image:var(--ed-grad)] px-3.5 text-[12.5px] font-bold text-white shadow-[0_4px_12px_rgba(109,91,252,0.32)] transition-[transform,box-shadow,filter] hover:bg-[image:var(--ed-grad)] hover:shadow-[0_6px_16px_rgba(109,91,252,0.42)] hover:brightness-105 active:scale-[0.97]"
+          className="ask-ai h-10 gap-1.5 rounded-full bg-[image:var(--ed-grad)] px-3.5 font-bold text-white shadow-[0_4px_12px_rgba(109,91,252,0.32)] transition-[transform,box-shadow,filter] hover:bg-[image:var(--ed-grad)] hover:shadow-[0_6px_16px_rgba(109,91,252,0.42)] hover:brightness-105 active:scale-[0.97]"
           onClick={onAskAI}
         >
           <SparkleIcon className="h-3.5 w-3.5" weight="fill" /> Ask AI <kbd className="rounded bg-white/20 px-1 py-px font-sans text-[10.5px] font-bold opacity-85">⌘K</kbd>

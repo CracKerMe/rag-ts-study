@@ -194,7 +194,7 @@ export function PresetSettingsDialog({
                 <Label>可用工具</Label>
                 <div className="flex flex-col gap-1.5 rounded-lg border border-ed-border bg-ed-panel-soft p-2.5">
                   {catalog.map((tool) => (
-                    <label key={tool.name} className="flex cursor-pointer items-center gap-2 text-[12.5px] text-ed-text">
+                    <label key={tool.name} className="flex cursor-pointer items-center gap-2 text-ed-text">
                       <Checkbox checked={isToolEnabled(tool.name)} onCheckedChange={(v) => toggleTool(tool.name, v === true)} />
                       <span className="font-medium">{tool.label}</span>
                       <span className="text-ed-text-faint">{tool.description}</span>

@@ -18,6 +18,7 @@ const API_PREFIXES = [
   '/memories',
   '/proposals',
   '/sources',
+  '/trajectories',
   '/upload',
 ] as const
 

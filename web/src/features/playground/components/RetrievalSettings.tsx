@@ -23,7 +23,7 @@ export function retrievalSummary(settings: RetrievalSettings): string {
 
 export function RetrievalSettingsButton({ settings, onOpen }: { settings: RetrievalSettings; onOpen: () => void }) {
   return (
-    <Button variant="outline" size="lg" className="gap-1.5 px-3 text-[13px]" onClick={onOpen}>
+    <Button variant="outline" size="lg" className="gap-1.5 px-3" onClick={onOpen}>
       <SlidersHorizontalIcon className="size-4" />
       <span className="tabular-nums">{retrievalSummary(settings)}</span>
     </Button>

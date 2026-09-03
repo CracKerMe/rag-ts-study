@@ -15,6 +15,45 @@ import { fetchCompletionStats, type CompletionStats } from '@/features/editor/ap
 import type { CompletionSpeed } from '@/features/editor/hooks/useInlineCompletion';
 import { cn } from '@/lib/utils';
 
+export interface SaveIndicatorState {
+  state: 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+  lastSavedAt: number | null;
+  error: string | null;
+  onSaveNow: () => void;
+}
+
+/**
+ * 自动保存指示灯。
+ *
+ * 自动保存最怕的不是慢，是「静悄悄」——用户没有任何依据判断刚写的东西到底进没进服务器。
+ * 所以四种状态都给出可见反馈，失败那档还得是能点的：点一下立刻重试。
+ */
+function SaveIndicator({ save }: { save: SaveIndicatorState }) {
+  const time = save.lastSavedAt
+    ? new Date(save.lastSavedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    : null;
+
+  const view = {
+    idle: { dot: 'bg-ed-text-faint', text: time ? `已保存 ${time}` : '尚未改动', tone: '' },
+    dirty: { dot: 'bg-ed-text-faint', text: '未保存的更改', tone: '' },
+    saving: { dot: 'animate-[pulse_1s_ease-in-out_infinite] bg-ed-primary', text: '保存中…', tone: '' },
+    saved: { dot: 'bg-ed-success', text: time ? `已保存 ${time}` : '已保存', tone: '' },
+    error: { dot: 'bg-ed-danger', text: '保存失败 · 点此重试', tone: 'text-ed-danger font-semibold' },
+  }[save.state];
+
+  return (
+    <button
+      type="button"
+      onClick={save.onSaveNow}
+      title={save.error ? `保存失败：${save.error}\n点击立即重试` : '正文改动会自动保存；点击立即保存（⌘S）'}
+      className={cn('flex items-center gap-1.5 rounded-full px-1.5 py-0.5 transition-colors hover:bg-ed-panel-sunk', view.tone)}
+    >
+      <span className={cn('h-1.5 w-1.5 flex-none rounded-full transition-colors', view.dot)} />
+      {view.text}
+    </button>
+  );
+}
+
 export interface CompletionToggleState {
   enabled: boolean;
   phase: 'idle' | 'waiting' | 'loading' | 'ready';
@@ -36,6 +75,7 @@ export function StatusBar({
   words,
   format,
   chunks,
+  save,
   completion,
   onToggleCompletion,
   onToggleCompletionKnowledge,
@@ -46,6 +86,7 @@ export function StatusBar({
   words: number;
   format: string;
   chunks: number;
+  save: SaveIndicatorState;
   completion: CompletionToggleState;
   onToggleCompletion: () => void;
   onToggleCompletionKnowledge: () => void;
@@ -133,6 +174,8 @@ export function StatusBar({
       </div>
 
       <span className="flex-1" />
+
+      <SaveIndicator save={save} />
     </div>
   );
 }

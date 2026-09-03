@@ -161,3 +161,26 @@ export function isStackAvailable(stack: string): boolean {
   if (named.length === 0) return true;
   return named.some(isFontInstalled);
 }
+
+/**
+ * 回退栈 → Word 里的字体名。
+ *
+ * CSS 靠回退栈解决「这台机器上叫什么」，Word 的段落属性只认一个具体名字，
+ * 而且西文与中文分两个槽（ascii / eastAsia）——同一个「宋体」在 macOS 上叫
+ * Songti SC、在 Windows 上叫 SimSun，只写一个，另一边打开就静默掉回默认字体。
+ * 所以这里从字体目录里取 probe 列表：第一个给 ascii，最后一个（通常正是中文名
+ * 或 Windows 名）给 eastAsia，两边 Word 都能认出来。
+ */
+export function docxFont(stack: string): { ascii: string; eastAsia: string } | undefined {
+  const value = stack.trim();
+  if (!value) return undefined;
+  const def = FONT_CATALOG.find((f) => f.stack === value);
+  const names = def?.probe.length
+    ? def.probe
+    : value
+        .split(',')
+        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+        .filter((s) => s && !/^(serif|sans-serif|monospace|ui-monospace|cursive|fantasy|system-ui|-apple-system|BlinkMacSystemFont)$/.test(s));
+  if (names.length === 0) return undefined;
+  return { ascii: names[0]!, eastAsia: names[names.length - 1]! };
+}

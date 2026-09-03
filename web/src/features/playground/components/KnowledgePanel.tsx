@@ -67,10 +67,10 @@ function QueueRow({ item, onRetry, onDismiss }: { item: UploadItem; onRetry: () 
       </span>
       {item.status === 'error' && (
         <>
-          <button type="button" onClick={onRetry} title="重试" className="flex-none rounded p-0.5 hover:bg-black/5">
+          <button type="button" onClick={onRetry} title="重试" className="flex-none rounded p-0.5 text-[12px] hover:bg-black/5">
             <ArrowClockwiseIcon className="size-3.5" />
           </button>
-          <button type="button" onClick={onDismiss} title="忽略" className="flex-none rounded p-0.5 hover:bg-black/5">
+          <button type="button" onClick={onDismiss} title="忽略" className="flex-none rounded p-0.5 text-[12px] hover:bg-black/5">
             <XIcon className="size-3.5" />
           </button>
         </>
@@ -112,7 +112,7 @@ function SourceRow({
       <button
         type="button"
         onClick={onPreview}
-        className="min-w-0 flex-1 text-left"
+        className="min-w-0 flex-1 text-[12px] text-left"
         title={`预览「${label}」的全部分块`}
       >
         <span className="block truncate text-[12.5px] font-medium text-ed-text transition-colors group-hover/source:text-ed-primary">
@@ -128,7 +128,7 @@ function SourceRow({
           type="button"
           onClick={onPreview}
           title="预览分块"
-          className="rounded-md p-1 text-ed-text-faint transition-colors hover:bg-ed-panel-sunk hover:text-ed-text"
+          className="rounded-md p-1 text-[12px] text-ed-text-faint transition-colors hover:bg-ed-panel-sunk hover:text-ed-text"
         >
           <EyeIcon className="size-3.5" />
         </button>
@@ -136,7 +136,7 @@ function SourceRow({
           type="button"
           onClick={onDelete}
           title="从知识库删除"
-          className="rounded-md p-1 text-ed-text-faint transition-colors hover:bg-ed-danger-bg hover:text-ed-danger"
+          className="rounded-md p-1 text-[12px] text-ed-text-faint transition-colors hover:bg-ed-danger-bg hover:text-ed-danger"
         >
           <TrashIcon className="size-3.5" />
         </button>

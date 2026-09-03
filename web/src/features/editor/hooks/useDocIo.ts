@@ -2,12 +2,17 @@ import type { Editor } from "@tiptap/core";
 import { useRef, useState } from "react";
 import { uploadDocument } from "@/features/editor/api/document";
 import type { PageSetup } from "@/features/editor/lib/page-setup";
+import type { RunningContext } from "@/features/editor/lib/running-head";
 import { buildExportHtml } from "@/features/editor/lib/export-html";
+import { buildDocxBlob } from "@/features/editor/lib/export-docx";
 import { turndown } from "@/lib/markdown";
 import { promptDialog } from "@/components/overlays/ConfirmHost";
 import { toast } from "@/components/overlays/ToastHost";
-import { download } from "@/lib/download";
+import { download, downloadBlob } from "@/lib/download";
 import { useEventListener } from "@/hooks/useEventListener";
+
+/** 导出格式：pdf 走浏览器打印（另存为 PDF），其余都是直接下载文件 */
+export type ExportFormat = "docx" | "pdf" | "html" | "md" | "txt";
 
 export interface DocState {
   name: string;
@@ -26,6 +31,8 @@ export function useDocIo(
     onLoaded: (state: DocState) => void;
     /** 当前页面设置：导出 HTML 与打印都要带上它，否则纸张/排版会退回浏览器默认 */
     pageSetup: () => PageSetup;
+    /** 页眉页脚字段（{title} / {project} / {pages} …）的求值上下文 */
+    runningContext: () => RunningContext;
   },
 ) {
   const [dragActive, setDragActive] = useState(false);
@@ -55,12 +62,40 @@ export function useDocIo(
     }
   }
 
-  /** 导出的 HTML 自带整套页面设置：屏幕上是一张纸，浏览器打印出来就是设定的纸张与页边距 */
-  async function exportHtml(): Promise<void> {
+  /** 导出文件名跟着文档名走（或弹窗里改过的名字）；Windows 不允许的字符换成下划线 */
+  function exportName(title: string, ext: string): string {
+    const base = title.replace(/\.[a-z0-9]+$/i, "").replace(/[\\/:*?"<>|]+/g, "_").trim();
+    return `${base || "document"}.${ext}`;
+  }
+
+  /**
+   * 导出 .docx —— 需要「每页都有页眉页脚 + 真实页码」时用这条。
+   *
+   * 浏览器打印出的 PDF 做不到逐页页眉页脚（HTML 没有这个机制），
+   * 而 Word / WPS 打开这份 docx 就是真正的分页文档，页码是域代码算出来的实数。
+   */
+  async function exportDocx(name?: string): Promise<void> {
     if (!(await hooksRef.current.beforeReplaceContent())) return;
     const ed = editorRef.current;
     if (!ed) return;
-    download("document.html", buildExportHtml(hooksRef.current.pageSetup(), ed.getHTML()), "text/html");
+    const ctx = hooksRef.current.runningContext();
+    toast("正在生成 Word 文档…");
+    try {
+      const blob = await buildDocxBlob(hooksRef.current.pageSetup(), ed.getHTML(), { context: ctx });
+      downloadBlob(exportName(name ?? ctx.title, "docx"), blob);
+      toast("已导出 Word 文档（页眉页脚每页重复，页码为真实页码）", "ok");
+    } catch (err) {
+      toast(`导出 Word 失败：${err instanceof Error ? err.message : String(err)}`, "err");
+    }
+  }
+
+  /** 导出的 HTML 自带整套页面设置：屏幕上是一张纸，浏览器打印出来就是设定的纸张与页边距 */
+  async function exportHtml(name?: string): Promise<void> {
+    if (!(await hooksRef.current.beforeReplaceContent())) return;
+    const ed = editorRef.current;
+    if (!ed) return;
+    const ctx = hooksRef.current.runningContext();
+    download(exportName(name ?? ctx.title, "html"), buildExportHtml(hooksRef.current.pageSetup(), ed.getHTML(), { context: ctx }), "text/html");
     toast("已导出 HTML（含页面设置与字体）", "ok");
   }
 
@@ -70,12 +105,41 @@ export function useDocIo(
     window.print();
   }
 
-  async function exportMd(): Promise<void> {
+  async function exportMd(name?: string): Promise<void> {
     if (!(await hooksRef.current.beforeReplaceContent())) return;
     const ed = editorRef.current;
     if (!ed) return;
-    download("document.md", turndown.turndown(ed.getHTML()), "text/markdown");
+    download(exportName(name ?? hooksRef.current.runningContext().title, "md"), turndown.turndown(ed.getHTML()), "text/markdown");
     toast("已导出 Markdown", "ok");
+  }
+
+  /** 纯文本：只保留文字与段落换行，排版、样式、图片一概不带 */
+  async function exportTxt(name?: string): Promise<void> {
+    if (!(await hooksRef.current.beforeReplaceContent())) return;
+    const ed = editorRef.current;
+    if (!ed) return;
+    const text = ed.getText({ blockSeparator: "\n\n" });
+    download(exportName(name ?? hooksRef.current.runningContext().title, "txt"), text, "text/plain;charset=utf-8");
+    toast("已导出纯文本", "ok");
+  }
+
+  /**
+   * 弹窗里选好格式再走这一条：格式与文件名都是入参，
+   * 各格式自己的落地细节仍留在上面几个函数里，弹窗不需要知道。
+   */
+  async function exportAs(format: ExportFormat, name?: string): Promise<void> {
+    switch (format) {
+      case "docx":
+        return exportDocx(name);
+      case "html":
+        return exportHtml(name);
+      case "md":
+        return exportMd(name);
+      case "txt":
+        return exportTxt(name);
+      case "pdf":
+        return printDoc();
+    }
   }
 
   function handleImageFile(file: File): void {
@@ -171,6 +235,9 @@ export function useDocIo(
     upload,
     exportMd,
     exportHtml,
+    exportDocx,
+    exportTxt,
+    exportAs,
     printDoc,
     setLink,
     insertImage,

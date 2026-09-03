@@ -112,3 +112,28 @@ export async function fetchTrajectory(sessionId: string): Promise<Trajectory> {
 export function trajectoryDownloadUrl(sessionId: string): string {
   return `/trajectories/${encodeURIComponent(sessionId)}?format=jsonl`;
 }
+
+/**
+ * 下载落盘的 JSONL。
+ *
+ * 不用裸 `<a download>`：那条路径上任何一层把请求接走（开发代理漏配前缀、生产网关
+ * 回落 SPA index.html、会话被清理后的 404 页），浏览器都会一声不吭地把 HTML 存成
+ * `.jsonl`，用户拿到手才发现不是日志。这里先取回来验一遍内容类型，再用 blob 触发保存，
+ * 拿错东西时抛错让面板显式报出来。
+ */
+export async function downloadTrajectoryJsonl(sessionId: string): Promise<void> {
+  const res = await fetch(trajectoryDownloadUrl(sessionId));
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  const type = res.headers.get('content-type') ?? '';
+  if (type.includes('text/html')) throw new Error('拿到的是网页而不是日志，检查 /trajectories 是否被代理到服务端');
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${sessionId}.jsonl`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
