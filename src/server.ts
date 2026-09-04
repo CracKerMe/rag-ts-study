@@ -39,7 +39,7 @@ import {
   readScope,
   waitForReady,
 } from "./services/weaviate.js";
-import { isSupported, parseDocument } from "./services/document.js";
+import { isSupported, parseDocument, supportedExtensionsLabel } from "./services/document.js";
 import {
   assertFetchableUrl,
   fetchWebContent,
@@ -270,7 +270,7 @@ const upload = multer({
     const fixed = repairFilename(file.originalname);
     if (fixed !== file.originalname) file.originalname = fixed;
     if (isSupported(file.originalname)) cb(null, true);
-    else cb(new Error("仅支持 .pdf / .png / .jpg / .jpeg / .bmp / .gif / .webp / .docx / .md / .markdown / .txt 文件"));
+    else cb(new Error(`仅支持 ${supportedExtensionsLabel} 文件`));
   },
 });
 

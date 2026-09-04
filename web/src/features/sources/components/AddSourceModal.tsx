@@ -29,10 +29,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SUPPORTED_ACCEPT, SUPPORTED_LABEL, isSupportedFile } from "@/lib/supportedFiles";
 
 type Pane = "search" | "upload" | "web";
 
-const SUPPORTED = /\.(pdf|png|jpg|jpeg|bmp|gif|webp|docx|md|markdown|txt)$/i;
 const MAX_BYTES = 50 * 1024 * 1024;
 
 interface PendingFile {
@@ -275,7 +275,7 @@ export function AddSourceModal({
     let rejected = 0;
     const next = [...filesRef.current];
     for (const file of incoming) {
-      if (!SUPPORTED.test(file.name)) {
+      if (!isSupportedFile(file.name)) {
         rejected++;
         continue;
       }
@@ -297,7 +297,7 @@ export function AddSourceModal({
     }
     if (rejected > 0)
       toast(
-        `已忽略 ${rejected} 个不支持的文件（仅支持 pdf / png / jpg / jpeg / bmp / gif / webp / docx / md / markdown / txt）`,
+        `已忽略 ${rejected} 个不支持的文件（仅支持 ${SUPPORTED_LABEL}）`,
         "err",
       );
     setFiles(next);
@@ -717,7 +717,7 @@ export function AddSourceModal({
                   选择文件
                 </Button>
                 <p className="mb-0 mt-2 text-[11px] text-ed-text-faint">
-                  支持 pdf / png / jpg / jpeg / bmp / gif / webp / docx / md / markdown / txt，单个文件不超过 50MB
+                  支持 {SUPPORTED_LABEL}，单个文件不超过 50MB
                 </p>
               </div>
               <StaggerList className="mt-3 flex flex-col gap-1.5">
@@ -794,7 +794,7 @@ export function AddSourceModal({
                 type="file"
                 hidden
                 multiple
-                accept=".pdf,.png,.jpg,.jpeg,.bmp,.gif,.webp,.docx,.md,.markdown,.txt"
+                accept={SUPPORTED_ACCEPT}
                 onChange={(e) => {
                   addFiles([...(e.target.files ?? [])]);
                   e.target.value = "";

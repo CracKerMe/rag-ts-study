@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { DropGroup, Dropdown } from '@/components/common/Dropdown';
+import { SUPPORTED_ACCEPT } from '@/lib/supportedFiles';
 
 export interface DocStatus {
   name: string;
@@ -189,7 +190,7 @@ export function TopBar({
         ref={fileInputRef}
         type="file"
         hidden
-        accept=".pdf,.png,.jpg,.jpeg,.bmp,.gif,.webp,.docx,.md,.markdown,.txt"
+        accept={SUPPORTED_ACCEPT}
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';

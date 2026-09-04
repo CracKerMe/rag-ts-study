@@ -49,6 +49,12 @@ export function isSupported(filePath: string): boolean {
   return SUPPORTED_EXTENSIONS.has(extname(filePath).toLowerCase());
 }
 
+/**
+ * 报错文案里那串「仅支持 …」，由 SUPPORTED_EXTENSIONS 直接推导。
+ * 手写的副本迟早会和真实支持列表脱节——上传接口曾经一直在报一份少了 6 种格式的旧列表。
+ */
+export const supportedExtensionsLabel = [...SUPPORTED_EXTENSIONS].join(' / ');
+
 /** 解析任意支持格式的文件为 { text, html, format } */
 function htmlToMarkdown(raw: string): string {
   const doc = new JSDOM(raw).window.document;
@@ -168,7 +174,7 @@ export async function parseDocument(filePath: string): Promise<ParsedDocument> {
     const text = await readFile(filePath, 'utf8');
     return { text: plainTextToMarkdown(text), html: plainToHtml(text), format: 'text' };
   }
-  throw new Error(`不支持的文件类型: ${ext}（仅支持 .pdf/.png/.jpg/.jpeg/.bmp/.gif/.webp/.html/.htm/.csv/.xml/.doc/.docx/.ppt/.pptx/.md/.markdown/.txt）`);
+  throw new Error(`不支持的文件类型: ${ext}（仅支持 ${supportedExtensionsLabel}）`);
 }
 
 /** 纯文本 -> 段落化 HTML（用于 txt 与 pdf 提取文本的展示） */

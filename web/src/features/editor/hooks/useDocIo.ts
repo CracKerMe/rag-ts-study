@@ -10,6 +10,7 @@ import { promptDialog } from "@/components/overlays/ConfirmHost";
 import { toast } from "@/components/overlays/ToastHost";
 import { download, downloadBlob } from "@/lib/download";
 import { useEventListener } from "@/hooks/useEventListener";
+import { SUPPORTED_LABEL, isSupportedFile } from "@/lib/supportedFiles";
 
 /** 导出格式：pdf 走浏览器打印（另存为 PDF），其余都是直接下载文件 */
 export type ExportFormat = "docx" | "pdf" | "html" | "md" | "txt";
@@ -19,8 +20,6 @@ export interface DocState {
   format: string;
   chunks: number;
 }
-
-const SUPPORTED = /\.(pdf|png|jpg|jpeg|bmp|gif|webp|docx|md|markdown|txt)$/i;
 
 /** 文档导入 / 导出 / 拖拽导入 / 图片插入。 */
 export function useDocIo(
@@ -43,8 +42,8 @@ export function useDocIo(
   editorRef.current = editor;
 
   async function upload(file: File): Promise<void> {
-    if (!SUPPORTED.test(file.name)) {
-      toast("仅支持 pdf / png / jpg / jpeg / bmp / gif / webp / docx / md / markdown / txt", "err");
+    if (!isSupportedFile(file.name)) {
+      toast(`仅支持 ${SUPPORTED_LABEL}`, "err");
       return;
     }
     if (!(await hooksRef.current.beforeReplaceContent())) return;

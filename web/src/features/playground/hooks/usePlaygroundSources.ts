@@ -3,8 +3,8 @@ import type { PlaygroundSource } from '@/features/playground/api/playground';
 import { deleteSource, ingestFile, listSources } from '@/features/playground/api/playground';
 import { loadDisabledSources, saveDisabledSources } from '@/features/playground/storage';
 import { toast } from '@/components/overlays/ToastHost';
+import { SUPPORTED_LABEL, isSupportedFile } from '@/lib/supportedFiles';
 
-export const SUPPORTED_EXTENSIONS = /\.(pdf|png|jpg|jpeg|bmp|gif|webp|docx|md|markdown|txt)$/i;
 
 export type UploadStatus = 'pending' | 'uploading' | 'done' | 'skipped' | 'error';
 
@@ -101,14 +101,14 @@ export function usePlaygroundSources() {
       const accepted: UploadItem[] = [];
       const rejected: string[] = [];
       for (const file of files) {
-        if (SUPPORTED_EXTENSIONS.test(file.name)) {
+        if (isSupportedFile(file.name)) {
           accepted.push({ id: nextId.current++, filename: file.name, status: 'pending', file });
         } else {
           rejected.push(file.name);
         }
       }
       if (rejected.length > 0) {
-        toast(`已忽略 ${rejected.length} 个不支持的文件：仅支持 PDF / PNG / JPG / JPEG / BMP / GIF / WEBP / DOCX / MD / TXT`, 'err');
+        toast(`已忽略 ${rejected.length} 个不支持的文件：仅支持 ${SUPPORTED_LABEL}`, 'err');
       }
       if (accepted.length === 0) return;
       setQueue((current) => [...current, ...accepted]);

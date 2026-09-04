@@ -12,6 +12,7 @@ import {
   XIcon,
 } from '@phosphor-icons/react';
 import type { PlaygroundSource } from '@/features/playground/api/playground';
+import { SUPPORTED_ACCEPT, SUPPORTED_LABEL_SHORT } from '@/lib/supportedFiles';
 import type { UploadItem } from '@/features/playground/hooks/usePlaygroundSources';
 import { StaggerItem, StaggerList } from '@/components/motion/StaggerList';
 import { FileTypeIcon } from '@/components/chunks/FileTypeIcon';
@@ -229,12 +230,12 @@ export function KnowledgePanel({
         <FileTextIcon className="mx-auto mb-2 size-7 text-ed-text-faint transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-hover:text-ed-primary" />
         <div className="text-[13.5px] font-semibold text-ed-text">点击或拖拽文档</div>
         <div className="mt-1 text-[11.5px] leading-relaxed text-ed-text-secondary">
-          支持多选 · PDF / DOCX / MD / TXT
+          支持多选 · {SUPPORTED_LABEL_SHORT}
           <br />
           单个文件 ≤ 50MB
         </div>
       </div>
-      <input ref={fileInput} type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.bmp,.gif,.webp,.docx,.md,.markdown,.txt" hidden onChange={choose} />
+      <input ref={fileInput} type="file" multiple accept={SUPPORTED_ACCEPT} hidden onChange={choose} />
 
       {queue.length > 0 && (
         <div className="flex flex-col gap-1.5">

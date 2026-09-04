@@ -8,8 +8,8 @@ import { attachSources, deleteSource, fetchSources, ingestSource, setSourceEnabl
 import { confirmDialog } from '@/components/overlays/ConfirmHost';
 import { toast } from '@/components/overlays/ToastHost';
 import { Button } from '@/components/ui/button';
+import { SUPPORTED_ACCEPT, SUPPORTED_LABEL, isSupportedFile } from '@/lib/supportedFiles';
 
-const SUPPORTED = /\.(pdf|png|jpg|jpeg|bmp|gif|webp|docx|md|markdown|txt)$/i;
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—';
@@ -100,8 +100,8 @@ export const SourcesPanel = forwardRef<
   }, [docs]);
 
   async function upload(file: File): Promise<void> {
-    if (!SUPPORTED.test(file.name)) {
-      toast('仅支持 pdf / png / jpg / jpeg / bmp / gif / webp / docx / md / markdown / txt', 'err');
+    if (!isSupportedFile(file.name)) {
+      toast(`仅支持 ${SUPPORTED_LABEL}`, 'err');
       return;
     }
     toast(`正在解析并入库「${file.name}」…（含向量化）`);
@@ -330,7 +330,7 @@ export const SourcesPanel = forwardRef<
         ref={fileInputRef}
         type="file"
         hidden
-        accept=".pdf,.png,.jpg,.jpeg,.bmp,.gif,.webp,.docx,.md,.markdown,.txt"
+        accept={SUPPORTED_ACCEPT}
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
