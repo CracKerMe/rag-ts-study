@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core';
-import { useMemo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { ClockCounterClockwiseIcon, ListBulletsIcon, SparkleIcon, WarningIcon } from '@phosphor-icons/react';
 
 import { buildOutline, type OutlineSection } from '@/features/editor/lib/outline';
@@ -17,7 +17,7 @@ function indentOf(level: number): number {
  * 多少处后台校对问题。文档一长，diff 就散在看不见的地方——这个面板让「AI 动了哪儿」
  * 在滚动之前就能看清，也给「这一节先处理」提供了落点。
  */
-export function OutlinePanel({
+function OutlinePanelImpl({
   editor,
   revision,
   onJump,
@@ -33,8 +33,14 @@ export function OutlinePanel({
   /** 整节采纳 / 拒绝：直接把这一节的提案 id 交给审阅层批量处理 */
   onSectionReview: (ids: string[], action: 'accept' | 'reject') => void;
 }) {
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const sections = useMemo(() => (editor ? buildOutline(editor) : []), [editor, revision]);
+  // 大纲是全文遍历 + 全量标记归并，绝不能挂在按键路径上同步跑。
+  // 防抖 250ms：停手之后才重算，打字过程中大纲保持上一帧，肉眼看不出差别。
+  const [sections, setSections] = useState<OutlineSection[]>([]);
+  useEffect(() => {
+    if (!editor) return setSections([]);
+    const timer = setTimeout(() => setSections(buildOutline(editor)), 250);
+    return () => clearTimeout(timer);
+  }, [editor, revision]);
 
   const totalPending = sections.reduce((n, s) => n + s.pendingIds.length, 0);
   const totalIssues = sections.reduce((n, s) => n + s.issues, 0);
@@ -157,3 +163,5 @@ export function OutlinePanel({
     </aside>
   );
 }
+
+export const OutlinePanel = memo(OutlinePanelImpl);

@@ -107,8 +107,9 @@ export const AiCompletion = Extension.create({
 
   addKeyboardShortcuts() {
     return {
-      // 返回 false 时快捷键继续下传：没有续写时 Tab 仍然是列表缩进
-      Tab: () => this.editor.commands.acceptCompletion(),
+      // 返回 false 时快捷键继续下传：没有续写时 Tab 仍然是列表缩进。
+      // 组字中直接让开：部分输入法用 Tab 翻候选页
+      Tab: () => (this.editor.view.composing ? false : this.editor.commands.acceptCompletion()),
       // 没有续写时让出默认的「移到行尾」行为——只在幽灵文字展示时才拦截
       'Mod-ArrowRight': () =>
         currentCompletion(this.editor) ? this.editor.commands.acceptCompletionPartial() : false,

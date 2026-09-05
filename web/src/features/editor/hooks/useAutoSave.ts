@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { saveDocument, type SaveDocumentPatch } from '@/features/editor/api/document';
+import { DocumentConflictError, saveDocument, type SavedDocument, type SaveDocumentPatch } from '@/features/editor/api/document';
 import { toast } from '@/components/overlays/ToastHost';
 
 /**
@@ -15,7 +15,7 @@ import { toast } from '@/components/overlays/ToastHost';
  * 4. 空转抑制——内容和上次存的一模一样时不发请求（Agent 采纳/拒绝会触发大量 update）。
  */
 
-export type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+export type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
 
 export interface AutoSaveOptions {
   /** 取此刻要保存的内容；返回 null 表示编辑器还没就绪，本次跳过 */
@@ -24,6 +24,11 @@ export interface AutoSaveOptions {
   debounceMs?: number;
   /** 连续输入时的强制落盘上限——一直不停手也不能一直不存 */
   maxWaitMs?: number;
+  /**
+   * 服务端那份正文比本地新（409）。这不是传输错误，重试多少次都没用，
+   * 必须由用户决定「用我的覆盖」还是「加载对方的」，所以交回给调用方处理。
+   */
+  onConflict?: (remote: SavedDocument) => void;
 }
 
 /** 失败后的退避重试间隔，最后一档循环使用 */
@@ -44,8 +49,11 @@ export interface AutoSaveController {
   /**
    * 把某份 HTML 认作「已经和服务端一致」的基线：
    * 加载、导入、版本回退都是先 setContent 再由调用方保存，不认基线就会白发一次请求。
+   * `updatedAt` 是服务端那份的版本号，冲突检测靠它。
    */
-  markSaved: (html: string) => void;
+  markSaved: (html: string, updatedAt?: number) => void;
+  /** 冲突后「用我的覆盖」：这一次不带版本号，无条件写进去 */
+  overwrite: () => Promise<void>;
 }
 
 export function useAutoSave(projectId: string, options: AutoSaveOptions): AutoSaveController {
@@ -68,6 +76,10 @@ export function useAutoSave(projectId: string, options: AutoSaveOptions): AutoSa
   /** 保存进行中又来了新改动：存完立刻再存一次，而不是丢掉 */
   const restartRef = useRef(false);
   const lastSavedHtmlRef = useRef<string | null>(null);
+  /** 本地这份正文对应的服务端版本号；null 表示还不知道（不做冲突检测） */
+  const baseUpdatedAtRef = useRef<number | null>(null);
+  /** 下一次保存跳过冲突检测（用户选了「用我的覆盖」） */
+  const forceRef = useRef(false);
   const failuresRef = useRef(0);
   /** 失败只吐一次 toast，重试期间不再打扰 */
   const toastedRef = useRef(false);
@@ -86,13 +98,15 @@ export function useAutoSave(projectId: string, options: AutoSaveOptions): AutoSa
   }, []);
 
   const markSaved = useCallback(
-    (html: string) => {
+    (html: string, updatedAt?: number) => {
       lastSavedHtmlRef.current = html;
+      if (updatedAt !== undefined) baseUpdatedAtRef.current = updatedAt;
       setDirtyFlag(false);
       clearTimers();
       failuresRef.current = 0;
       toastedRef.current = false;
       setError(null);
+      setState((prev) => (prev === 'conflict' || prev === 'error' ? 'saved' : prev));
     },
     [clearTimers, setDirtyFlag],
   );
@@ -117,9 +131,21 @@ export function useAutoSave(projectId: string, options: AutoSaveOptions): AutoSa
       savingRef.current = true;
       restartRef.current = false;
       setState('saving');
+      // force 一直留到「真的写成功了」才清：run() 有好几条提前返回的路
+      // （编辑器没就绪、内容和上次一样、正在保存中），中途清掉的话，
+      // 用户点的那次「用我的覆盖」会静悄悄失效，而下一次普通保存反而带着 force 跑。
+      const force = forceRef.current;
       try {
-        const saved = await saveDocument(target, patch, { keepalive });
+        const saved = await saveDocument(
+          target,
+          force || baseUpdatedAtRef.current === null
+            ? patch
+            : { ...patch, baseUpdatedAt: baseUpdatedAtRef.current },
+          { keepalive },
+        );
         lastSavedHtmlRef.current = patch.html;
+        baseUpdatedAtRef.current = saved.updatedAt;
+        forceRef.current = false;
         failuresRef.current = 0;
         toastedRef.current = false;
         setError(null);
@@ -127,6 +153,19 @@ export function useAutoSave(projectId: string, options: AutoSaveOptions): AutoSa
         setDirtyFlag(false);
         setState('saved');
       } catch (err) {
+        // 冲突不是传输故障：退避重试一万次也还是 409，只会把退避计时器空转到天亮
+        if (err instanceof DocumentConflictError) {
+          forceRef.current = false;
+          savingRef.current = false;
+          restartRef.current = false;
+          if (retryTimer.current) clearTimeout(retryTimer.current);
+          retryTimer.current = null;
+          setError(err.message);
+          setState('conflict');
+          setDirtyFlag(true);
+          optionsRef.current.onConflict?.(err.remote);
+          return;
+        }
         const message = err instanceof Error ? err.message : String(err);
         failuresRef.current += 1;
         setError(message);
@@ -228,5 +267,15 @@ export function useAutoSave(projectId: string, options: AutoSaveOptions): AutoSa
     [clearTimers, run],
   );
 
-  return { state, lastSavedAt, dirty, error, markDirty, flush, markSaved };
+  /** 冲突后用户选「用我的覆盖」：跳过一次版本检查，直接写 */
+  const overwrite = useCallback(async () => {
+    forceRef.current = true;
+    baseUpdatedAtRef.current = null;
+    // 冲突可能发生在「本地内容和上次成功保存的一模一样」时（别处改了、我没改）。
+    // 不清掉这个基线的话，run() 会当成空转直接返回，用户点了覆盖却什么也没发生。
+    lastSavedHtmlRef.current = null;
+    await run({ scheduleRetry: true });
+  }, [run]);
+
+  return { state, lastSavedAt, dirty, error, markDirty, flush, markSaved, overwrite };
 }

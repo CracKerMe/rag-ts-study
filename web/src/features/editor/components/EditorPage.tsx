@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 
 import type { AgentMode, AgentPreset, SessionSummary } from "@/types/agent";
@@ -33,6 +33,7 @@ import { useCommandPalette } from "@/features/editor/hooks/useCommandPalette";
 import { useAutoSave } from "@/features/editor/hooks/useAutoSave";
 import { useDocIo } from "@/features/editor/hooks/useDocIo";
 import { useDocStats } from "@/features/editor/hooks/useDocStats";
+import { useViewState } from "@/features/editor/hooks/useViewState";
 import { useEditorInstance } from "@/features/editor/hooks/useEditorInstance";
 import { useEditorShortcuts } from "@/features/editor/hooks/useEditorShortcuts";
 import { usePageEstimate } from "@/features/editor/hooks/usePageEstimate";
@@ -49,7 +50,7 @@ import type { SourcesPanelHandle } from "@/features/sources/components/SourcesPa
 import { TopBar } from "@/components/layout/TopBar";
 import { confirmDialog, confirmOpen } from "@/components/overlays/ConfirmHost";
 import { toast } from "@/components/overlays/ToastHost";
-import { MOD } from "@/lib/dom";
+import { MOD, REINDEX_IDLE_MS, whenIdle } from "@/lib/dom";
 import { turndown } from "@/lib/markdown";
 import { useTheme } from "@/hooks/useTheme";
 
@@ -74,6 +75,7 @@ export function EditorPage() {
   }, []);
 
   const editorPaneRef = useRef<HTMLElement>(null);
+  const editorScrollRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<SelectionBubbleHandle>(null);
   const reviewRef = useRef<ReviewLayerHandle>(null);
   const sourcesPanelRef = useRef<SourcesPanelHandle>(null);
@@ -156,22 +158,22 @@ export function EditorPage() {
     savePresetId(projectId, id);
   }
 
-  const { editorRef, editor, revision } = useEditorInstance({
+  const { editorRef, editor, docRevision, selRevision, txRevision } = useEditorInstance({
     onSelectionUpdate: () => {
       // 查找条开着时每跳一处都会改选区，再弹出浮窗就正好盖住刚跳到的那处命中
       bubbleRef.current?.refresh(agent.runningRef.current || findOpenRef.current);
-      chips.sync();
       completion.schedule();
       lint.schedule(false);
     },
     onTransaction: () => {},
     onUpdate: () => {
-      chips.sync();
       completion.schedule();
       lint.schedule(true);
       autoSave.markDirty();
       if (reindexTimerRef.current) clearTimeout(reindexTimerRef.current);
-      reindexTimerRef.current = setTimeout(() => {
+      // 重新索引要把整篇 HTML 序列化再转 Markdown，是主线程上最贵的一次同步操作。
+      // 停手 15s 后才排队，并且塞进浏览器空闲片刻里跑，绝不和用户打字抢主线程。
+      reindexTimerRef.current = setTimeout(() => whenIdle(() => {
         if (!editor || !docMeta.loaded || listSuggestions(editor).length > 0) return;
         const markdown = turndown.turndown(getCleanHTML(editor)).trim();
         if (!markdown) return;
@@ -183,7 +185,7 @@ export function EditorPage() {
             citations.recheck();
           })
           .catch((err) => toast(`正文已保存，但知识库索引更新失败：${err instanceof Error ? err.message : String(err)}`, 'err'));
-      }, 5000);
+      }), REINDEX_IDLE_MS);
     },
     onBlur: (event) => {
       completion.cancel();
@@ -212,11 +214,51 @@ export function EditorPage() {
             ...(docMeta.loaded ? { source: docMeta.name, format: docMeta.format, chunks: docMeta.chunks } : {}),
           }
         : null,
+    onConflict: (remote) => void resolveSaveConflict(remote),
   });
 
+  /**
+   * 服务端那份正文比本地新（另一个标签页、或后台作业写过）。
+   * 两条路都不能替用户选：覆盖会丢掉别处的改动，加载会丢掉本地未存的改动，
+   * 所以这里摆明两边各自会失去什么，让用户点。
+   */
+  async function resolveSaveConflict(remote: SavedDocument): Promise<void> {
+    const useMine = await confirmDialog({
+      title: "这篇文档在别处被改过",
+      body:
+        "服务端上的版本比你手上的新（可能是另一个标签页，或一次后台作业写的）。<br/>" +
+        "<b>用我的覆盖</b>：保留你现在看到的正文，别处那次改动仍能在「版本历史」里找回。",
+      okLabel: "用我的覆盖",
+      cancelLabel: "加载对方版本…",
+      danger: true,
+    });
+    if (useMine) {
+      await autoSave.overwrite();
+      return;
+    }
+    // 加载对方版本会丢掉本地未保存的改动，而且不可撤销，所以要再确认一次 ——
+    // 上一个弹窗按 Esc 关掉也会走到这里，不能让「随手关窗」等于「丢掉自己的稿子」
+    const loadRemote = await confirmDialog({
+      title: "加载服务端上的版本？",
+      body: "你这边<b>还没保存的改动会丢失</b>，且无法撤销。不想二选一的话，直接关掉这个弹窗，稍后再点状态栏重试。",
+      okLabel: "加载并丢弃本地改动",
+      danger: true,
+    });
+    if (!loadRemote || !editor) return;
+    editor.commands.setContent(remote.html || "<p></p>", false);
+    setDocMeta({ name: remote.source ?? "未命名文档", loaded: true, format: remote.format ?? "", chunks: remote.chunks });
+    citations.recheck();
+    stats.refresh();
+    chips.sync();
+    autoSave.markSaved(getCleanHTML(editor), remote.updatedAt);
+    toast("已加载服务端上的版本", "ok");
+  }
+
   const pageSetup = usePageSetup(projectId);
-  const pageCount = usePageEstimate(editorRef, revision, pageSetup.setup);
-  const stats = useDocStats(editor, revision);
+  const pageCount = usePageEstimate(editorRef, docRevision, pageSetup.setup);
+  // 重开文档时回到上次看的位置：长文每次从头滚回去找写到哪，是最没必要的一种损耗
+  useViewState(editor, projectId, editorScrollRef, docMeta.loaded);
+  const stats = useDocStats(editor, docRevision);
 
   // 页眉页脚里 {title} / {project} / {pages} 的取值来源。
   // {page} 恒为 1：连续流里只有一条页眉，没有「第几页」可言——UI 上也是这么说的。
@@ -284,27 +326,41 @@ export function EditorPage() {
 
   // 依赖 chips.sync（已 useCallback 记忆化）而不是 chips 对象本身 ——
   // 后者每次渲染都是新字面量，会把这个 effect 变成无限循环
+  // 上下文标签不需要逐字跟手，防抖一下就不会挤在按键路径上
+  // （以前 selectionUpdate / update / 这个 effect 三处各调一次，一次按键扫三遍文档）
   useEffect(() => {
-    chips.sync();
-  }, [revision, chips.sync]);
+    const timer = setTimeout(chips.sync, 200);
+    return () => clearTimeout(timer);
+  }, [docRevision, selRevision, chips.sync]);
 
-  /** 导入新文档 / 清空前的关口：未审阅的改动要么先处理掉，要么明确告知会被全部拒绝 */
+  /**
+   * 导入新文档 / 清空前的关口。两道确认：
+   * 1. 未审阅的 AI 改动要么先处理掉，要么明确告知会被全部拒绝；
+   * 2. 正文非空时，「整篇替换」本身就得用户点头——以前空手放行，误操作直接丢稿。
+   */
   async function confirmDiscardSuggestions(): Promise<boolean> {
     if (!editor) return true;
     const pending = listSuggestions(editor).length;
-    if (pending === 0) return true;
-    const ok = await confirmDialog({
-      title: "还有改动没审阅",
-      body: `文档里还有 <b>${pending}</b> 处 AI 改动等着你点头。继续会先把它们<b>全部拒绝</b>（恢复原文）再执行。`,
-      okLabel: "拒绝并继续",
+    if (pending > 0) {
+      const ok = await confirmDialog({
+        title: "还有改动没审阅",
+        body: `文档里还有 <b>${pending}</b> 处 AI 改动等着你点头。继续会先把它们<b>全部拒绝</b>（恢复原文）再执行。`,
+        okLabel: "拒绝并继续",
+        danger: true,
+      });
+      if (!ok) return false;
+      await reviewRef.current?.rejectAll(true);
+    }
+    if (!editor.state.doc.textContent.trim()) return true;
+    return confirmDialog({
+      title: "导入会替换当前正文",
+      body: "导入文档将<b>清空并替换</b>现在的全部正文内容。已保存的旧版本可以在「版本历史」里找回。",
+      okLabel: "替换正文",
       danger: true,
     });
-    if (!ok) return false;
-    await reviewRef.current?.rejectAll(true);
-    return true;
   }
 
-  const docIo = useDocIo(editor, projectId, {
+  const docIo = useDocIo(editor, projectId, editorPaneRef, {
     beforeReplaceContent: confirmDiscardSuggestions,
     pageSetup: () => pageSetup.setup,
     runningContext: () => runningContext,
@@ -320,6 +376,25 @@ export function EditorPage() {
     },
   });
 
+  // 工具栏包了 memo，这几个回调必须身份稳定，否则每次渲染都是新箭头函数，
+  // memo 直接失效、buildCommandMap 也跟着重建 35 个闭包。走 ref 取最新值。
+  const docIoRef = useRef(docIo);
+  docIoRef.current = docIo;
+  const editorInstRef = useRef(editor);
+  editorInstRef.current = editor;
+  const openPageSetupRef = useRef(pageSetup.setOpen);
+  openPageSetupRef.current = pageSetup.setOpen;
+
+  const handleSetLink = useCallback(() => {
+    const ed = editorInstRef.current;
+    if (ed) void docIoRef.current.setLink(ed);
+  }, []);
+  const handleInsertImage = useCallback(() => {
+    const ed = editorInstRef.current;
+    if (ed) void docIoRef.current.insertImage(ed);
+  }, []);
+  const handleOpenPageSetup = useCallback(() => openPageSetupRef.current(true), []);
+
   // 挂载时加载该项目上次保存的正文（若从未保存过就保持编辑器默认的空文档）
   useEffect(() => {
     if (!editor) return;
@@ -331,8 +406,9 @@ export function EditorPage() {
       citations.recheck();
       stats.refresh();
       chips.sync();
-      // 刚从服务端读回来的就是已保存状态，登记成基线：不登记的话第一次编辑会以为整篇都变了
-      autoSave.markSaved(getCleanHTML(editor));
+      // 刚从服务端读回来的就是已保存状态，登记成基线：不登记的话第一次编辑会以为整篇都变了。
+      // updatedAt 同时是并发写检测的版本号。
+      autoSave.markSaved(getCleanHTML(editor), doc.updatedAt);
     });
     return () => {
       cancelled = true;
@@ -423,6 +499,7 @@ export function EditorPage() {
     paletteOpen: () => palette.openRef.current,
     openPalette: palette.show,
     openInlineAsk: () => bubbleRef.current?.openAsk() ?? false,
+    insertLink: handleSetLink,
     closePalette: palette.hide,
     toggleAgentRail: rail.toggle,
     toggleOutline,
@@ -466,8 +543,11 @@ export function EditorPage() {
       <div className="main flex min-h-0 flex-1 p-4 md:p-6">
         <EditorPane
           editor={editor}
-          revision={revision}
+          docRevision={docRevision}
+          selRevision={selRevision}
+          txRevision={txRevision}
           paneRef={editorPaneRef}
+          scrollRef={editorScrollRef}
           editorRef={editorRef}
           reviewRef={reviewRef}
           bubbleRef={bubbleRef}
@@ -476,7 +556,7 @@ export function EditorPage() {
           runningContext={runningContext}
           pageSetup={pageSetup.setup}
           paperProps={pageSetup.paperProps}
-          onOpenPageSetup={() => pageSetup.setOpen(true)}
+          onOpenPageSetup={handleOpenPageSetup}
           agent={{ running: status.running, text: liveStatusText, onStop: agent.stop }}
           find={{
             open: findOpen,
@@ -507,12 +587,8 @@ export function EditorPage() {
             consistencyEnabled: lint.consistencyEnabled,
             onToggleConsistency: () => lint.setConsistencyEnabled(!lint.consistencyEnabled),
           }}
-          onSetLink={() => {
-            if (editor) void docIo.setLink(editor);
-          }}
-          onInsertImage={() => {
-            if (editor) void docIo.insertImage(editor);
-          }}
+          onSetLink={handleSetLink}
+          onInsertImage={handleInsertImage}
           onAskAI={palette.show}
           onQuickAction={(prompt, m) => agent.run(prompt, m ?? "agent")}
           onReviewItemsChange={chips.sync}
@@ -635,7 +711,7 @@ export function EditorPage() {
             stats.refresh();
             chips.sync();
             // 回退是服务端直接改的正文，本地已经和它一致，别再回存一遍
-            autoSave.markSaved(getCleanHTML(editor));
+            autoSave.markSaved(getCleanHTML(editor), doc.updatedAt);
             if (doc.source) {
               const markdown = turndown.turndown(html).trim();
               void reindexDocument(projectId, markdown)

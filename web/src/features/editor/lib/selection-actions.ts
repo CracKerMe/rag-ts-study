@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { scanBlocks, selectionInfo } from '@/features/editor/lib/blocks';
 
-/** 选区上下文：驱动浮窗 / ⌘K 面板动态展开哪些动作 */
+/** 选区上下文：驱动浮窗 / ⌘⇧K 面板动态展开哪些动作 */
 export interface SelectionContext {
   text: string;
   length: number;
@@ -52,7 +52,7 @@ export function getSelectionContext(editor: Editor): SelectionContext | null {
 
 export interface SelectionAction {
   id: string;
-  /** ⌘K 面板里的完整文案 */
+  /** ⌘⇧K 面板里的完整文案 */
   label: string;
   /** 浮窗按钮的短文案，缺省用 label */
   shortLabel?: string;
@@ -67,7 +67,7 @@ export interface SelectionAction {
 }
 
 /**
- * 统一动作配置：浮窗（SelectionBubble）与 ⌘K 面板（CommandPalette）共用同一份数据，
+ * 统一动作配置：浮窗（SelectionBubble）与 ⌘⇧K 面板（CommandPalette）共用同一份数据，
  * 通过 `surface` 控制在哪展示、`when` 控制何时展示，避免两处各写一份快捷指令。
  */
 export const SELECTION_ACTIONS: SelectionAction[] = [

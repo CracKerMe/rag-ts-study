@@ -33,7 +33,10 @@
     "test:web-search": "tsx --tsconfig scripts/tsconfig.json scripts/test-web-search.ts",
     "test:trajectory": "tsx --tsconfig scripts/tsconfig.json scripts/test-trajectory.ts",
     "test:export-fonts": "tsx --tsconfig scripts/tsconfig.json scripts/test-export-fonts.ts",
-    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:consistency && pnpm test:web-search && pnpm test:trajectory && pnpm test:export-fonts"
+    "test:bubble-place": "tsx --tsconfig scripts/tsconfig.json scripts/test-bubble-place.ts",
+    "test:paste": "tsx --tsconfig scripts/tsconfig.json scripts/test-paste-sanitize.ts",
+    "test:doc-conflict": "tsx --tsconfig scripts/tsconfig.json scripts/test-doc-conflict.ts",
+    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:consistency && pnpm test:web-search && pnpm test:trajectory && pnpm test:export-fonts && pnpm test:bubble-place && pnpm test:paste && pnpm test:doc-conflict"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",

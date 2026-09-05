@@ -53,13 +53,19 @@ export function toDocBlocks(editor: Editor, ranges = scanBlocks(editor)): DocBlo
   });
 }
 
-/** 当前选区覆盖了哪些块 + 选中的纯文本 */
-export function selectionInfo(editor: Editor, ranges = scanBlocks(editor)): { blockIds: number[]; text: string } | null {
+/**
+ * 当前选区覆盖了哪些块 + 选中的纯文本。
+ *
+ * `ranges` 刻意不写成默认参数：默认参数会在函数体执行**之前**求值，
+ * 于是「光标态直接 return null」这条快路径也会先做一次全文 scanBlocks。
+ * 这个函数在每次按键、每次选区变化时都被调用，多出来的全文遍历直接体现为打字掉帧。
+ */
+export function selectionInfo(editor: Editor, ranges?: BlockRange[]): { blockIds: number[]; text: string } | null {
   const { from, to, empty } = editor.state.selection;
   if (empty) return null;
   const text = editor.state.doc.textBetween(from, to, '\n');
   if (!text.trim()) return null;
-  const blockIds = ranges.filter((b) => b.to > from && b.from < to).map((b) => b.id);
+  const blockIds = (ranges ?? scanBlocks(editor)).filter((b) => b.to > from && b.from < to).map((b) => b.id);
   return { blockIds, text };
 }
 

@@ -38,7 +38,12 @@ export function useContextChips(
     else if (sources.enabled < sources.total)
       next.push({ label: `${sources.enabled}/${sources.total} 来源已启用` });
 
-    setChips(next);
+    // 每次都新建数组，不比一下就等于「每次调用必定重渲染 AgentRail」
+    setChips((prev) =>
+      prev.length === next.length && prev.every((c, i) => c.label === next[i]!.label && !!c.warn === !!next[i]!.warn)
+        ? prev
+        : next,
+    );
   }, [editor, sourcesPanelRef]);
 
   return { chips, sync };

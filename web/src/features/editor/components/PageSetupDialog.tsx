@@ -481,6 +481,10 @@ export function PageSetupDialog({
     (['top', 'right', 'bottom', 'left'] as const).every((k) => Math.abs(p.margins[k] - setup.page.margins[k]) < 0.01),
   );
 
+  // 关着的时候直接不渲染：这个对话框有 800 行 JSX，而它和编辑器同级常驻挂载，
+  // 不拦一下的话用户每敲一个键就要把这 800 行元素重新造一遍。
+  if (!open) return null;
+
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="w-[min(920px,95vw)] max-w-[min(920px,95vw)] sm:max-w-[min(920px,95vw)] gap-0 overflow-hidden rounded-xl border border-ed-border bg-ed-panel p-0 shadow-ed-lg">

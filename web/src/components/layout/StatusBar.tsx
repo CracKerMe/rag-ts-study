@@ -16,7 +16,7 @@ import type { CompletionSpeed } from '@/features/editor/hooks/useInlineCompletio
 import { cn } from '@/lib/utils';
 
 export interface SaveIndicatorState {
-  state: 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+  state: 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
   lastSavedAt: number | null;
   error: string | null;
   onSaveNow: () => void;
@@ -39,6 +39,8 @@ function SaveIndicator({ save }: { save: SaveIndicatorState }) {
     saving: { dot: 'animate-[pulse_1s_ease-in-out_infinite] bg-ed-primary', text: '保存中…', tone: '' },
     saved: { dot: 'bg-ed-success', text: time ? `已保存 ${time}` : '已保存', tone: '' },
     error: { dot: 'bg-ed-danger', text: '保存失败 · 点此重试', tone: 'text-ed-danger font-semibold' },
+    // 冲突和失败要分开说：失败点一下重试就行，冲突点了会弹「覆盖 / 加载对方版本」的选择
+    conflict: { dot: 'bg-ed-warn', text: '别处已改动 · 点此处理', tone: 'text-ed-warn font-semibold' },
   }[save.state];
 
   return (

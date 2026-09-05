@@ -2,23 +2,37 @@ import type { Editor } from '@tiptap/core';
 import { useEffect, useRef, useState } from 'react';
 import { createEditor, type EditorHooks } from '@/features/editor/lib/editor-setup';
 
+export interface EditorRevisions {
+  /** 正文内容变了（onUpdate）。字数、大纲、页数、重新索引这类派生看它。 */
+  docRevision: number;
+  /** 光标/选区变了（onSelectionUpdate）。工具栏 active 态、选区浮窗看它。 */
+  selRevision: number;
+  /**
+   * 任意事务（onTransaction），包括「只改装饰、不改文档」的那些 ——
+   * AI 建议流式写入、后台校对、查找高亮都是靠 meta 事务推进的，
+   * 审阅层和查找条只能盯这个计数器，否则改动来了界面不动。
+   */
+  txRevision: number;
+}
+
 /**
  * 把命令式的 Tiptap/ProseMirror Editor 接入 React：挂载一次、随组件卸载销毁，
- * 并在 transaction/selectionUpdate/update 时 bump 一个 revision 计数器触发重渲染，
- * 好让工具栏按钮的 active 态、统计数字等派生 UI 能照常刷新。
+ * 并 bump 计数器触发订阅它的组件重渲染。
  *
- * ProseMirror 本身是一棵独立于 React 的可变状态树——用 ref 持有真实实例、
- * 用 revision 驱动订阅它的组件重渲染，是 React 官方文档推荐的「集成外部命令式系统」模式，
- * 而不是把每一次按键都同步进 useState。
+ * 这里**刻意拆成三个计数器**：以前只有一个 revision，三个回调都 bump 它，
+ * 于是「敲一个字」会让工具栏、大纲、审阅层、查找条、所有弹窗一起重渲染，
+ * 长文档下直接掉帧。拆开之后配合子组件的 React.memo，各派生 UI 只在
+ * 自己真正关心的那类变化发生时才重算。
  */
 export function useEditorInstance(hooks: EditorHooks): {
   editorRef: React.RefObject<HTMLDivElement | null>;
   editor: Editor | null;
-  revision: number;
-} {
+} & EditorRevisions {
   const editorRef = useRef<HTMLDivElement>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [revision, setRevision] = useState(0);
+  const [docRevision, setDocRevision] = useState(0);
+  const [selRevision, setSelRevision] = useState(0);
+  const [txRevision, setTxRevision] = useState(0);
   const hooksRef = useRef(hooks);
   hooksRef.current = hooks;
 
@@ -28,15 +42,15 @@ export function useEditorInstance(hooks: EditorHooks): {
     const instance = createEditor(el, {
       onSelectionUpdate: () => {
         hooksRef.current.onSelectionUpdate();
-        setRevision((r) => r + 1);
+        setSelRevision((r) => r + 1);
       },
       onTransaction: () => {
         hooksRef.current.onTransaction();
-        setRevision((r) => r + 1);
+        setTxRevision((r) => r + 1);
       },
       onUpdate: () => {
         hooksRef.current.onUpdate();
-        setRevision((r) => r + 1);
+        setDocRevision((r) => r + 1);
       },
       onBlur: (event) => hooksRef.current.onBlur(event),
     });
@@ -49,5 +63,5 @@ export function useEditorInstance(hooks: EditorHooks): {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { editorRef, editor, revision };
+  return { editorRef, editor, docRevision, selRevision, txRevision };
 }

@@ -19,6 +19,19 @@ export interface SaveDocumentPatch {
   source?: string;
   format?: string;
   chunks?: number;
+  /**
+   * 客户端手上这份正文的 updatedAt。服务端发现自己更新了就返回 409，
+   * 而不是默默覆盖掉别人（另一个标签页 / 后台作业）刚写进去的内容。
+   */
+  baseUpdatedAt?: number;
+}
+
+/** 服务端上的正文比客户端手上的新；带着服务端那一份，交给调用方让用户选怎么处理 */
+export class DocumentConflictError extends Error {
+  constructor(readonly remote: SavedDocument) {
+    super('文档已在别处被修改');
+    this.name = 'DocumentConflictError';
+  }
 }
 
 /** 编辑器挂载时加载该项目上次保存的正文（若从未保存过则为 null） */
@@ -47,6 +60,7 @@ export async function saveDocument(
     keepalive: options.keepalive,
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string; document?: SavedDocument };
+  if (res.status === 409 && data.document) throw new DocumentConflictError(data.document);
   if (!res.ok || !data.document) throw new Error(data.error || `HTTP ${res.status}`);
   return data.document;
 }

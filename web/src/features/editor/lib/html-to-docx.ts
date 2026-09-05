@@ -384,12 +384,15 @@ function buildBlock(el: HTMLElement, ctx: DocxBuildContext, depth = 0): (Paragra
 
   if (tag === 'UL' || tag === 'OL') {
     const reference = tag === 'OL' ? ctx.numbering.ordered : ctx.numbering.bullet;
+    // 任务清单在 DOM 里是 <ul data-type="taskList">，勾选框是 <input>，导出到 Word 里
+    // 既没有勾也没有框。用 ☐ / ☑ 两个字符把状态带过去，比丢掉勾选状态强得多。
+    const isTaskList = el.dataset.type === 'taskList';
     const out: (Paragraph | Table)[] = [];
     for (const li of Array.from(el.children)) {
       if (!(li instanceof HTMLElement) || li.tagName !== 'LI') continue;
       // <li> 里 tiptap 会包一层 <p>；嵌套列表则是 li 下面又挂一个 ul/ol
       const parts = Array.from(li.children).filter((c): c is HTMLElement => c instanceof HTMLElement);
-      const textBlocks = parts.filter((c) => c.tagName !== 'UL' && c.tagName !== 'OL');
+      const textBlocks = parts.filter((c) => c.tagName !== 'UL' && c.tagName !== 'OL' && !(isTaskList && c.tagName === 'LABEL'));
       const nested = parts.filter((c) => c.tagName === 'UL' || c.tagName === 'OL');
       const style = setup.typography.body;
       out.push(
@@ -404,11 +407,16 @@ function buildBlock(el: HTMLElement, ctx: DocxBuildContext, depth = 0): (Paragra
             lineRule: LineRuleType.AUTO,
           },
           numbering: { reference, level: Math.min(depth, 4) },
-          children: inlineRuns(
-            textBlocks.length ? wrapAll(textBlocks) : li,
-            runOptions(style, setup.typography.baseFontFamily),
-            style.fontSizePt,
-          ),
+          children: [
+            ...(isTaskList
+              ? [new TextRun({ ...runOptions(style, setup.typography.baseFontFamily), text: li.dataset.checked === 'true' ? '☑ ' : '☐ ' })]
+              : []),
+            ...inlineRuns(
+              textBlocks.length ? wrapAll(textBlocks) : li,
+              runOptions(style, setup.typography.baseFontFamily),
+              style.fontSizePt,
+            ),
+          ],
         }),
       );
       for (const list of nested) out.push(...buildBlock(list, ctx, depth + 1));

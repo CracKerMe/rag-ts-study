@@ -16,7 +16,7 @@ export interface EditorShortcutDeps {
   modalOpen: () => boolean;
   paletteOpen: () => boolean;
   openPalette: () => void;
-  /** 先试就地 AI 指令条；接不住（返回 false）时才回退到 ⌘K 模态面板 */
+  /** 先试就地 AI 指令条；接不住（返回 false）时才回退到 ⌘⇧K 模态面板 */
   openInlineAsk: () => boolean;
   closePalette: () => void;
   toggleAgentRail: () => void;
@@ -31,10 +31,26 @@ export interface EditorShortcutDeps {
   stopAgent: () => void;
   /** ⌘S：正文本来就在自动保存，这里只是把「立刻落盘 + 给个确认」显式化 */
   saveNow: () => void;
+  /** ⌘K：焦点在正文里时是「插入/编辑链接」，与 Word / Docs / Notion 一致 */
+  insertLink: () => void;
 }
 
 /**
- * 全局键鼠：⌘K 面板、⌘\ 侧栏、⌥⇧↑↓ 审阅导航、⌘↩ / ⌘⌫ 采纳拒绝、⌘J 聚焦输入框、
+ * 事件是不是发生在「正文之外的某个输入框」里（Agent 输入框、查找框、弹窗表单…）。
+ *
+ * 这套快捷键挂在 document 上，不做这个判断的话，在 Agent 输入框里按 ⌘⌫（macOS 的
+ * 「删到行首」）会去拒绝一条 AI 建议，⌘↩ 会去采纳建议，⌘F 会打开正文查找——
+ * 全都不是用户在那个输入框里想要的。
+ */
+function typingOutsideEditor(e: KeyboardEvent, editorEl: HTMLElement | null): boolean {
+  const target = e.target as HTMLElement | null;
+  if (!target || typeof target.closest !== 'function') return false;
+  if (editorEl?.contains(target)) return false;
+  return !!target.closest('input, textarea, select, [contenteditable="true"]');
+}
+
+/**
+ * 全局键鼠：⌘K 链接 / ⌘⇧K AI 面板、⌘\ 侧栏、⌥⇧↑↓ 审阅导航、⌘↩ / ⌘⌫ 采纳拒绝、⌘J 聚焦输入框、
  * Esc 逐层退出，以及空段落里打 `/` 唤起面板、点空白处收浮层。
  *
  * Esc 刻意分层：面板 -> 续写幽灵文字 -> 浮层 -> 中断 Agent。一次只退一层，
@@ -51,8 +67,30 @@ export function useEditorShortcuts(deps: EditorShortcutDeps): void {
     function onKeyDown(e: KeyboardEvent): void {
       const d = ref.current;
       if (confirmOpen() || d.modalOpen()) return;
+      // 输入法组字中：这一串按键属于候选词窗口，不属于我们。
+      // 少了这一行，Esc 关候选词会变成关命令面板、拼音里带 `/` 会被抢去唤起 AI 指令条。
+      if (e.isComposing || e.keyCode === 229) return;
 
-      if (isModKey(e) && e.key.toLowerCase() === 'k') {
+      // 焦点在别的输入框里：只放行「切 Agent 栏」和 Esc，其余键还给那个输入框
+      if (typingOutsideEditor(e, d.editorRef.current)) {
+        if (isModKey(e) && e.key === '\\') {
+          e.preventDefault();
+          d.toggleAgentRail();
+          return;
+        }
+        if (e.key !== 'Escape') return;
+      }
+
+      // ⌘K = 插入链接（跟所有主流编辑器一致）；AI 就地提问让位到 ⌘⇧K。
+      // 焦点不在正文里时没有「给哪段文字加链接」可言，仍旧开命令面板。
+      if (isModKey(e) && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (d.editor?.isFocused) d.insertLink();
+        else if (d.paletteOpen()) d.closePalette();
+        else d.openPalette();
+        return;
+      }
+      if (isModKey(e) && e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         // 有落点（选区/光标在正文里）就在原地展开输入框，视线不离开正文；
         // 接不住时才退回居中模态面板。

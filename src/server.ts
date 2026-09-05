@@ -72,6 +72,7 @@ import {
   getDocument,
   isSourceStale,
   getDocumentContent,
+  isStaleDocumentWrite,
   getDocumentSnapshot,
   findDocumentByFilename,
   getProject,
@@ -413,6 +414,16 @@ app.put("/api/projects/:projectId/document", (req, res) => {
     res.status(400).json({ error: "缺少 html 字段" });
     return;
   }
+  // 并发写保护：客户端带上它拿到的那份正文的 updatedAt，服务端这边更新了就拒绝。
+  // 少了这一步，两个标签页（或一个标签页 + 一次 Agent 后台作业）就是后写覆盖先写，
+  // 而且没有任何提示——用户只会发现"我刚写的段落没了"。
+  const baseUpdatedAt =
+    typeof req.body?.baseUpdatedAt === "number" ? req.body.baseUpdatedAt : null;
+  if (isStaleDocumentWrite(projectId, baseUpdatedAt)) {
+    res.status(409).json({ error: "文档已在别处被修改", document: getDocumentContent(projectId) });
+    return;
+  }
+
   const doc = saveDocumentContent(projectId, {
     html,
     source: typeof req.body?.source === "string" ? req.body.source : undefined,

@@ -25,6 +25,11 @@ export interface DocState {
 export function useDocIo(
   editor: Editor | null,
   projectId: string,
+  /**
+   * 拖拽落区：只在正文面板上监听。挂 window 上的话，拖到侧栏/工具栏松手也会触发导入，
+   * 而导入是「整篇替换」——用户根本没打算把稿子换掉。
+   */
+  dropZoneRef: { readonly current: HTMLElement | null },
   hooks: {
     beforeReplaceContent: () => Promise<boolean>;
     onLoaded: (state: DocState) => void;
@@ -141,20 +146,33 @@ export function useDocIo(
     }
   }
 
-  function handleImageFile(file: File): void {
+  /**
+   * 把图片读成 data URL 后插进正文。`at` 给了就插在那个屏幕坐标对应的位置
+   * （拖拽落点），没给就插在当前光标处。
+   */
+  function insertImageFile(file: File, at?: { clientX: number; clientY: number }): void {
     if (!file.type.startsWith("image/")) {
       toast("请选择图片文件", "err");
       return;
     }
     const reader = new FileReader();
-    reader.onload = () =>
-      editorRef.current
-        ?.chain()
-        .focus()
-        .setImage({ src: String(reader.result ?? "") })
-        .run();
+    reader.onload = () => {
+      const ed = editorRef.current;
+      const src = String(reader.result ?? "");
+      if (!ed || !src) return;
+      const chain = ed.chain().focus();
+      if (at) {
+        const coords = ed.view.posAtCoords({ left: at.clientX, top: at.clientY });
+        if (coords) chain.setTextSelection(coords.pos);
+      }
+      chain.setImage({ src }).run();
+    };
     reader.onerror = () => toast("图片读取失败", "err");
     reader.readAsDataURL(file);
+  }
+
+  function handleImageFile(file: File): void {
+    insertImageFile(file);
   }
 
   async function setLink(ed: Editor): Promise<void> {
@@ -215,19 +233,32 @@ export function useDocIo(
   const onDragOver = (e: DragEvent): void => {
     if (isFileDrag(e)) e.preventDefault();
   };
+  /**
+   * 图片和文档是两种完全不同的意图：
+   * 拖图片 = 「在这儿插一张图」，拖 PDF/DOCX = 「用这份文件替换正文并入库」。
+   * 以前两者都走 upload() 整篇替换，误拖一张截图就把稿子冲掉了。
+   */
   const onDrop = (e: DragEvent): void => {
     depthRef.current = 0;
     setDragActive(false);
     if (!isFileDrag(e)) return;
     e.preventDefault();
-    const file = e.dataTransfer?.files?.[0];
-    if (file) void upload(file);
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (files.length === 0) return;
+
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (images.length === files.length) {
+      for (const file of images) insertImageFile(file, { clientX: e.clientX, clientY: e.clientY });
+      return;
+    }
+    const doc = files.find((f) => !f.type.startsWith("image/"));
+    if (doc) void upload(doc);
   };
 
-  useEventListener(window, "dragenter", onDragEnter);
-  useEventListener(window, "dragleave", onDragLeave);
-  useEventListener(window, "dragover", onDragOver);
-  useEventListener(window, "drop", onDrop);
+  useEventListener(dropZoneRef, "dragenter", onDragEnter);
+  useEventListener(dropZoneRef, "dragleave", onDragLeave);
+  useEventListener(dropZoneRef, "dragover", onDragOver);
+  useEventListener(dropZoneRef, "drop", onDrop);
 
   return {
     dragActive,
@@ -242,5 +273,6 @@ export function useDocIo(
     insertImage,
     imageInputRef,
     handleImageFile,
+    insertImageFile,
   };
 }

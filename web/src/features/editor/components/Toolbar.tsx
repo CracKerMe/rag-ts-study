@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import {
   ArrowClockwiseIcon,
   ArrowCounterClockwiseIcon,
@@ -12,6 +12,7 @@ import {
   ImageIcon,
   LinkSimpleIcon,
   ListBulletsIcon,
+  ListChecksIcon,
   ListNumbersIcon,
   MinusIcon,
   PlusIcon,
@@ -29,6 +30,8 @@ import {
   TextBIcon,
   TextItalicIcon,
   TextStrikethroughIcon,
+  TextSubscriptIcon,
+  TextSuperscriptIcon,
   TextUnderlineIcon,
   TrashSimpleIcon,
 } from '@phosphor-icons/react';
@@ -124,7 +127,12 @@ function ItemIcon({ children }: { children: React.ReactNode }) {
   return <span className="grid size-5 flex-none place-items-center rounded-md bg-ed-panel-sunk text-ed-text-secondary">{children}</span>;
 }
 
-export function Toolbar({
+/**
+ * 工具栏。整栏有 40 多个按钮 + 25 次 editor.isActive() 查询，是编辑器里最贵的一次渲染，
+ * 所以外面包了 memo：只有「选区/正文变了」（revision）或页面设置变了才重画，
+ * 后台校对、AI 流式写入这类只改装饰的事务不会把它带着一起重渲染。
+ */
+function ToolbarImpl({
   editor,
   pageSetup,
   onSetLink,
@@ -133,6 +141,8 @@ export function Toolbar({
   onOpenPageSetup,
 }: {
   editor: Editor;
+  /** 只用来触发重渲染（按钮 active 态活在 ProseMirror 里，React 感知不到） */
+  revision: number;
   pageSetup: PageSetup;
   onSetLink: () => void;
   onInsertImage: () => void;
@@ -270,6 +280,8 @@ export function Toolbar({
             items={[
               { key: 'strike', active: is('strike'), content: <><ItemIcon><TextStrikethroughIcon className="size-3.5" /></ItemIcon>删除线</>, onSelect: () => run('strike') },
               { key: 'code', active: is('code'), content: <><ItemIcon><CodeIcon className="size-3.5" /></ItemIcon>行内代码</>, onSelect: () => run('code') },
+              { key: 'subscript', active: is('subscript'), content: <><ItemIcon><TextSubscriptIcon className="size-3.5" /></ItemIcon>下标</>, onSelect: () => run('subscript') },
+              { key: 'superscript', active: is('superscript'), content: <><ItemIcon><TextSuperscriptIcon className="size-3.5" /></ItemIcon>上标</>, onSelect: () => run('superscript') },
               { key: 'clearFormat', content: <><ItemIcon><EraserIcon className="size-3.5" /></ItemIcon>清除格式</>, onSelect: () => run('clearFormat') },
             ]}
           />
@@ -284,6 +296,7 @@ export function Toolbar({
             items={[
               { key: 'bulletList', active: is('bulletList'), content: <><ItemIcon><ListBulletsIcon className="size-3.5" /></ItemIcon>无序列表</>, onSelect: () => run('bulletList') },
               { key: 'orderedList', active: is('orderedList'), content: <><ItemIcon><ListNumbersIcon className="size-3.5" /></ItemIcon>有序列表</>, onSelect: () => run('orderedList') },
+              { key: 'taskList', active: is('taskList'), content: <><ItemIcon><ListChecksIcon className="size-3.5" /></ItemIcon>任务清单</>, onSelect: () => run('taskList') },
               { key: 'blockquote', active: is('blockquote'), content: <><ItemIcon><QuotesIcon className="size-3.5" /></ItemIcon>引用</>, onSelect: () => run('blockquote') },
               { key: 'codeBlock', active: is('codeBlock'), content: <><ItemIcon><CodeBlockIcon className="size-3.5" /></ItemIcon>代码块</>, onSelect: () => run('codeBlock') },
             ]}
@@ -308,7 +321,7 @@ export function Toolbar({
             label={<PlusIcon className="size-4" />}
             triggerClassName="px-1.5 !bg-transparent hover:!bg-ed-panel"
             items={[
-              { key: 'link', active: is('link'), content: <><ItemIcon><LinkSimpleIcon className="size-3.5" /></ItemIcon>链接</>, onSelect: () => run('link', true) },
+              { key: 'link', active: is('link'), content: <><ItemIcon><LinkSimpleIcon className="size-3.5" /></ItemIcon>链接 <span className="ml-auto pl-3 text-[11px] text-ed-text-secondary">⌘K</span></>, onSelect: () => run('link', true) },
               { key: 'image', content: <><ItemIcon><ImageIcon className="size-3.5" /></ItemIcon>图片</>, onSelect: () => run('image', true) },
               { key: 'table', content: <><ItemIcon><TableIcon className="size-3.5" /></ItemIcon>表格</>, onSelect: () => run('table') },
               { key: 'horizontalRule', content: <><ItemIcon><MinusIcon className="size-3.5" /></ItemIcon>分割线</>, onSelect: () => run('horizontalRule') },
@@ -345,9 +358,11 @@ export function Toolbar({
           className="ask-ai h-10 gap-1.5 rounded-full bg-[image:var(--ed-grad)] px-3.5 font-bold text-white shadow-[0_4px_12px_rgba(109,91,252,0.32)] transition-[transform,box-shadow,filter] hover:bg-[image:var(--ed-grad)] hover:shadow-[0_6px_16px_rgba(109,91,252,0.42)] hover:brightness-105 active:scale-[0.97]"
           onClick={onAskAI}
         >
-          <SparkleIcon className="h-3.5 w-3.5" weight="fill" /> Ask AI <kbd className="rounded bg-white/20 px-1 py-px font-sans text-[10.5px] font-bold opacity-85">⌘K</kbd>
+          <SparkleIcon className="h-3.5 w-3.5" weight="fill" /> Ask AI <kbd className="rounded bg-white/20 px-1 py-px font-sans text-[10.5px] font-bold opacity-85">⌘⇧K</kbd>
         </Button>
       </div>
     </DropGroup>
   );
 }
+
+export const Toolbar = memo(ToolbarImpl);

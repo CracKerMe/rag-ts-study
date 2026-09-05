@@ -14,7 +14,7 @@ export interface PaletteResult {
 
 type Row = { kind: 'custom'; text: string } | { kind: 'cmd'; cmd: PaletteCommand };
 
-/** ⌘K 指令面板：AI Native 编辑器的主入口。 */
+/** ⌘⇧K 指令面板：AI Native 编辑器的主入口。 */
 export function CommandPalette({
   open,
   selectionText,

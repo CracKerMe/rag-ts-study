@@ -86,7 +86,7 @@ export const EmptyState = memo(function EmptyState({
       </ul>
 
       <div className="mt-3 text-center text-[11.5px] text-ed-text-faint">
-        选中正文里的一段话按 <b className="font-semibold text-ed-text">⌘K</b>，就在选区旁边直接下指令；
+        选中正文里的一段话按 <b className="font-semibold text-ed-text">⌘⇧K</b>，就在选区旁边直接下指令；
         输入框里打 <b className="font-semibold text-ed-text">@</b> 可以指定这一轮只看哪份资料。
       </div>
     </div>

@@ -89,6 +89,23 @@
   margin: 0 0 12px;
 }
 .ProseMirror pre code { background: transparent; color: inherit; padding: 0; font-size: 0.86em; }
+/* 代码块语法高亮：lowlight 只负责打 hljs-* 类名，配色得自己给。
+   这里只挑六组最能分清结构的，不搬整套主题——代码块在正文里是配角，不该比正文还花。 */
+.ProseMirror pre .hljs-comment,
+.ProseMirror pre .hljs-quote { color: #7b8199; font-style: italic; }
+.ProseMirror pre .hljs-keyword,
+.ProseMirror pre .hljs-selector-tag,
+.ProseMirror pre .hljs-literal { color: #c792ea; }
+.ProseMirror pre .hljs-string,
+.ProseMirror pre .hljs-attr { color: #a5d6a7; }
+.ProseMirror pre .hljs-number,
+.ProseMirror pre .hljs-built_in { color: #f0a05a; }
+.ProseMirror pre .hljs-title,
+.ProseMirror pre .hljs-function,
+.ProseMirror pre .hljs-name { color: #82aaff; }
+.ProseMirror pre .hljs-variable,
+.ProseMirror pre .hljs-params,
+.ProseMirror pre .hljs-attribute { color: #e6e8f0; }
 .ProseMirror hr { border: none; border-top: 1px solid var(--color-ed-border); margin: 20px 0; }
 .ProseMirror a { color: var(--color-ed-primary); text-decoration: underline; text-underline-offset: 2px; }
 .ProseMirror img { max-width: 100%; height: auto; border-radius: 8px; margin: 4px 0; display: block; }
@@ -109,6 +126,29 @@
   background: rgba(91, 91, 214, 0.12);
   pointer-events: none;
 }
+/* 列宽拖拽：columnResizing 插件把宽度写进 <col>，所以 table-layout 必须保持 fixed。
+   .tableWrapper 是插件自己包出来的，宽表格靠它横向滚动而不是撑破版心。 */
+.ProseMirror .tableWrapper { overflow-x: auto; margin: 0 0 12px; }
+.ProseMirror .tableWrapper table { margin: 0; }
+.ProseMirror .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 4px;
+  background: var(--color-ed-primary);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.ProseMirror.resize-cursor .column-resize-handle,
+.ProseMirror th:hover .column-resize-handle,
+.ProseMirror td:hover .column-resize-handle { opacity: 0.65; }
+.ProseMirror.resize-cursor { cursor: col-resize; }
+/* 空块提示：Placeholder 扩展只给「光标所在的那个空块」打 .is-empty，
+   所以这里不再限定 :first-child —— 文中任何一个空段落/空标题都能给提示，
+   而且同一时刻最多只有一个，不会满屏灰字。 */
+.ProseMirror .is-empty::before,
 .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   color: var(--color-ed-text-faint);
@@ -116,6 +156,36 @@
   height: 0;
   pointer-events: none;
 }
+
+/* ---------- 任务清单 ---------- */
+.ProseMirror ul[data-type="taskList"] { list-style: none; padding-left: 2px; margin: 0 0 12px; }
+.ProseMirror ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: 8px; }
+.ProseMirror ul[data-type="taskList"] li > label { flex: 0 0 auto; margin-top: 0.32em; user-select: none; }
+.ProseMirror ul[data-type="taskList"] li > div { flex: 1 1 auto; min-width: 0; }
+.ProseMirror ul[data-type="taskList"] input[type="checkbox"] {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--color-ed-border);
+  border-radius: 4px;
+  background: var(--color-ed-panel);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.ProseMirror ul[data-type="taskList"] input[type="checkbox"]:checked {
+  background: var(--color-ed-primary);
+  border-color: var(--color-ed-primary);
+  /* 勾用 mask 画，避免再引一张图 */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6'/%3E%3C/svg%3E");
+  background-size: 100% 100%;
+}
+.ProseMirror ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--color-ed-text-faint);
+  text-decoration: line-through;
+}
+
+/* ---------- 上下标 ---------- */
+.ProseMirror sub, .ProseMirror sup { font-size: 0.72em; line-height: 0; }
 .ProseMirror ::selection { background: var(--color-ed-primary-soft); }
 
 /* ---------- AI diff 装饰：克制的色阶——删除走中性灰，新增走低饱和绿，两者都不抢正文的注意力 ---------- */
@@ -393,3 +463,23 @@
   background: rgba(91, 84, 214, 0.3);
   box-shadow: 0 0 0 1.5px var(--color-ed-primary);
 }
+
+/* ---------- 块级拖拽手柄 ----------
+   挂在 body 上（fixed 定位）而不是正文里：正文是 ProseMirror 的地盘，
+   往里塞 DOM 会被它当成文档内容处理掉。 */
+.ed-drag-handle {
+  position: fixed;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 22px;
+  border-radius: 5px;
+  color: var(--color-ed-text-faint);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.ed-drag-handle:hover { background: var(--color-ed-panel-sunk); color: var(--color-ed-text-secondary); }
+.ed-drag-handle:active { cursor: grabbing; }
+.ed-drag-handle svg { fill: currentColor; }

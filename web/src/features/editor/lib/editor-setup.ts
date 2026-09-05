@@ -13,6 +13,28 @@ import TextStyle from '@tiptap/extension-text-style';
 import FontFamily from '@tiptap/extension-font-family';
 import Color from '@tiptap/extension-color';
 import Highlight from '@tiptap/extension-highlight';
+import TaskList from '@tiptap/extension-task-list';
+import TaskItem from '@tiptap/extension-task-item';
+import Typography from '@tiptap/extension-typography';
+import Subscript from '@tiptap/extension-subscript';
+import Superscript from '@tiptap/extension-superscript';
+import CharacterCount from '@tiptap/extension-character-count';
+import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
+import { createLowlight } from 'lowlight';
+import bash from 'highlight.js/lib/languages/bash';
+import css from 'highlight.js/lib/languages/css';
+import go from 'highlight.js/lib/languages/go';
+import java from 'highlight.js/lib/languages/java';
+import javascript from 'highlight.js/lib/languages/javascript';
+import json from 'highlight.js/lib/languages/json';
+import markdown from 'highlight.js/lib/languages/markdown';
+import python from 'highlight.js/lib/languages/python';
+import sql from 'highlight.js/lib/languages/sql';
+import typescript from 'highlight.js/lib/languages/typescript';
+import xml from 'highlight.js/lib/languages/xml';
+import yaml from 'highlight.js/lib/languages/yaml';
+import { TrailingNode } from '@/features/editor/extensions/trailing-node';
+import { DragHandle } from '@/features/editor/extensions/drag-handle';
 import { FontSize } from '@/features/editor/extensions/font-size';
 import { AiCompletion } from '@/features/editor/extensions/ai-completion';
 import { AiSuggestion } from '@/features/editor/extensions/ai-suggestion';
@@ -20,7 +42,14 @@ import { Citation } from '@/features/editor/extensions/citation';
 import { CitationStale } from '@/features/editor/extensions/citation-stale';
 import { SearchHighlight } from '@/features/editor/extensions/search-highlight';
 import { BackgroundLint } from '@/features/editor/extensions/background-lint';
-import { $$ } from '@/lib/dom';
+import { sanitizePastedHTML } from '@/features/editor/lib/paste-sanitize';
+import { $$, isModKey } from '@/lib/dom';
+
+/**
+ * ⌘⇧V（Windows 上 Ctrl+Shift+V）：下一次粘贴按纯文本处理。
+ * 用「按键置位、粘贴时消费」的方式，是因为 paste 事件本身分不出用户按的是哪一组键。
+ */
+let plainPasteArmed = false;
 
 export interface EditorHooks {
   onSelectionUpdate: () => void;
@@ -29,15 +58,41 @@ export interface EditorHooks {
   onBlur: (event: FocusEvent) => void;
 }
 
+/**
+ * 只注册这几种语言，不用 lowlight 的 common 全集：
+ * common 会把 30 多种语言的语法定义打进首屏包（实测多出几百 KB），
+ * 而这是个文档编辑器，代码块基本落在这几种里。
+ */
+const lowlight = createLowlight({
+  bash, css, go, java, javascript, json, markdown, python, sql, typescript, xml, yaml,
+});
+
 export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
   return new Editor({
     element,
     extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
+      // codeBlock 关掉换成带语法高亮的版本；其余 StarterKit 默认全留
+      // （Markdown 输入规则 `# `、`- `、`1. `、`> `、``` 和整套排版快捷键都来自它）
+      StarterKit.configure({ heading: { levels: [1, 2, 3] }, codeBlock: false }),
+      CodeBlockLowlight.configure({ lowlight }),
       Underline,
+      Subscript,
+      Superscript,
+      // 引用系统会用到上下标；破折号/省略号/箭头这些自动替换交给 Typography。
+      // 智能引号刻意关掉：这是技术文档编辑器，正文里常出现路径、代码片段和参数名，
+      // 把 " 换成 “ ” 会让复制出去的内容直接失效。
+      Typography.configure({
+        openDoubleQuote: false,
+        closeDoubleQuote: false,
+        openSingleQuote: false,
+        closeSingleQuote: false,
+      }),
       Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true }),
       Image.configure({ inline: false, allowBase64: true }),
-      Table.configure({ resizable: false }),
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      // 列宽可拖：表格不能调列宽是这个编辑器和 Word / Docs 差距最明显的地方之一
+      Table.configure({ resizable: true }),
       TableRow,
       TableHeader,
       TableCell,
@@ -47,11 +102,25 @@ export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
       FontSize,
       Color,
       Highlight.configure({ multicolor: true }),
+      CharacterCount,
+      TrailingNode,
+      DragHandle,
+      /**
+       * 空块提示。以前只有「文档第一段」有，现在文中任何空段落、空标题都给一句。
+       *
+       * 两条克制规则，否则提示会变成噪音：
+       * - showOnlyCurrent 保持默认（true），只有光标所在的那个空块才提示；
+       * - 嵌套段落（表格单元格里、列表项里、引用里）不提示 —— 一句「开始写作，
+       *   或按 / 唤起命令…」塞进一个表格单元格里，比没有提示还糟。
+       */
       Placeholder.configure({
-        placeholder: ({ node }) =>
-          node.type.name === 'paragraph'
-            ? '开始写作，或按 / 唤起命令、按 ⌘K 让 Agent 接手。'
-            : '',
+        placeholder: ({ node, pos, editor }) => {
+          if (node.type.name === 'heading') return `标题 ${node.attrs.level ?? 1}`;
+          if (node.type.name !== 'paragraph') return '';
+          return editor.state.doc.resolve(pos).depth === 0
+            ? '开始写作，或按 / 唤起命令、按 ⌘⇧K 让 Agent 接手。'
+            : '';
+        },
       }),
       AiSuggestion,
       AiCompletion,
@@ -61,6 +130,27 @@ export function createEditor(element: HTMLElement, hooks: EditorHooks): Editor {
       SearchHighlight,
     ],
     content: '<p></p>',
+    editorProps: {
+      // 外部 HTML 的行内样式会被 TextStyle/FontFamily/FontSize/Color 照单全收，
+      // 不清洗的话从 Word 粘一段进来就是一块 11pt Calibri，和文档排版对不上
+      transformPastedHTML: (html) => sanitizePastedHTML(html),
+      handleKeyDown: (_view, event) => {
+        // 每次按键都重算：置位后如果用户没真的粘贴而是接着打字，标记要立刻失效，
+        // 否则下一次普通 ⌘V 会莫名其妙丢掉格式
+        plainPasteArmed = isModKey(event) && event.shiftKey && event.key.toLowerCase() === 'v';
+        return false;
+      },
+      handlePaste: (view, event) => {
+        if (!plainPasteArmed) return false;
+        plainPasteArmed = false;
+        const text = event.clipboardData?.getData('text/plain');
+        if (!text) return false;
+        // 交回给 ProseMirror 走「纯文本粘贴」这条路：它会按空行拆段落，
+        // 比自己 insertText 一整坨（换行变成字面字符）正确得多
+        view.pasteText(text);
+        return true;
+      },
+    },
     onSelectionUpdate: hooks.onSelectionUpdate,
     onTransaction: hooks.onTransaction,
     onUpdate: hooks.onUpdate,
@@ -87,6 +177,9 @@ export function buildCommandMap(editor: Editor, helpers: { setLink: () => void; 
     blockquote: () => editor.chain().focus().toggleBlockquote().run(),
     codeBlock: () => editor.chain().focus().toggleCodeBlock().run(),
     horizontalRule: () => editor.chain().focus().setHorizontalRule().run(),
+    taskList: () => editor.chain().focus().toggleTaskList().run(),
+    subscript: () => editor.chain().focus().toggleSubscript().run(),
+    superscript: () => editor.chain().focus().toggleSuperscript().run(),
     alignLeft: () => editor.chain().focus().setTextAlign('left').run(),
     alignCenter: () => editor.chain().focus().setTextAlign('center').run(),
     alignRight: () => editor.chain().focus().setTextAlign('right').run(),

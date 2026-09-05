@@ -104,16 +104,30 @@ export function buildOutline(editor: Editor): OutlineSection[] {
   }
 
   const lint = backgroundLintPluginKey.getState(editor.state) as DecorationSet | undefined;
-  if (lint) {
-    for (const sec of sections) sec.issues = lint.find(sec.from, sec.to).length;
-  }
+  if (lint) tally(sections, lint, 'issues');
 
   // 第三类标记：依据已过期。和校对问题一样是"这一节需要你回头看看"，但成因完全不同——
   // 不是文字写得不好，是它当初依据的那份资料已经换了版本。
   const stale = citationStalePluginKey.getState(editor.state) as DecorationSet | undefined;
-  if (stale) {
-    for (const sec of sections) sec.staleCitations = stale.find(sec.from, sec.to).length;
-  }
+  if (stale) tally(sections, stale, 'staleCitations');
 
   return sections;
+}
+
+/**
+ * 把装饰按小节计数。
+ *
+ * 小节和装饰都是按文档顺序排好的，所以走一遍双指针就够了；
+ * 原来是「每个小节各查一次 DecorationSet」，小节多、标记多的长文档下是 O(节×标记)。
+ */
+function tally(sections: OutlineSection[], set: DecorationSet, key: 'issues' | 'staleCitations'): void {
+  const decos = set.find();
+  let i = 0;
+  for (const sec of sections) {
+    while (i < decos.length && decos[i]!.from < sec.from) i += 1;
+    let n = 0;
+    while (i + n < decos.length && decos[i + n]!.from < sec.to) n += 1;
+    sec[key] = n;
+    i += n;
+  }
 }

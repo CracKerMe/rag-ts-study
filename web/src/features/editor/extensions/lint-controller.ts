@@ -130,11 +130,14 @@ export class LintController {
   /** 每次事务后调用：文档变了就先清掉当前段落的旧标注，再重新计时 */
   schedule(docChanged = true): void {
     this.cancel();
+    // canRun 的判断必须在清标注之前：clearLintRange 会派发一个新事务，
+    // 而这个方法是在 onUpdate 里同步调的 —— 校对关着的时候白白多一轮事务 + 重渲染。
+    // 这里保留 lastRange 不清空：等条件恢复、用户接着打字时再补清那段旧标注
+    if (!this.hooks.canRun() || this.composing || currentCompletion(this.editor)) return;
     if (docChanged && this.lastRange) {
       this.editor.commands.clearLintRange(this.lastRange.from, this.lastRange.to);
       this.lastRange = null;
     }
-    if (!this.hooks.canRun() || this.composing || currentCompletion(this.editor)) return;
 
     const ctx = paragraphContextAt(this.editor);
     if (!ctx) return;

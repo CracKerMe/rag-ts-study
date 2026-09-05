@@ -38,7 +38,7 @@ export interface EditorOverlaysProps {
 }
 
 /**
- * 所有浮在正文之上的东西：⌘K 面板、各类弹窗、确认框与 toast 的宿主、拖拽提示层，
+ * 所有浮在正文之上的东西：⌘⇧K 面板、各类弹窗、确认框与 toast 的宿主、拖拽提示层，
  * 以及插入图片用的隐藏 file input。
  *
  * 集中放这里是为了让 EditorPage 的 JSX 只剩「顶栏 / 正文 / 侧栏」三段主干 ——

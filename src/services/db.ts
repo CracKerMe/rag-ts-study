@@ -1018,6 +1018,18 @@ export function saveDocumentContent(
   return row;
 }
 
+/**
+ * 并发写检测：客户端手上那份正文的 updatedAt 是否已经过时。
+ *
+ * `baseUpdatedAt` 为 null 表示客户端没提供版本号（老客户端、或首次写入），
+ * 此时不做检查，保持原来的「后写覆盖先写」行为。
+ */
+export function isStaleDocumentWrite(projectId: string, baseUpdatedAt: number | null): boolean {
+  if (baseUpdatedAt === null) return false;
+  const current = getDocumentContent(projectId);
+  return !!current && current.updatedAt > baseUpdatedAt;
+}
+
 export function getDocumentContent(projectId: string): DocumentContentRow | undefined {
   return d()
     .prepare('SELECT project_id as projectId, source, format, html, chunks, updated_at as updatedAt FROM document_content WHERE project_id = ?')

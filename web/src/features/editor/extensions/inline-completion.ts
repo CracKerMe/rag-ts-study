@@ -59,7 +59,9 @@ export function completionContextAt(editor: Editor): CompletionContext | null {
   const pos = $from.end($from.depth);
   return {
     pos,
-    before: doc.textBetween(0, pos, '\n', ' ').slice(-MAX_CONTEXT),
+    // 只取光标前 MAX_CONTEXT 个字符对应的那一段：以前从 0 取到 pos 再 slice(-N)，
+    // 等于每次按键都把整篇文档拼成字符串再扔掉 99%，长文档下是打字路径上的大头。
+    before: doc.textBetween(Math.max(0, pos - MAX_CONTEXT), pos, '\n', ' '),
     heading,
     docSize: doc.content.size,
   };

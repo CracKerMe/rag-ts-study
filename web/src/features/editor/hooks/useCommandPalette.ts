@@ -14,7 +14,7 @@ export interface CommandPaletteState {
 }
 
 /**
- * ⌘K / 斜杠指令面板的开合。打开时把当前选区快照下来——
+ * ⌘⇧K / 斜杠指令面板的开合。打开时把当前选区快照下来——
  * 面板一拿到焦点选区就没了，动作项需要知道用户原本选中的是什么。
  */
 export function useCommandPalette(editor: Editor | null): CommandPaletteState {

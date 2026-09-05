@@ -47,6 +47,27 @@ export const MOD = /Mac|iPod|iPhone|iPad/.test(navigator.platform)
  ? "⌘"
  : "Ctrl";
 
+
+export const IS_MAC = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+
+/**
+ * 平台主修饰键。刻意**不**在 mac 上把 Ctrl 也算进来：
+ * macOS 的 Ctrl+K（删到行尾）/ Ctrl+A（行首）/ Ctrl+F（右移一字）是系统级的文本编辑键，
+ * 一并吞掉会让所有输入框都不像原生输入框。
+ */
 export function isModKey(e: KeyboardEvent): boolean {
- return e.metaKey || e.ctrlKey;
+ return IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+}
+
+/** 停手多久之后才做「重新索引」这类重活（毫秒） */
+export const REINDEX_IDLE_MS = 15_000;
+
+/**
+ * 在浏览器空闲片刻里跑一段重活；没有 requestIdleCallback（Safari 旧版）时退回 setTimeout(0)。
+ * 用来把整篇序列化这类同步大活挪出用户打字的那几帧。
+ */
+export function whenIdle(fn: () => void): void {
+  const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+  if (typeof ric === 'function') ric(fn, { timeout: 4000 });
+  else setTimeout(fn, 0);
 }

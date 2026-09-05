@@ -9,14 +9,20 @@ import { OutlinePanel } from "@/features/editor/components/OutlinePanel";
 import type { OutlineSection } from "@/features/editor/lib/outline";
 import { ReviewLayer, type ReviewLayerHandle } from "@/features/editor/components/ReviewLayer";
 import { SelectionBubble, type SelectionBubbleHandle } from "@/features/editor/components/SelectionBubble";
+import { EditorContextMenu } from "@/features/editor/components/EditorContextMenu";
 import { RunningHead } from "@/features/editor/components/RunningHead";
 import { Toolbar } from "@/features/editor/components/Toolbar";
 import { StatusBar, type CompletionToggleState, type SaveIndicatorState } from "@/components/layout/StatusBar";
 
 export interface EditorPaneProps {
   editor: Editor | null;
-  revision: number;
+  /** 三个计数器的语义见 useEditorInstance；各子组件只订阅自己关心的那个 */
+  docRevision: number;
+  selRevision: number;
+  txRevision: number;
   paneRef: React.RefObject<HTMLElement | null>;
+  /** 正文滚动容器：恢复上次的滚动位置要用它 */
+  scrollRef: React.RefObject<HTMLDivElement | null>;
   editorRef: React.RefObject<HTMLDivElement | null>;
   reviewRef: React.RefObject<ReviewLayerHandle | null>;
   bubbleRef: React.RefObject<SelectionBubbleHandle | null>;
@@ -60,8 +66,11 @@ export interface EditorPaneProps {
  */
 export function EditorPane({
   editor,
-  revision,
+  docRevision,
+  selRevision,
+  txRevision,
   paneRef,
+  scrollRef,
   editorRef,
   reviewRef,
   bubbleRef,
@@ -90,9 +99,12 @@ export function EditorPane({
       ref={paneRef as React.RefObject<HTMLElement>}
       className="editor-pane relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-ed-border bg-ed-panel shadow-ed"
     >
+      {/* 工具栏的 active 态只随选区变：打字必然移动光标，所以 selRevision 就够，
+          AI 流式写入 / 后台校对这类只改装饰的事务不必把整条工具栏重画一遍 */}
       {editor && (
         <Toolbar
           editor={editor}
+          revision={selRevision}
           onSetLink={onSetLink}
           onInsertImage={onInsertImage}
           onAskAI={onAskAI}
@@ -117,20 +129,20 @@ export function EditorPane({
         </div>
       )}
 
-      {editor && find.open && <FindBar editor={editor} revision={revision} onClose={find.onClose} onAskAgent={find.onAskAgent} />}
+      {editor && find.open && <FindBar editor={editor} revision={txRevision} onClose={find.onClose} onAskAgent={find.onAskAgent} />}
 
       <div className="ed-editor-body flex min-h-0 flex-1">
         {outline.open && (
           <OutlinePanel
             editor={editor}
-            revision={revision}
+            revision={txRevision}
             onJump={outline.onJump}
             onSectionAction={outline.onSectionAction}
             onSectionReview={outline.onSectionReview}
           />
         )}
 
-        <div className="editor-scroll ed-scroll min-w-0 flex-1 overflow-y-auto overflow-x-auto px-6 pb-28 pt-10 sm:px-10 lg:px-14 lg:pt-12">
+        <div ref={scrollRef} className="editor-scroll ed-scroll min-w-0 flex-1 overflow-y-auto overflow-x-auto px-6 pb-28 pt-10 sm:px-10 lg:px-14 lg:pt-12">
           {/* 纸张容器：页面设置编译出的 CSS 全部挂在 .ed-paper 之下，
               正文、页眉页脚都活在它的版心里，屏幕上看到的就是打印出来的样子。 */}
           <div className="ed-paper" {...paperProps}>
@@ -145,17 +157,32 @@ export function EditorPane({
         <ReviewLayer
           ref={reviewRef}
           editor={editor}
-          revision={revision}
+          revision={txRevision}
           bounds={bounds}
           onItemsChange={onReviewItemsChange}
           onDecision={onDecision}
         />
       )}
       {editor && (
+        <EditorContextMenu
+          editor={editor}
+          bounds={bounds}
+          actions={{
+            onSetLink,
+            onAskAI: () => bubbleRef.current?.openAsk() ?? false,
+            review: {
+              count: () => reviewRef.current?.count ?? 0,
+              accept: () => reviewRef.current?.acceptFocusedOrJump(),
+              reject: () => reviewRef.current?.rejectFocusedOrJump(),
+            },
+          }}
+        />
+      )}
+      {editor && (
         <SelectionBubble
           ref={bubbleRef}
           editor={editor}
-          revision={revision}
+          revision={selRevision}
           bounds={bounds}
           onAsk={onAskAI}
           onQuickAction={onQuickAction}
