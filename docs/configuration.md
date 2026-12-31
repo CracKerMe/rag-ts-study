@@ -27,15 +27,16 @@
 | --- | --- | --- |
 | `EMBEDDING_BASE_URL` | 是 | OpenAI 兼容 `/v1` 地址 |
 | `EMBEDDING_API_KEY` | 否 | API Key（本地模型可留空） |
-| `EMBEDDING_MODEL` | 是 | 如 `text-embedding-3-large` 或第三方模型名 |
+| `EMBEDDING_MODEL` | 是 | 如 `text-embedding-3-large` 或第三方模型名；本仓库评测基线用的是自建端点上的 `bge-m3`（1024 维） |
 | `EMBEDDING_DIMENSIONS` | 否 | 仅 `text-embedding-3-*` 支持降维 |
-| `RERANK_BASE_URL` / `RERANK_MODEL` | 否 | 同时配置后启用精排 |
+| `RERANK_BASE_URL` / `RERANK_MODEL` | 否 | 同时配置后启用精排；`.env.example` 按经验值预填了 `bge-rerank-v2` 作为示例模型名，需与你的 `/rerank` 端点匹配，`RERANK_BASE_URL` 留空时不生效 |
 | `RERANK_CANDIDATE_MULTIPLIER` | 否 | 精排候选池相对 Top-K 的倍数，默认 8（且至少召回 40 条） |
-| `QUERY_REWRITE_ENABLED` | 否 | 是否启用查询改写；启用时与用户原话双路召回，默认 `false` |
+| `QUERY_REWRITE_ENABLED` | 否 | 是否启用查询改写；启用时与用户原话双路召回。代码兜底默认 `false`；`.env.example` 按经验值设为 `true`（评测语料上稳定正收益，代价是每次检索多一轮 LLM 延迟） |
 | `LLM_BASE_URL` | 是 | OpenAI 兼容 `/v1` 地址 |
 | `LLM_API_KEY` | 否 | API Key |
 | `LLM_MODEL` | 是 | 如 `gpt-3.5-turbo` 或第三方模型名 |
 | `LLM_FAST_MODEL` | 否 | 高频短任务（行内续写 / 后台校对 / 查询改写）用的小模型；留空回退到 `LLM_MODEL`。一致性巡检刻意不走它 |
+| `LLM_MAX_TOKENS` | 否 | 单次回答输出上限，代码与示例默认 2048；`.env` 可按模型能力调大（本机实测模型设到 256000），换模型需按其上限调整 |
 | `WEAVIATE_HOST` / `WEAVIATE_PORT` | 否 | 默认 `localhost:8080` |
 | `WEAVIATE_API_KEY` | 否 | 启用 API Key 认证时填写 |
 
@@ -45,6 +46,8 @@
 | --- | --- | --- |
 | `TOP_K` | 否 | 召回数量，默认 5 |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | 否 | 分块大小 / 重叠，默认 800 / 100 |
+| `SEARCH_MODE` | 否 | `vector`（纯向量）或 `hybrid`（向量 + BM25）；代码兜底默认 `vector`，`.env.example` 按评测基线填 `hybrid` |
+| `HYBRID_ALPHA` | 否 | 0 = 纯 BM25 ~ 1 = 纯向量；代码兜底默认 0.5，`.env.example` 按评测基线填 0.7（实测 0.5~0.9 差异在噪声区间） |
 | `COMMON_PROJECT_ID` | 否 | 公共语料桶，默认 `common`；CLI 与 Playground 读取同一桶 |
 | `COMMON_PROJECT_FALLBACK` | 否 | 未明确选择来源时是否自动检索公共桶；关闭后，用户已挂载的公共来源仍可正常检索 |
 | `AGENT_MAX_STEPS` | 否 | Agent 单轮最多的推理+工具往返步数，默认 8 |
