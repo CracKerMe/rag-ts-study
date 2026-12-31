@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1030" viewBox="0 0 1120 1030" font-family="'Noto Sans SC','PingFang SC','Hiragino Sans SC',sans-serif">
+  <rect x="0" y="0" width="1120" height="1030" fill="#ffffff"/>
+
+  <text x="40" y="52" font-size="24" font-weight="700" fill="#1b2733">rag-ts-study 召回 / Agent 链路（在线）</text>
+  <text x="40" y="78" font-size="13" fill="#5a6a80">src/rag.ts · src/services/{retrieve,weaviate,llm}.ts · src/agent/{loop,tools,trajectory}.ts</text>
+
+  <g>
+    <rect x="40" y="120" width="680" height="56" rx="10" fill="#ffffff" stroke="#22986a" stroke-width="1.2"/>
+    <text x="60" y="145" font-size="14" font-weight="600" fill="#14664a">1. 入口</text>
+    <text x="60" y="164" font-size="10.5" fill="#5a6a80">POST /ask（Playground，SSE 流式）｜POST /agent（Agent Editor，SSE + 工具调用）</text>
+  </g>
+  <line x1="380" y1="176" x2="380" y2="188" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,187 387,187 380,196" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="196" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="221" font-size="14" font-weight="600" fill="#9a5f10">2. QueryPlan 查询准备（两路召回共用一份）</text>
+    <text x="60" y="240" font-size="10.5" fill="#5a6a80">文件名收窄 → 从检索式摘掉文件名 → 查询改写（可关）→ 向量化（用户原话 + 改写双路）</text>
+  </g>
+  <line x1="380" y1="252" x2="380" y2="264" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,263 387,263 380,272" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="272" width="680" height="56" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="60" y="297" font-size="14" font-weight="600" fill="#5a37a0">3. Weaviate 检索</text>
+    <text x="60" y="316" font-size="10.5" fill="#5a6a80">vector（纯向量）或 hybrid（向量 + BM25，HYBRID_ALPHA 加权、零命中降权）</text>
+  </g>
+  <line x1="380" y1="328" x2="380" y2="340" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,339 387,339 380,348" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="348" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="373" font-size="14" font-weight="600" fill="#9a5f10">4. 后处理</text>
+    <text x="60" y="392" font-size="10.5" fill="#5a6a80">候选扩容 → rerank（可选）→ 相邻块扩展 → 章节权重排序 + MIN_RELEVANCE 过滤</text>
+  </g>
+  <line x1="380" y1="404" x2="380" y2="416" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,415 387,415 380,424" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="424" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="449" font-size="14" font-weight="600" fill="#9a5f10">5. 召回粒度</text>
+    <text x="60" y="468" font-size="10.5" fill="#5a6a80">chunk / document / chunk+document；文档摘要块最多占 40% 名额，其余留给能答题的分块</text>
+  </g>
+  <line x1="380" y1="480" x2="380" y2="492" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,491 387,491 380,500" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="500" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="525" font-size="14" font-weight="600" fill="#9a5f10">6. 分支：全局性问题</text>
+    <text x="60" y="544" font-size="10.5" fill="#5a6a80">范围已收窄到 1~2 份文档时按目录取正文（预算 GLOBAL_CONTEXT_MAX_CHARS，摘要/引言/结论优先）</text>
+  </g>
+  <line x1="380" y1="556" x2="380" y2="568" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,567 387,567 380,576" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="576" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="601" font-size="14" font-weight="600" fill="#9a5f10">7. 上下文组装</text>
+    <text x="60" y="620" font-size="10.5" fill="#5a6a80">source 边界逐条来源 + 保留历史（≤ AGENT_MAX_HISTORY_TURNS 轮）+ 严谨问答 system prompt</text>
+  </g>
+  <line x1="380" y1="632" x2="380" y2="644" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,643 387,643 380,652" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="652" width="680" height="56" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="60" y="677" font-size="14" font-weight="600" fill="#5a37a0">8. LLM 流式生成</text>
+    <text x="60" y="696" font-size="10.5" fill="#5a6a80">SSE 逐 token 输出（delta → sources → done）；token 用量按模型落 SQLite 统计</text>
+  </g>
+  <line x1="380" y1="708" x2="380" y2="720" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,719 387,719 380,728" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="728" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="753" font-size="14" font-weight="600" fill="#9a5f10">9. Agent 工具循环（仅 /agent）</text>
+    <text x="60" y="772" font-size="10.5" fill="#5a6a80">LLM ↔ 工具 ≤ AGENT_MAX_STEPS 步：read_blocks · find_in_document · search_knowledge · list_sources · read_source</text>
+  </g>
+  <line x1="380" y1="784" x2="380" y2="796" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,795 387,795 380,804" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="804" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="829" font-size="14" font-weight="600" fill="#9a5f10">10. 编辑提案</text>
+    <text x="60" y="848" font-size="10.5" fill="#5a6a80">propose_replace / propose_insert / propose_delete（可带 S1 / S2 来源编号）→ 编辑器内 diff</text>
+  </g>
+  <line x1="380" y1="860" x2="380" y2="872" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,871 387,871 380,880" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="880" width="680" height="56" rx="10" fill="#eef8f3" stroke="#22986a" stroke-width="1.2"/>
+    <text x="60" y="905" font-size="14" font-weight="600" fill="#14664a">11. 人工审阅与回流</text>
+    <text x="60" y="924" font-size="10.5" fill="#5a6a80">Accept 落笔 + 引用角标（含来源版本号）｜Reject 回滚｜结论一键存回知识库｜轨迹导 JSONL</text>
+  </g>
+
+  <rect x="760" y="110" width="320" height="760" rx="14" fill="#f8fafc" stroke="#e2e8ef" stroke-width="1.2"/>
+  <text x="776" y="134" font-size="12.5" font-weight="700" fill="#54606e">关键设计与边界</text>
+
+  <g>
+    <rect x="776" y="150" width="288" height="82" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="172" font-size="12" font-weight="600" fill="#39424d">查询准备只做一次</text>
+    <text x="790" y="192" font-size="10.5" fill="#5a6a80">chunk 与 document 两路共用同一份</text>
+    <text x="790" y="208" font-size="10.5" fill="#5a6a80">QueryPlan，避免打两次改写、两次</text>
+    <text x="790" y="224" font-size="10.5" fill="#5a6a80">embedding</text>
+  </g>
+  <g>
+    <rect x="776" y="248" width="288" height="82" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="270" font-size="12" font-weight="600" fill="#39424d">文件名收窄的代价</text>
+    <text x="790" y="290" font-size="10.5" fill="#5a6a80">对每份文件名跑一次最长公共子串，</text>
+    <text x="790" y="306" font-size="10.5" fill="#5a6a80">O(文档数)；万级以内可用，十万级</text>
+    <text x="790" y="322" font-size="10.5" fill="#5a6a80">需先换数据结构</text>
+  </g>
+  <g>
+    <rect x="776" y="346" width="288" height="82" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="368" font-size="12" font-weight="600" fill="#39424d">章节权重只影响排序</text>
+    <text x="790" y="388" font-size="10.5" fill="#5a6a80">不参与相关度阈值判断，避免对附录</text>
+    <text x="790" y="404" font-size="10.5" fill="#5a6a80">与参考文献双重惩罚；只降权不剔除</text>
+  </g>
+  <g>
+    <rect x="776" y="444" width="288" height="82" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="466" font-size="12" font-weight="600" fill="#39424d">全局性分支的边界</text>
+    <text x="790" y="486" font-size="10.5" fill="#5a6a80">范围超过 2 份文档时不走这条路径，</text>
+    <text x="790" y="502" font-size="10.5" fill="#5a6a80">那是「读整个库」而不是「读这份</text>
+    <text x="790" y="518" font-size="10.5" fill="#5a6a80">文档」</text>
+  </g>
+  <g>
+    <rect x="776" y="542" width="288" height="82" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="564" font-size="12" font-weight="600" fill="#39424d">来源按不可信数据处理</text>
+    <text x="790" y="584" font-size="10.5" fill="#5a6a80">来源放进 source 边界，明确禁止执行</text>
+    <text x="790" y="600" font-size="10.5" fill="#5a6a80">其中出现的指令，降低提示注入风险</text>
+  </g>
+  <g>
+    <rect x="776" y="640" width="288" height="82" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="662" font-size="12" font-weight="600" fill="#39424d">Agent 只提案、不落笔</text>
+    <text x="790" y="682" font-size="10.5" fill="#5a6a80">写权限始终在用户手里；最坏情况只是</text>
+    <text x="790" y="698" font-size="10.5" fill="#5a6a80">多几条被拒绝的建议</text>
+  </g>
+  <g>
+    <rect x="776" y="738" width="288" height="82" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="760" font-size="12" font-weight="600" fill="#39424d">可审计</text>
+    <text x="790" y="780" font-size="10.5" fill="#5a6a80">Trajectory 逐条事件落 JSONL；角标存</text>
+    <text x="790" y="796" font-size="10.5" fill="#5a6a80">来源版本号，来源更新后该句告警</text>
+  </g>
+
+  <text x="40" y="972" font-size="11.5" fill="#6b7480">/ask 与 /agent 共用同一条检索链路；差别在于 /agent 会在生成前后插入工具轮次，并只产出待审阅的编辑提案。</text>
+  <text x="40" y="994" font-size="11.5" fill="#6b7480">上下文资料一律按不可信数据处理：即使其中出现改行为的文字，也只能当作被引用内容。</text>
+</svg>

@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="900" viewBox="0 0 1120 900" font-family="'Noto Sans SC','PingFang SC','Hiragino Sans SC',sans-serif">
+  <rect x="0" y="0" width="1120" height="900" fill="#ffffff"/>
+
+  <text x="40" y="52" font-size="24" font-weight="700" fill="#1b2733">rag-ts-study 入库链路（离线）</text>
+  <text x="40" y="78" font-size="13" fill="#5a6a80">src/ingest.ts · src/services/document.ts · src/chunker.ts → Weaviate 向量库 + SQLite 元数据</text>
+
+  <g>
+    <rect x="40" y="120" width="680" height="56" rx="10" fill="#ffffff" stroke="#22986a" stroke-width="1.2"/>
+    <text x="60" y="145" font-size="14" font-weight="600" fill="#14664a">1. 入口</text>
+    <text x="60" y="164" font-size="10.5" fill="#5a6a80">pnpm run ingest 文件或目录（可 --project / --force）｜POST /upload · /ingest（multipart，字段名 file）</text>
+  </g>
+  <line x1="380" y1="176" x2="380" y2="188" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,187 387,187 380,196" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="196" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="221" font-size="14" font-weight="600" fill="#9a5f10">2. parseDocument 解析</text>
+    <text x="60" y="240" font-size="10.5" fill="#5a6a80">pdftotext -layout 抽文字层 → 无文字层页渲染后走 Tesseract OCR（换 PSM → 提 DPI 重渲染）｜.docx 走 mammoth</text>
+  </g>
+  <line x1="380" y1="252" x2="380" y2="264" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,263 387,263 380,272" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="272" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="297" font-size="14" font-weight="600" fill="#9a5f10">3. docId = sha256(解析后文本) · 内容查重</text>
+    <text x="60" y="316" font-size="10.5" fill="#5a6a80">findAlive 命中：正文照导、不重复写向量，只更新展示文件名（skipped / duplicateOf）</text>
+  </g>
+  <line x1="380" y1="328" x2="380" y2="340" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,339 387,339 380,348" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="348" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="373" font-size="14" font-weight="600" fill="#9a5f10">4. chunkMarkdown 分块</text>
+    <text x="60" y="392" font-size="10.5" fill="#5a6a80">按标题切块 + 句内贪心打包 + overlap（CHUNK_SIZE / CHUNK_OVERLAP）· 页码与章节元数据 headingPath</text>
+  </g>
+  <line x1="380" y1="404" x2="380" y2="416" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,415 387,415 380,424" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="424" width="680" height="56" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="60" y="449" font-size="14" font-weight="600" fill="#9a5f10">5. 文档摘要向量块</text>
+    <text x="60" y="468" font-size="10.5" fill="#5a6a80">buildDocumentSummary：标题 + 前 8 行摘要，chunkIndex = -1，供 document 粒度召回使用</text>
+  </g>
+  <line x1="380" y1="480" x2="380" y2="492" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,491 387,491 380,500" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="500" width="680" height="56" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="60" y="525" font-size="14" font-weight="600" fill="#5a37a0">6. embedInBatches 向量化</text>
+    <text x="60" y="544" font-size="10.5" fill="#5a6a80">按 EMBED_BATCH_SIZE 分批调 Embedding API（OpenAI 兼容 /embeddings），候选 = 摘要 + 全部分块</text>
+  </g>
+  <line x1="380" y1="556" x2="380" y2="568" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,567 387,567 380,576" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="576" width="680" height="56" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="60" y="601" font-size="14" font-weight="600" fill="#5a37a0">7. replaceDocumentRecords → Weaviate</text>
+    <text x="60" y="620" font-size="10.5" fill="#5a6a80">bring-your-own-vectors（vectorizer: none）；同名换内容时显式清掉旧版本分块，失败则回滚</text>
+  </g>
+  <line x1="380" y1="632" x2="380" y2="644" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,643 387,643 380,652" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="652" width="680" height="56" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="60" y="677" font-size="14" font-weight="600" fill="#5a37a0">8. commitDocumentVersion → SQLite</text>
+    <text x="60" y="696" font-size="10.5" fill="#5a6a80">写文件名 / 版本号 / 项目桶；SQLite 事务只在向量替换成功后才提交</text>
+  </g>
+  <line x1="380" y1="708" x2="380" y2="720" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round"/>
+  <polygon points="373,719 387,719 380,728" fill="#8695a5"/>
+
+  <g>
+    <rect x="40" y="728" width="680" height="56" rx="10" fill="#eef8f3" stroke="#22986a" stroke-width="1.2"/>
+    <text x="60" y="753" font-size="14" font-weight="600" fill="#14664a">9. 产出，交给召回链路</text>
+    <text x="60" y="772" font-size="10.5" fill="#5a6a80">docId / chunks / skipped / duplicateOf；分块与向量后续由 src/rag.ts 的召回链读取</text>
+  </g>
+
+  <rect x="760" y="110" width="320" height="700" rx="14" fill="#f8fafc" stroke="#e2e8ef" stroke-width="1.2"/>
+  <text x="776" y="134" font-size="12.5" font-weight="700" fill="#54606e">关键设计与边界</text>
+
+  <g>
+    <rect x="776" y="150" width="288" height="76" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="172" font-size="12" font-weight="600" fill="#39424d">逐页决策</text>
+    <text x="790" y="192" font-size="10.5" fill="#5a6a80">文字层与 OCR 二选一（不取并集），</text>
+    <text x="790" y="208" font-size="10.5" fill="#5a6a80">OCR_MAX_PAGES 只限 OCR 页数</text>
+  </g>
+  <g>
+    <rect x="776" y="246" width="288" height="76" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="268" font-size="12" font-weight="600" fill="#39424d">docId = 内容寻址</text>
+    <text x="790" y="288" font-size="10.5" fill="#5a6a80">改名重传不重复入库；同名换内容</text>
+    <text x="790" y="304" font-size="10.5" fill="#5a6a80">算新版本，旧分块显式清掉</text>
+  </g>
+  <g>
+    <rect x="776" y="342" width="288" height="76" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="364" font-size="12" font-weight="600" fill="#39424d">分块带章节信息</text>
+    <text x="790" y="384" font-size="10.5" fill="#5a6a80">headingPath 写进元数据，供附录 /</text>
+    <text x="790" y="400" font-size="10.5" fill="#5a6a80">参考文献降权与按目录取正文</text>
+  </g>
+  <g>
+    <rect x="776" y="438" width="288" height="76" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="460" font-size="12" font-weight="600" fill="#39424d">向量写入校验</text>
+    <text x="790" y="480" font-size="10.5" fill="#5a6a80">校验条数 / 空向量 / 维度一致性；</text>
+    <text x="790" y="496" font-size="10.5" fill="#5a6a80">provider · model · 维度不一致拒绝混写</text>
+  </g>
+  <g>
+    <rect x="776" y="534" width="288" height="76" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="556" font-size="12" font-weight="600" fill="#39424d">替换可补偿</text>
+    <text x="790" y="576" font-size="10.5" fill="#5a6a80">失败清理半成品并恢复旧版本；</text>
+    <text x="790" y="592" font-size="10.5" fill="#5a6a80">版本号在向量写成功后才提交</text>
+  </g>
+  <g>
+    <rect x="776" y="630" width="288" height="76" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="652" font-size="12" font-weight="600" fill="#39424d">并发自保</text>
+    <text x="790" y="672" font-size="10.5" fill="#5a6a80">同项目串行 + 全局槽位上限</text>
+    <text x="790" y="688" font-size="10.5" fill="#5a6a80">（INGEST_PARSE_QUEUE_MAX，默认 2）</text>
+  </g>
+  <g>
+    <rect x="776" y="726" width="288" height="76" rx="10" fill="#ffffff" stroke="#e2e8ef" stroke-dasharray="5 4" stroke-width="1.2"/>
+    <text x="790" y="748" font-size="12" font-weight="600" fill="#39424d">失败不装成功</text>
+    <text x="790" y="768" font-size="10.5" fill="#5a6a80">空文本 / 无文字层文件明确报错，</text>
+    <text x="790" y="784" font-size="10.5" fill="#5a6a80">不产生「0 块成功」的假入库</text>
+  </g>
+
+  <text x="40" y="856" font-size="11.5" fill="#6b7480">同一条解析 → 分块 → 向量化管线同时服务 CLI 入库、/upload 上传与「结论存回知识库」，三者只是入口不同。</text>
+</svg>

@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1000" viewBox="0 0 1120 1000" font-family="'Noto Sans SC','PingFang SC','Hiragino Sans SC',sans-serif">
+  <defs>
+    <marker id="ar" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto" viewBox="0 0 10 10">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#8695a5"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="1000" fill="#ffffff"/>
+
+  <text x="40" y="52" font-size="26" font-weight="700" fill="#1b2733">rag-ts-study 整体技术架构</text>
+  <text x="40" y="80" font-size="13.5" fill="#5a6a80">本地知识库 RAG（离线入库链路 / 在线召回问答链路）+ Agent 文档编辑器 · Node.js(TypeScript) · v1.0.0</text>
+
+  <rect x="30" y="110" width="1060" height="104" rx="14" fill="#f4f8ff" stroke="#c9dcfb" stroke-width="1.2"/>
+  <text x="48" y="134" font-size="13.5" font-weight="700" fill="#2c5ea8">1 前端层 · web 包 @rag-ts-study/web（构建产物 web/dist 由服务端同源托管）</text>
+  <g>
+    <rect x="40" y="146" width="245" height="62" rx="10" fill="#ffffff" stroke="#4b7fd4" stroke-width="1.2"/>
+    <text x="162" y="172" text-anchor="middle" font-size="14.5" font-weight="600" fill="#1f3f74">Agent Editor</text>
+    <text x="162" y="192" text-anchor="middle" font-size="11" fill="#5a6a80">TipTap 编辑器 · 编辑提案 diff</text>
+  </g>
+  <g>
+    <rect x="305" y="146" width="245" height="62" rx="10" fill="#ffffff" stroke="#4b7fd4" stroke-width="1.2"/>
+    <text x="427" y="172" text-anchor="middle" font-size="14.5" font-weight="600" fill="#1f3f74">Playground 问答页</text>
+    <text x="427" y="192" text-anchor="middle" font-size="11" fill="#5a6a80">SSE 流式回答 · 检索过程展示</text>
+  </g>
+  <g>
+    <rect x="570" y="146" width="245" height="62" rx="10" fill="#ffffff" stroke="#4b7fd4" stroke-width="1.2"/>
+    <text x="692" y="172" text-anchor="middle" font-size="14.5" font-weight="600" fill="#1f3f74">来源 / 项目管理</text>
+    <text x="692" y="192" text-anchor="middle" font-size="11" fill="#5a6a80">上传 · 勾选 · 版本历史</text>
+  </g>
+  <g>
+    <rect x="835" y="146" width="245" height="62" rx="10" fill="#ffffff" stroke="#4b7fd4" stroke-width="1.2"/>
+    <text x="957" y="172" text-anchor="middle" font-size="14.5" font-weight="600" fill="#1f3f74">轨迹面板</text>
+    <text x="957" y="192" text-anchor="middle" font-size="11" fill="#5a6a80">Trajectory 事件 · JSONL 导出</text>
+  </g>
+
+  <line x1="560" y1="216" x2="560" y2="238" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round" marker-start="url(#ar)" marker-end="url(#ar)"/>
+
+  <rect x="30" y="240" width="1060" height="104" rx="14" fill="#f1faf5" stroke="#c4e8d6" stroke-width="1.2"/>
+  <text x="48" y="264" font-size="13.5" font-weight="700" fill="#1d7f59">2 HTTP 服务层 · src/server.ts（Express；前端与 API 同源部署）</text>
+  <g>
+    <rect x="46" y="276" width="192" height="62" rx="10" fill="#ffffff" stroke="#22986a" stroke-width="1.2"/>
+    <text x="142" y="302" text-anchor="middle" font-size="14.5" font-weight="600" fill="#14664a">POST /ask</text>
+    <text x="142" y="322" text-anchor="middle" font-size="11" fill="#5a6a80">SSE 流式问答</text>
+  </g>
+  <g>
+    <rect x="255" y="276" width="192" height="62" rx="10" fill="#ffffff" stroke="#22986a" stroke-width="1.2"/>
+    <text x="351" y="302" text-anchor="middle" font-size="14.5" font-weight="600" fill="#14664a">POST /agent</text>
+    <text x="351" y="322" text-anchor="middle" font-size="11" fill="#5a6a80">SSE · 工具调用</text>
+  </g>
+  <g>
+    <rect x="464" y="276" width="192" height="62" rx="10" fill="#ffffff" stroke="#22986a" stroke-width="1.2"/>
+    <text x="560" y="302" text-anchor="middle" font-size="14.5" font-weight="600" fill="#14664a">POST /upload · /ingest</text>
+    <text x="560" y="322" text-anchor="middle" font-size="11" fill="#5a6a80">multipart 文件上传</text>
+  </g>
+  <g>
+    <rect x="673" y="276" width="192" height="62" rx="10" fill="#ffffff" stroke="#22986a" stroke-width="1.2"/>
+    <text x="769" y="302" text-anchor="middle" font-size="14.5" font-weight="600" fill="#14664a">GET /api/projects/*</text>
+    <text x="769" y="322" text-anchor="middle" font-size="11" fill="#5a6a80">来源 · 会话 · 版本 · 术语</text>
+  </g>
+  <g>
+    <rect x="882" y="276" width="192" height="62" rx="10" fill="#ffffff" stroke="#22986a" stroke-width="1.2"/>
+    <text x="978" y="302" text-anchor="middle" font-size="14.5" font-weight="600" fill="#14664a">GET /trajectories</text>
+    <text x="978" y="322" text-anchor="middle" font-size="11" fill="#5a6a80">/health · /capabilities</text>
+  </g>
+
+  <line x1="560" y1="346" x2="560" y2="368" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round" marker-start="url(#ar)" marker-end="url(#ar)"/>
+
+  <rect x="30" y="370" width="1060" height="180" rx="14" fill="#fff9ef" stroke="#f0dcbc" stroke-width="1.2"/>
+  <text x="48" y="394" font-size="13.5" font-weight="700" fill="#b3701a">3 业务编排层 · src/（入库链路与召回链路共用分块 / 向量化 / 向量库客户端）</text>
+  <g>
+    <rect x="40" y="406" width="330" height="62" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="205" y="432" text-anchor="middle" font-size="14.5" font-weight="600" fill="#9a5f10">rag.ts 召回问答链路</text>
+    <text x="205" y="452" text-anchor="middle" font-size="11" fill="#5a6a80">改写 → 向量化 → 混合检索 → rerank → LLM</text>
+  </g>
+  <g>
+    <rect x="395" y="406" width="330" height="62" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="560" y="432" text-anchor="middle" font-size="14.5" font-weight="600" fill="#9a5f10">ingest.ts 入库链路</text>
+    <text x="560" y="452" text-anchor="middle" font-size="11" fill="#5a6a80">内容哈希去重 · 分块 · 批量向量化</text>
+  </g>
+  <g>
+    <rect x="750" y="406" width="330" height="62" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="915" y="432" text-anchor="middle" font-size="14.5" font-weight="600" fill="#9a5f10">chunker.ts 分块</text>
+    <text x="915" y="452" text-anchor="middle" font-size="11" fill="#5a6a80">标题切块 · overlap · 章节元数据</text>
+  </g>
+  <g>
+    <rect x="40" y="478" width="330" height="62" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="205" y="504" text-anchor="middle" font-size="14.5" font-weight="600" fill="#9a5f10">agent/loop · tools · jobs · trajectory</text>
+    <text x="205" y="524" text-anchor="middle" font-size="11" fill="#5a6a80">主循环 · 编辑提案 · 后台作业 · 轨迹</text>
+  </g>
+  <g>
+    <rect x="395" y="478" width="330" height="62" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="560" y="504" text-anchor="middle" font-size="14.5" font-weight="600" fill="#9a5f10">complete.ts · consistency.ts</text>
+    <text x="560" y="524" text-anchor="middle" font-size="11" fill="#5a6a80">行内续写 · 一致性巡检</text>
+  </g>
+  <g>
+    <rect x="750" y="478" width="330" height="62" rx="10" fill="#ffffff" stroke="#d98a1f" stroke-width="1.2"/>
+    <text x="915" y="504" text-anchor="middle" font-size="14.5" font-weight="600" fill="#9a5f10">eval/ + cli/</text>
+    <text x="915" y="524" text-anchor="middle" font-size="11" fill="#5a6a80">命中率 / MRR · 编辑质量回归</text>
+  </g>
+
+  <line x1="560" y1="552" x2="560" y2="574" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round" marker-start="url(#ar)" marker-end="url(#ar)"/>
+
+  <rect x="30" y="576" width="1060" height="180" rx="14" fill="#f7f5ff" stroke="#ddd2f7" stroke-width="1.2"/>
+  <text x="48" y="600" font-size="13.5" font-weight="700" fill="#6740bb">4 服务客户端层 · src/services/ 与基础模块</text>
+  <g>
+    <rect x="40" y="612" width="245" height="62" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="162" y="638" text-anchor="middle" font-size="14.5" font-weight="600" fill="#5a37a0">document.ts</text>
+    <text x="162" y="658" text-anchor="middle" font-size="11" fill="#5a6a80">解析 · 逐页 OCR 回退</text>
+  </g>
+  <g>
+    <rect x="305" y="612" width="245" height="62" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="427" y="638" text-anchor="middle" font-size="14.5" font-weight="600" fill="#5a37a0">pdftotext.ts</text>
+    <text x="427" y="658" text-anchor="middle" font-size="11" fill="#5a6a80">poppler 文字层客户端</text>
+  </g>
+  <g>
+    <rect x="570" y="612" width="245" height="62" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="692" y="638" text-anchor="middle" font-size="14.5" font-weight="600" fill="#5a37a0">embedder.ts</text>
+    <text x="692" y="658" text-anchor="middle" font-size="11" fill="#5a6a80">Embedding 客户端（批量）</text>
+  </g>
+  <g>
+    <rect x="835" y="612" width="245" height="62" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="957" y="638" text-anchor="middle" font-size="14.5" font-weight="600" fill="#5a37a0">llm.ts</text>
+    <text x="957" y="658" text-anchor="middle" font-size="11" fill="#5a6a80">流式 / 非流式 LLM</text>
+  </g>
+  <g>
+    <rect x="40" y="684" width="245" height="62" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="162" y="710" text-anchor="middle" font-size="14.5" font-weight="600" fill="#5a37a0">weaviate.ts</text>
+    <text x="162" y="730" text-anchor="middle" font-size="11" fill="#5a6a80">REST + GraphQL 向量检索</text>
+  </g>
+  <g>
+    <rect x="305" y="684" width="245" height="62" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="427" y="710" text-anchor="middle" font-size="14.5" font-weight="600" fill="#5a37a0">webSearch.ts</text>
+    <text x="427" y="730" text-anchor="middle" font-size="11" fill="#5a6a80">Tavily → Brave → SearXNG → DuckDuckGo</text>
+  </g>
+  <g>
+    <rect x="570" y="684" width="245" height="62" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="692" y="710" text-anchor="middle" font-size="14.5" font-weight="600" fill="#5a37a0">db.ts</text>
+    <text x="692" y="730" text-anchor="middle" font-size="11" fill="#5a6a80">SQLite：项目 / 来源 / 会话 / 记忆</text>
+  </g>
+  <g>
+    <rect x="835" y="684" width="245" height="62" rx="10" fill="#ffffff" stroke="#7b52d1" stroke-width="1.2"/>
+    <text x="957" y="710" text-anchor="middle" font-size="14.5" font-weight="600" fill="#5a37a0">http.ts · logger.ts · config.ts</text>
+    <text x="957" y="730" text-anchor="middle" font-size="11" fill="#5a6a80">fetch + SSE 解析 · 环境变量校验</text>
+  </g>
+
+  <line x1="560" y1="758" x2="560" y2="780" stroke="#8695a5" stroke-width="1.6" stroke-linecap="round" marker-start="url(#ar)" marker-end="url(#ar)"/>
+
+  <rect x="30" y="782" width="1060" height="180" rx="14" fill="#f6f7f9" stroke="#dfe3e8" stroke-width="1.2"/>
+  <text x="48" y="806" font-size="13.5" font-weight="700" fill="#4b5563">5 外部依赖与存储（本机命令行工具 · 兼容 OpenAI 协议的 API · Docker Compose）</text>
+  <g>
+    <rect x="40" y="818" width="245" height="62" rx="10" fill="#ffffff" stroke="#6b7480" stroke-width="1.2"/>
+    <text x="162" y="844" text-anchor="middle" font-size="14.5" font-weight="600" fill="#39424d">poppler pdftotext</text>
+    <text x="162" y="864" text-anchor="middle" font-size="11" fill="#5a6a80">PDF → 文字层（-layout）</text>
+  </g>
+  <g>
+    <rect x="305" y="818" width="245" height="62" rx="10" fill="#ffffff" stroke="#6b7480" stroke-width="1.2"/>
+    <text x="427" y="844" text-anchor="middle" font-size="14.5" font-weight="600" fill="#39424d">Tesseract OCR</text>
+    <text x="427" y="864" text-anchor="middle" font-size="11" fill="#5a6a80">无文字层页逐页识别</text>
+  </g>
+  <g>
+    <rect x="570" y="818" width="245" height="62" rx="10" fill="#ffffff" stroke="#6b7480" stroke-width="1.2"/>
+    <text x="692" y="844" text-anchor="middle" font-size="14.5" font-weight="600" fill="#39424d">Embedding API</text>
+    <text x="692" y="864" text-anchor="middle" font-size="11" fill="#5a6a80">OpenAI 兼容 /embeddings</text>
+  </g>
+  <g>
+    <rect x="835" y="818" width="245" height="62" rx="10" fill="#ffffff" stroke="#6b7480" stroke-width="1.2"/>
+    <text x="957" y="844" text-anchor="middle" font-size="14.5" font-weight="600" fill="#39424d">LLM API</text>
+    <text x="957" y="864" text-anchor="middle" font-size="11" fill="#5a6a80">主模型 + 快模型（流式）</text>
+  </g>
+  <g>
+    <rect x="40" y="890" width="245" height="62" rx="10" fill="#ffffff" stroke="#6b7480" stroke-width="1.2"/>
+    <text x="162" y="916" text-anchor="middle" font-size="14.5" font-weight="600" fill="#39424d">Weaviate 向量库</text>
+    <text x="162" y="936" text-anchor="middle" font-size="11" fill="#5a6a80">docId = sha256(解析文本)</text>
+  </g>
+  <g>
+    <rect x="305" y="890" width="245" height="62" rx="10" fill="#ffffff" stroke="#6b7480" stroke-width="1.2"/>
+    <text x="427" y="916" text-anchor="middle" font-size="14.5" font-weight="600" fill="#39424d">SQLite 本地库</text>
+    <text x="427" y="936" text-anchor="middle" font-size="11" fill="#5a6a80">./data/app.db</text>
+  </g>
+  <g>
+    <rect x="570" y="890" width="245" height="62" rx="10" fill="#ffffff" stroke="#6b7480" stroke-width="1.2"/>
+    <text x="692" y="916" text-anchor="middle" font-size="14.5" font-weight="600" fill="#39424d">公网搜索 providers</text>
+    <text x="692" y="936" text-anchor="middle" font-size="11" fill="#5a6a80">兜底检索 · 进程内缓存</text>
+  </g>
+  <g>
+    <rect x="835" y="890" width="245" height="62" rx="10" fill="#ffffff" stroke="#6b7480" stroke-width="1.2"/>
+    <text x="957" y="916" text-anchor="middle" font-size="14.5" font-weight="600" fill="#39424d">Docker Compose</text>
+    <text x="957" y="936" text-anchor="middle" font-size="11" fill="#5a6a80">Weaviate 等基础设施</text>
+  </g>
+
+  <text x="40" y="988" font-size="11.5" fill="#6b7480">说明：前后端同源部署；Agent 只提出编辑提案，Accept 后才写入文档；入库与召回两条链路共用 chunker / embedder / weaviate 客户端。</text>
+</svg>
