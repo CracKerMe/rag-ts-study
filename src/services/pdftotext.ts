@@ -4,6 +4,7 @@ import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
+import { missingBinaryHint } from './externalTools.js';
 import type { PdfParseResult } from '../types.js';
 
 /** 换页符。pdftotext 用它分页，chunker 靠它给每个分块标页码，全链路必须原样保留 */
@@ -59,7 +60,7 @@ async function pageCount(filePath: string): Promise<number> {
     config.ocr.pdfinfoBin,
     [resolve(filePath)],
     config.ocr.timeoutMs,
-    'OCR 依赖 Poppler，请执行 brew install poppler，或通过 OCR_PDFINFO_BIN 指定路径',
+    missingBinaryHint('pdfinfo'),
   );
   const match = output.match(/^Pages:\s*(\d+)\s*$/m);
   if (!match) throw new Error('[ocr] 无法从 PDF 获取页数');
@@ -89,7 +90,7 @@ function isPageNumberLine(line: string): boolean {
  *
  * 这里**刻意不做** trim / 去空行 / 压缩空白 / 全局去重——下游 outline.ts 靠缩进判断
  * 表格与代码块、靠空行判断无编号标题，chunker 靠换页符统计页码，这几样清掉了，
- * 分块出来的 heading 和 page 元数据就全是错的（见 README 设计说明「PDF 文字层的清洗边界」）。
+ * 分块出来的 heading 和 page 元数据就全是错的（见 docs/design-notes.md「PDF 文字层的清洗边界」）。
  */
 export function cleanTextLayer(text: string): string {
   return text
@@ -177,7 +178,7 @@ async function runTesseract(
       String(Math.max(72, Math.round(dpi))),
     ],
     timeoutMs,
-    '请执行 brew install tesseract tesseract-lang；也可通过 TESSERACT_BIN 指定路径',
+    missingBinaryHint('tesseract'),
   );
   return cleanOcrText(text);
 }
@@ -283,7 +284,7 @@ async function renderPage(ctx: OcrPageContext, page: number, dpi: number): Promi
     config.ocr.pdftoppmBin,
     ['-f', String(page), '-l', String(page), '-r', String(dpi), '-png', resolve(ctx.filePath), prefix],
     remainingMs(ctx.deadline),
-    'OCR 依赖 Poppler，请执行 brew install poppler，或通过 OCR_PDFTOPPM_BIN 指定路径',
+    missingBinaryHint('pdftoppm'),
   );
   const image = (await readdir(ctx.dir)).find(
     (name) => name.startsWith(`page-${page}-${dpi}-`) && name.endsWith('.png'),
@@ -371,7 +372,7 @@ export async function parsePdf(filePath: string): Promise<PdfParseResult> {
     config.pdftotext.bin,
     args,
     timeoutMs,
-    '请先执行 brew install poppler，或通过 PDFTOTEXT_BIN 指定完整路径',
+    missingBinaryHint('pdftotext'),
   );
   const pageTexts = splitPages(raw, pages).map(cleanTextLayer);
 

@@ -6,7 +6,7 @@ import type { EditDataset } from './editTypes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-/** 与检索基线并列存放，同样随仓库提交——它是这个项目「编辑口味」的版本化记录 */
+/** 与检索基线并列存放，作为本地「编辑口味」的版本化记录；含使用记录摘录，默认被 .gitignore 忽略，不随仓库分发 */
 export const EDIT_DATASET_DIR = path.join(ROOT, 'eval', 'edits');
 
 export function editDatasetPathFor(projectId: string): string {

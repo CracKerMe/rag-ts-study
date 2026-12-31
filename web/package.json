@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "RAG Agent Editor 前端：TanStack Router 文件路由 + TipTap 编辑器 + Agent 流式审阅",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "pnpm typecheck && vite build",

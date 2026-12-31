@@ -46,7 +46,7 @@ async function main(): Promise<void> {
     console.log(`  [${c.category ?? '未分类'}] ${c.query}`);
     console.log(`      gold: ${c.gold?.filename || c.gold?.docId} 块 ${c.gold?.chunkIndex}`);
   }
-  console.log('\n建议人工过一遍：删掉问得不清楚的，改掉答案不唯一的，然后提交进版本库作为该项目的召回基线。\n');
+  console.log('\n建议人工过一遍：删掉问得不清楚的，改掉答案不唯一的。数据集含语料原文摘录，默认不提交（已 .gitignore）；仅在确认语料允许再分发时再自行纳入版本管理。\n');
 }
 
 main().catch((err) => {

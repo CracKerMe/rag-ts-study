@@ -435,7 +435,7 @@ export function relevanceFloor(searchMode: SearchMode, minRelevance: number, can
  * 试过换成 RRF（按各路内部名次融合，`1/(60+名次)`）：动机是 hybrid 模式的融合分只有同一次
  * 查询内的相对次序有意义，跨查询直接比大小等于混用刻度。但在 common 库上实测两者指标完全
  * 打平（关掉 rerank 单独测 RRF 唯一能起作用的那条路径：MRR 0.883 -> 0.881，区间重叠），
- * 原因是这份语料 BM25 侧几乎给不出信号（见 README 的 HYBRID_ALPHA 扫描），原话与改写两路
+ * 原因是这份语料 BM25 侧几乎给不出信号（见 docs/evaluation.md 的 HYBRID_ALPHA 扫描），原话与改写两路
  * 召回的名次高度重合，「融合」无从发挥。换一份 BM25 有效的语料再评估，别凭直觉先加复杂度。
  */
 export function mergeSearchCandidates(chunks: RetrievedChunk[]): RetrievedChunk[] {

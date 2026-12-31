@@ -5,7 +5,7 @@ import type { EvalCase, EvalDataset } from './types.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-/** 数据集按项目分文件存放；随仓库提交，便于把「某项目的召回基线」纳入版本管理 */
+/** 数据集按项目分文件存放；基线文件含语料原文摘录，默认被 .gitignore 忽略，仅在确认语料允许再分发时才纳入版本管理 */
 export const DATASET_DIR = path.join(ROOT, 'eval', 'datasets');
 
 export function datasetPathFor(projectId: string): string {

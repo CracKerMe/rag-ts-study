@@ -5,3 +5,8 @@ dist/
 .DS_Store
 .workbuddy
 data/
+*.tsbuildinfo
+
+# 评测集 / 编辑基线含语料原文摘录，默认不随仓库分发；确认语料版权允许后再自行放开
+eval/datasets/*.json
+eval/edits/*.json

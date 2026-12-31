@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "description": "RAG 系统：pdftotext 解析 -> 分块 -> Embedding -> Weaviate -> LLM 流式问答",
+  "license": "MIT",
+  "packageManager": "pnpm@10.33.4",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "server": "tsx src/server.ts",
+    "check:tools": "tsx src/cli/doctor.ts",
     "dev": "concurrently -n server,client -c blue,green \"pnpm dev:server\" \"pnpm dev:client\"",
     "dev:server": "tsx watch src/server.ts",
     "ingest": "tsx src/cli/ingest.ts",
@@ -36,7 +39,8 @@
     "test:bubble-place": "tsx --tsconfig scripts/tsconfig.json scripts/test-bubble-place.ts",
     "test:paste": "tsx --tsconfig scripts/tsconfig.json scripts/test-paste-sanitize.ts",
     "test:doc-conflict": "tsx --tsconfig scripts/tsconfig.json scripts/test-doc-conflict.ts",
-    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:consistency && pnpm test:web-search && pnpm test:trajectory && pnpm test:export-fonts && pnpm test:bubble-place && pnpm test:paste && pnpm test:doc-conflict"
+    "test:external-tools": "tsx --tsconfig scripts/tsconfig.json scripts/test-external-tools.ts",
+    "test": "pnpm test:editor && pnpm test:table && pnpm test:blocks && pnpm test:completion && pnpm test:tools-sync && pnpm test:rag-core && pnpm test:consistency && pnpm test:web-search && pnpm test:trajectory && pnpm test:export-fonts && pnpm test:bubble-place && pnpm test:paste && pnpm test:doc-conflict && pnpm test:external-tools"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",

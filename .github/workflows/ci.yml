@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      # CI 只跑类型检查与离线单测，不连接任何真实服务；占位值让 config.ts 能完成必填校验
+      EMBEDDING_BASE_URL: http://127.0.0.1:9/v1
+      EMBEDDING_MODEL: ci-placeholder
+      LLM_BASE_URL: http://127.0.0.1:9/v1
+      LLM_MODEL: ci-placeholder
+      OCR_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test

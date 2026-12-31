@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { extname } from 'node:path';
 import { promisify } from 'node:util';
 import MarkdownIt from 'markdown-it';
@@ -110,11 +111,14 @@ function xmlToMarkdown(raw: string): string {
 }
 
 async function parseLegacyOffice(filePath: string): Promise<string> {
+  // 旧版 Office 转换器都是可选的外部依赖：优先用各系统 PATH 里已有的命令。
+  // 输出目录用 os.tmpdir()，不能写死 /tmp——Windows 上没有这个目录。
+  const outdir = tmpdir();
   const candidates = [
     ['antiword', [filePath]],
     ['catdoc', [filePath]],
-    ['libreoffice', ['--headless', '--convert-to', 'txt:Text', '--outdir', '/tmp', filePath]],
-    ['soffice', ['--headless', '--convert-to', 'txt:Text', '--outdir', '/tmp', filePath]],
+    ['libreoffice', ['--headless', '--convert-to', 'txt:Text', '--outdir', outdir, filePath]],
+    ['soffice', ['--headless', '--convert-to', 'txt:Text', '--outdir', outdir, filePath]],
     ['ppttotext', [filePath]],
   ] as const;
 

@@ -2070,9 +2070,17 @@ async function bootstrap(): Promise<void> {
   await ensureSchema();
 
   const port = Number(process.env.PORT ?? 3000);
-  app.listen(port, () => {
-    logger.info(`RAG Playground 已启动: http://localhost:${port}`);
-    logger.info(`  - Agent Editor: http://localhost:${port}/editor`);
+  // 默认只监听回环地址：本项目没有任何认证/授权，绑定 0.0.0.0 等于把上传、Agent 与知识库全部对外开放
+  const host = process.env.HOST?.trim() || "127.0.0.1";
+  app.listen(port, host, () => {
+    const displayHost = host === "0.0.0.0" || host === "::" ? "localhost" : host;
+    logger.info(`RAG Playground 已启动: http://${displayHost}:${port}（监听 ${host}）`);
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {
+      logger.warn(
+        `[security] 服务正在监听 ${host}，但本项目没有任何认证与访问控制：请只在可信网络使用，或置于带认证的反向代理之后。`,
+      );
+    }
+    logger.info(`  - Agent Editor: http://${displayHost}:${port}/editor`);
     logger.info("  - 上传入库: POST /upload 或 /ingest (multipart, 字段 file)");
     logger.info("  - 检索来源: GET /sources · DELETE /sources/:docId");
     logger.info(
